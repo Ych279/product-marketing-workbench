@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadCsvFile } from './csv.mjs';
-import { resolveAssetFile, resolveTableFile, toRelativeMediaUrl } from './paths.mjs';
+import { getSectionTableRef, loadTableFile, resolveSectionTablePath } from './table-loader.mjs';
+import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 
 const ESC_MAP = {
@@ -64,13 +64,13 @@ function renderHero(sec, meta, imgUrl) {
 
   return `
     <section class="pdp-section pdp-section--hero" data-slice="${esc(sec.id || 'hero')}">
-      <div class="hero-top">
-        <div class="brand-mark"><span class="brand-dot"></span>${esc(meta.brand || 'AUDIO STUDIO')}</div>
+      ${meta.brand || sec.tag ? `<div class="hero-top">
+        ${meta.brand ? `<div class="brand-mark"><span class="brand-dot"></span>${esc(meta.brand)}</div>` : ''}
         ${sec.tag ? `<div class="hero-tag">${esc(sec.tag)}</div>` : ''}
-      </div>
+      </div>` : ''}
       <div class="hero-copy">
         ${sec.model ? `<div class="hero-model num">${esc(sec.model)}</div>` : ''}
-        <h1 class="hero-title">${nl2br(sec.title || meta.title)}</h1>
+        <h1 class="hero-title">${nl2br(sec.title || meta.title || meta.model || '')}</h1>
         ${sec.description ? `<p class="hero-desc">${nl2br(sec.description)}</p>` : ''}
       </div>
       ${
@@ -169,9 +169,9 @@ function renderGalleryStory(sec, idx, imgUrl) {
 }
 
 export function resolveTableRows(sec, skuDir) {
-  if (sec.csv) {
-    const csvPath = resolveTableFile(skuDir, sec.csv);
-    const { headers, records } = loadCsvFile(csvPath);
+  if (getSectionTableRef(sec)) {
+    const resolved = resolveSectionTablePath(skuDir, sec);
+    const { headers, records } = loadTableFile(resolved.fullPath, { sheet: resolved.sheet });
     return { headers, rows: records };
   }
   const rows = sec.rows || [];
@@ -375,8 +375,9 @@ function renderSpecSheet(sec, idx, skuDir) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   let groups = sec.groups || [];
 
-  if (sec.csv) {
-    const { records } = loadCsvFile(resolveTableFile(skuDir, sec.csv));
+  if (getSectionTableRef(sec)) {
+    const resolved = resolveSectionTablePath(skuDir, sec);
+    const { records } = loadTableFile(resolved.fullPath, { sheet: resolved.sheet });
     const map = new Map();
     for (const r of records) {
       const g = r['分组'] || r.group || '核心规格参数';

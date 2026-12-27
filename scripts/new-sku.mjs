@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import * as yaml from 'js-yaml';
 import { resolveProductsRoot } from '../core/config.mjs';
 import { loadWorkflowTemplate, listWorkflowTemplates } from '../core/registry.mjs';
 
@@ -26,12 +27,9 @@ if (!dirArg && !skuArg) {
 }
 
 const template = loadWorkflowTemplate(rootDir, 'pdp-generator', templateArg);
-const srcDir =
-  template?.starterDir ||
-  path.join(rootDir, 'products', 'studio-demo');
-
-if (!fs.existsSync(path.join(srcDir, 'spec.yaml'))) {
-  console.error(`未找到模板源文件: ${srcDir}`);
+const srcDir = template?.starterDir;
+if (srcDir && !fs.existsSync(path.join(srcDir, 'spec.yaml'))) {
+  console.error('自定义模板缺少 starter/spec.yaml');
   process.exit(1);
 }
 
@@ -52,41 +50,30 @@ const dstDir = dirArg
 fs.mkdirSync(path.join(dstDir, 'images'), { recursive: true });
 fs.mkdirSync(path.join(dstDir, 'tables'), { recursive: true });
 
-// Only carry the public demo's own placeholders into an empty product.
-const sourceImages = path.join(srcDir, 'images');
+// New products never inherit the public demo. Only an explicit template starter can supply assets.
 const created = [];
 const dstSpec = path.join(dstDir, 'spec.yaml');
 if (!fs.existsSync(dstSpec)) {
-  let specText = fs.readFileSync(path.join(srcDir, 'spec.yaml'), 'utf8');
-  const tplTheme = template?.defaults?.theme || 'dark-gold';
-  if (/^template:/m.test(specText)) {
-    specText = specText.replace(/^template:.*$/m, `template: ${template.id}`);
-  } else if (/^theme:/m.test(specText)) {
-    specText = specText.replace(/^theme:.*$/m, `template: ${template.id}\ntheme: ${tplTheme}`);
-  } else {
-    specText = `template: ${template.id}\ntheme: ${tplTheme}\n${specText}`;
-  }
-  fs.writeFileSync(dstSpec, specText, 'utf8');
+  const spec = srcDir ? yaml.load(fs.readFileSync(path.join(srcDir, 'spec.yaml'), 'utf8')) : {
+    meta: { model: path.basename(dstDir) },
+    sections: [{ id: 'cover', type: 'hero', image_fit: 'contain' }],
+  };
+  spec.template = template.id;
+  spec.theme = template.defaults?.theme || 'dark-gold';
+  fs.writeFileSync(dstSpec, yaml.dump(spec, { lineWidth: 120 }), { encoding: 'utf8', flag: 'wx' });
   created.push('spec.yaml');
-  if (fs.existsSync(sourceImages)) {
-    for (const img of fs.readdirSync(sourceImages, { withFileTypes: true })) {
-      if (!img.isFile() || !/\.(svg|png|jpg|jpeg|webp)$/i.test(img.name)) continue;
-      const target = path.join(dstDir, 'images', img.name);
-      if (!fs.existsSync(target)) {
-        fs.copyFileSync(path.join(sourceImages, img.name), target, fs.constants.COPYFILE_EXCL);
-        created.push('images/' + img.name);
-      }
-    }
-  }
-}
 
-const srcTables = path.join(srcDir, 'tables');
-if (fs.existsSync(srcTables)) {
-  for (const file of fs.readdirSync(srcTables)) {
-    const target = path.join(dstDir, 'tables', file);
-    if (!fs.existsSync(target)) {
-      fs.copyFileSync(path.join(srcTables, file), target);
-      created.push(`tables/${file}`);
+  if (srcDir) {
+    for (const folder of ['images', 'tables']) {
+      const from = path.join(srcDir, folder);
+      if (!fs.existsSync(from)) continue;
+      for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const target = path.join(dstDir, folder, entry.name);
+        if (fs.existsSync(target)) continue;
+        fs.copyFileSync(path.join(from, entry.name), target, fs.constants.COPYFILE_EXCL);
+        created.push(folder + '/' + entry.name);
+      }
     }
   }
 }
@@ -100,5 +87,5 @@ if (created.length > 0) {
 }
 console.log('接下来只需 3 步：');
 console.log(`  1. 将真实产品图放入 ${path.join(dstDir, 'images')}（或直接放在目录根部）`);
-console.log(`  2. 用经核对的真实资料替换 ${dstSpec} 及 tables/*.csv 内的虚构示例`);
+console.log(`  2. 在「素材与文案」里填写标题、上传产品图并绑定 Excel 或 CSV，也可直接编辑 ${dstSpec}`);
 console.log(`  3. 先通过「工作台.bat」选择输出目录，再运行彩页工作流生成高清图片`);

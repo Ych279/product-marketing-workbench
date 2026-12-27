@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { parseCsvText } from '../workflows/pdp-generator/csv.mjs';
+import { listXlsxSheets, loadXlsxFile } from '../workflows/pdp-generator/xlsx.mjs';
+import { loadTableFile, parseTableRef } from '../workflows/pdp-generator/table-loader.mjs';
 import { toRelativeMediaUrl } from '../workflows/pdp-generator/paths.mjs';
 import { runQaCheck } from './qa-check.mjs';
 import { renderDetailPageHtml } from '../workflows/pdp-generator/renderer.mjs';
@@ -48,7 +51,7 @@ await test('公开示例只包含六个文件，其他产品、私密配置与�
   for (const name of demoFiles) assert.equal(privateFile(name), false);
   for (const name of ['products/real/spec.yaml', 'products/studio-demo/images/other.svg',
     'products/studio-demo/tables/other.csv', 'workbench.config.json', '.env.local',
-    'workspace-out/preview.html', 'inbox/data.txt', 'example.PDF', 'private.JPG']) {
+    'workspace-out/preview.html', 'inbox/data.txt', 'example.PDF', 'private.JPG', 'table.xlsm', 'table.XLSX']) {
     assert.equal(privateFile(name), true, name);
   }
 });
@@ -96,14 +99,35 @@ await test('功率质检按项目判断，忽略无关负载和整机功耗', ()
   assert.match(qa.warnings[1], /RMS/);
 });
 
-await test('新建产品包含虚构示例，重复初始化不覆盖自有资料', () => {
+await test('新型号只带当前型号与空白首屏，不复制示例或覆盖已有资料', () => {
   const create = () => execFileSync(process.execPath, ['scripts/new-sku.mjs', 'test-new'], { cwd: rootDir });
   create();
   const dir = path.join(rootDir, 'products', 'test-new');
-  assert.equal(runQaCheck(dir).errors.length, 0);
+  const qa = runQaCheck(dir);
+  assert.equal(qa.errors.length, 0);
+  assert.deepEqual(qa.spec.meta, { model: 'test-new' });
+  assert.match(qa.sampleNotice, /标题/);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'images')), []);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'tables')), []);
+  assert.deepEqual(qa.spec.sections.map(s => s.type), ['hero']);
+  const html = renderDetailPageHtml({ spec: qa.spec, skuDir: dir, rootDir, templateId: 'catalog-clean' });
+  assert.ok(!html.includes('class="brand-mark"'));
+  assert.ok(!html.includes('DEMO-001'));
   fs.writeFileSync(path.join(dir, 'spec.yaml'), '# edited');
   create();
   assert.equal(fs.readFileSync(path.join(dir, 'spec.yaml'), 'utf8'), '# edited');
+});
+
+await test('复制演示目录后质检可发现残留文案，真实资料不触发示例提醒', () => {
+  const copy = path.join(rootDir, 'products', 'test-copy');
+  fs.cpSync(demoDir, copy, { recursive: true });
+  const result = runQaCheck(copy);
+  assert.match(result.sampleNotice, /演示文案/);
+  assert.ok(result.warnings.includes(result.sampleNotice));
+  const clean = runComplianceCheck({ sections: [{ type: 'hero', title: '产品介绍' }] }, copy);
+  assert.equal(clean.sampleNotice, '');
+  const legacy = runComplianceCheck({ meta: { footer: '仅供展示排版。' }, sections: [] }, copy);
+  assert.match(legacy.sampleNotice, /演示文案/);
 });
 
 // 2. Workbench registry & selectable templates
@@ -159,6 +183,234 @@ await test('CSV 解析：手写未加引号的尾列逗号自动拼接不截断'
   const { records } = parseCsvText(sample);
   assert.equal(records[0]['参数值'], '≤ 0.006% (1kHz, 10W, 8Ω)');
 });
+
+// Pure-Node minimal ZIP / XLSX builder for deterministic testing (supports stored & deflate)
+function crc32Buf(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i];
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBuffer(fileEntries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, content, deflate = true } of fileEntries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+    const method = deflate ? 8 : 0;
+    const compBuf = deflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+    const crc = crc32Buf(rawBuf);
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(rawBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(rawBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+
+    localParts.push(lfh, nameBuf, compBuf);
+    centralParts.push(cdh, nameBuf);
+    offset += lfh.length + nameBuf.length + compBuf.length;
+  }
+  const cdBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(fileEntries.length, 8);
+  eocd.writeUInt16LE(fileEntries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function buildTestMultiSheetXlsx({ includeBadRow = false } = {}) {
+  const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="型号对比" sheetId="1" r:id="rId1"/>
+    <sheet name="规格参数" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>`;
+  const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet2.xml"/>
+</Relationships>`;
+  const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>产品图</t></si>
+  <si><t>型号</t></si>
+  <si><t>额定功率</t></si>
+  <si><t>功放芯片</t></si>
+  <si><t>说明</t></si>
+  <si><t>front-view.png</t></si>
+  <si><r><t>AMP-</t></r><r><t>X100 &amp; Pro</t></r></si>
+  <si><t>155W &#xD7; 2 (4Ω, RMS)</t></si>
+  <si><t>TPA3255</t></si>
+  <si><t>旗舰平衡输入，支持 4Ω &amp; 8Ω 书架箱</t></si>
+  <si><t>分组</t></si>
+  <si><t>参数项</t></si>
+  <si><t>参数值</t></si>
+  <si><t>电声</t></si>
+  <si><t>信噪比</t></si>
+  <si><t>≥ 106 dB</t></si>
+</sst>`;
+
+  const badRowXml = includeBadRow
+    ? `<row r="3">
+        <c r="A3" t="inlineStr"><is><t>missing-xlsx.png</t></is></c>
+        <c r="B3" t="inlineStr"><is><t>AMP-BAD</t></is></c>
+        <c r="C3" t="inlineStr"><is><t>200W 全网第一</t></is></c>
+        <c r="E3" t="inlineStr"><is><t>含违禁词与缺阻抗测试</t></is></c>
+      </row>`
+    : `<row r="3">
+        <c r="A3" t="s"><v>5</v></c>
+        <c r="B3" t="inlineStr"><is><t>AMP-X200</t></is></c>
+        <c r="C3" t="inlineStr"><is><t>120W (8Ω RMS)</t></is></c>
+        <c r="D3"><v>3255</v></c>
+      </row>`;
+
+  const sheet1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>5</v></c><c r="B2" t="s"><v>6</v></c><c r="C2" t="s"><v>7</v></c><c r="D2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c>
+    </row>
+    ${badRowXml}
+  </sheetData>
+</worksheet>`;
+
+  const sheet2Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>10</v></c><c r="B1" t="s"><v>11</v></c><c r="C1" t="s"><v>12</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>13</v></c><c r="B2" t="s"><v>2</v></c><c r="C2" t="s"><v>7</v></c>
+    </row>
+    <row r="3">
+      <c r="A3" t="s"><v>13</v></c><c r="B3" t="s"><v>14</v></c><c r="C3" t="s"><v>15</v></c>
+    </row>
+  </sheetData>
+</worksheet>`;
+
+  return buildZipBuffer([
+    { name: 'xl/workbook.xml', content: wbXml, deflate: false },
+    { name: 'xl/_rels/workbook.xml.rels', content: relsXml, deflate: true },
+    { name: 'xl/sharedStrings.xml', content: sharedStringsXml, deflate: true },
+    { name: 'xl/worksheets/sheet1.xml', content: sheet1Xml, deflate: false },
+    { name: 'xl/worksheets/sheet2.xml', content: sheet2Xml, deflate: true },
+  ]);
+}
+
+const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0s8AAAAASUVORK5CYII=';
+
+// 3b. Native Excel (.xlsx) reader, multi-sheet selection, rendering & QA tests
+const xlsxTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-pdp-xlsx-'));
+try {
+  fs.mkdirSync(path.join(xlsxTmpDir, 'images'), { recursive: true });
+  fs.mkdirSync(path.join(xlsxTmpDir, 'tables'), { recursive: true });
+  fs.writeFileSync(path.join(xlsxTmpDir, 'images', 'front-view.png'), Buffer.from(TINY_PNG_B64, 'base64'));
+  const goodXlsxPath = path.join(xlsxTmpDir, 'tables', 'product.xlsx');
+  fs.writeFileSync(goodXlsxPath, buildTestMultiSheetXlsx({ includeBadRow: false }));
+
+  await test('Excel (.xlsx) 零依赖直读：支持多工作表、富文本 sharedStrings、实体解码与稀疏空列', () => {
+    assert.deepEqual(listXlsxSheets(goodXlsxPath), ['型号对比', '规格参数']);
+
+    const s1 = loadXlsxFile(goodXlsxPath);
+    assert.throws(() => loadXlsxFile(goodXlsxPath, '未知表格'), /可选工作表: 型号对比, 规格参数/);
+    assert.throws(() => loadXlsxFile(goodXlsxPath, 42), /不存在第 42 个工作表/);
+    assert.equal(s1.sheetName, '型号对比');
+    assert.deepEqual(s1.headers, ['产品图', '型号', '额定功率', '功放芯片', '说明']);
+    assert.equal(s1.records.length, 2);
+    assert.equal(s1.records[0]['型号'], 'AMP-X100 & Pro');
+    assert.equal(s1.records[0]['额定功率'], '155W × 2 (4Ω, RMS)');
+    assert.equal(s1.records[1]['型号'], 'AMP-X200');
+    assert.equal(s1.records[1]['功放芯片'], '3255');
+    assert.equal(s1.records[1]['说明'], '');
+
+    const parsedRef = parseTableRef('tables/product.xlsx#规格参数');
+    assert.equal(parsedRef.fileRef, 'tables/product.xlsx');
+    assert.equal(parsedRef.sheet, '规格参数');
+
+    const s2 = loadTableFile(goodXlsxPath, { sheet: parsedRef.sheet });
+    assert.equal(s2.sheetName, '规格参数');
+    assert.equal(s2.records.length, 2);
+    assert.equal(s2.records[1]['参数项'], '信噪比');
+    assert.equal(s2.records[1]['参数值'], '≥ 106 dB');
+  });
+
+  await test('Excel (.xlsx) 全链路：渲染图文表+多Sheet规格表与质检拦截缺图/敏感词/漏阻抗', () => {
+    fs.writeFileSync(
+      path.join(xlsxTmpDir, 'spec.yaml'),
+      `theme: dark-gold
+meta:
+  brand: EXCEL-TEST
+sections:
+  - id: hero
+    type: hero
+    title: Excel 直读渲染测试
+    image: front-view.png
+  - id: compare
+    type: image_table
+    title: Excel 型号对比
+    file: tables/product.xlsx
+    sheet: 型号对比
+  - id: specs
+    type: spec_sheet
+    title: Excel 规格参数
+    file: "tables/product.xlsx#规格参数"
+`,
+      'utf8'
+    );
+    const qaGood = runQaCheck(xlsxTmpDir);
+    assert.deepEqual(qaGood.errors, []);
+    assert.deepEqual(qaGood.warnings, []);
+
+    const html = renderDetailPageHtml({
+      spec: qaGood.spec,
+      skuDir: xlsxTmpDir,
+      outDir: path.join(xlsxTmpDir, 'out'),
+      rootDir,
+      templateId: 'catalog-clean',
+      width: 750,
+    });
+    assert.ok(html.includes('AMP-X100 &amp; Pro'));
+    assert.ok(html.includes('155W × 2 (4Ω, RMS)'));
+    assert.ok(html.includes('≥ 106 dB'));
+
+    fs.writeFileSync(goodXlsxPath, buildTestMultiSheetXlsx({ includeBadRow: true }));
+    const qaBad = runQaCheck(xlsxTmpDir);
+    assert.ok(qaBad.errors.some((e) => e.includes('missing-xlsx.png')), '应拦截 Excel 内缺失的图片');
+    const warnJoined = qaBad.warnings.join('\n');
+    assert.ok(warnJoined.includes('全网第一'), '应检测 Excel 单元格内广告法敏感词');
+    assert.ok(warnJoined.includes('负载阻抗'), '应检测 Excel 单元格内功率缺少阻抗');
+  });
+} finally {
+  fs.rmSync(xlsxTmpDir, { recursive: true, force: true });
+}
 
 // 4. QA gate + editable custom rules.yaml
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-pdp-test-'));
@@ -270,7 +522,10 @@ sections:
 
 // 6. Public demo across both template registries.
 await test('开源示例所需的图片、表格和文案齐全', () => {
-  const qa = runQaCheck(demoDir);
+  const qa = runQaCheck(demoDir, { rootDir });
+  assert.equal(qa.spec.meta.brand, '品牌名称 · 示例展示');
+  assert.equal(qa.spec.meta.model, 'DEMO-001');
+  assert.match(qa.sampleNotice, /仅供预览/);
   assert.deepEqual(qa.errors, []);
   assert.deepEqual(qa.warnings, []);
 });
@@ -365,6 +620,20 @@ try {
       await page.locator('#folderPickerModal').waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#tempOutRoot').inputValue(), demoDir);
       assert.equal(await page.locator('#btnRunPdp').isEnabled(), true);
+      let prompt = '';
+      let attempted = false;
+      await page.route('**/api/pdp/run', route => {
+        attempted = true;
+        return route.abort();
+      });
+      page.once('dialog', async dialog => {
+        prompt = dialog.message();
+        await dialog.dismiss();
+      });
+      await page.locator('#btnRunPdp').click();
+      await page.waitForFunction(() => !document.querySelector('#btnRunPdp').disabled);
+      assert.match(prompt, /只读演示产品/);
+      assert.equal(attempted, false);
       await page.locator('#btnClearTempOut').click();
       assert.equal(await page.locator('#btnRunPdp').isDisabled(), true);
       assert.equal(fs.existsSync(path.join(rootDir, 'workbench.config.json')), false);
@@ -490,6 +759,202 @@ try {
     const prodData = await prodRes.json();
     const demoEntry = prodData.entries.find((e) => e.name === 'studio-demo');
     assert.ok(demoEntry && demoEntry.hasSpec === true, '应识别 products/studio-demo 含 spec.yaml');
+  });
+
+  await test('Studio 素材与文案接口：只读保护 studio-demo，并支持上传图片/Excel、切换 Sheet、保存表单与删改', async () => {
+    // 1. studio-demo is readable via product-data, but protected from writes
+    const demoRes = await fetch(`${base}/api/pdp/product-data?sku=studio-demo`);
+    assert.equal(demoRes.status, 200);
+    const demoData = await demoRes.json();
+    assert.equal(demoData.isDemo, true);
+    assert.equal(demoData.images.length, 3);
+    assert.equal(demoData.tables.length, 2);
+
+    const blockDemoImg = await fetch(`${base}/api/pdp/upload-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'studio-demo', filename: 'x.png', dataBase64: TINY_PNG_B64 }),
+    });
+    assert.equal(blockDemoImg.status, 400);
+
+    const blockDemoSpec = await fetch(`${base}/api/pdp/save-spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'studio-demo', form: { hero: { title: 'blocked' } } }),
+    });
+    assert.equal(blockDemoSpec.status, 400);
+
+    // 2. Create a writable SKU for upload & form save testing
+    const createRes = await fetch(`${base}/api/pdp/new-sku`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'test-editor', template: 'catalog-clean' }),
+    });
+    assert.equal(createRes.status, 200);
+
+    // 3. Upload PNG image & verify thumbnail streaming
+    const upImgRes = await fetch(`${base}/api/pdp/upload-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', filename: 'front-view.png', dataBase64: TINY_PNG_B64 }),
+    });
+    assert.equal(upImgRes.status, 200);
+    const upImg = await upImgRes.json();
+    assert.equal(upImg.relPath, 'images/front-view.png');
+    const sameImage = await fetch(base + '/api/pdp/upload-image', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', filename: 'front-view.png', dataBase64: TINY_PNG_B64 }),
+    });
+    assert.equal(sameImage.status, 409);
+    assert.equal((await sameImage.json()).code, 'ASSET_EXISTS');
+    const assetRes = await fetch(`${base}${upImg.url}`);
+    assert.equal(assetRes.status, 200);
+    assert.equal(assetRes.headers.get('content-type'), 'image/png');
+
+    // Reject path traversal / reserved names / bad extension
+    for (const badName of ['../evil.png', 'CON.png', 'hack.js', 'bad:name.png']) {
+      const badRes = await fetch(`${base}/api/pdp/upload-image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku: 'test-editor', filename: badName, dataBase64: TINY_PNG_B64 }),
+      });
+      assert.equal(badRes.status, 400, `应拦截非法文件名: ${badName}`);
+    }
+
+    // 4. Upload multi-sheet Excel (.xlsx) & preview second sheet
+    const xlsxB64 = buildTestMultiSheetXlsx({ includeBadRow: false }).toString('base64');
+    const upTblRes = await fetch(`${base}/api/pdp/upload-table`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', filename: 'lineup.xlsx', dataBase64: xlsxB64 }),
+    });
+    assert.equal(upTblRes.status, 200);
+    const upTbl = await upTblRes.json();
+    assert.deepEqual(upTbl.table.sheets, ['型号对比', '规格参数']);
+    assert.equal(upTbl.table.imageSummary?.matched, 2);
+    for (const overwrite of [false, true]) {
+      const replace = await fetch(base + '/api/pdp/upload-table', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku: 'test-editor', filename: 'lineup.xlsx', dataBase64: 'YWJj', overwrite }),
+      });
+      assert.equal(replace.status, overwrite ? 400 : 409);
+      assert.equal(fs.readFileSync(path.join(rootDir, 'products', 'test-editor', 'tables', 'lineup.xlsx'), 'base64'), xlsxB64);
+    }
+
+    const sheet2Res = await fetch(
+      `${base}/api/pdp/table-preview?sku=test-editor&file=${encodeURIComponent('tables/lineup.xlsx')}&sheet=${encodeURIComponent('规格参数')}`
+    );
+    assert.equal(sheet2Res.status, 200);
+    const sheet2 = await sheet2Res.json();
+    assert.equal(sheet2.sheetName, '规格参数');
+    assert.equal(sheet2.previewRows[1]['参数值'], '≥ 106 dB');
+
+    // Reject broken xlsx and ensure file is cleaned up
+    const badXlsxRes = await fetch(`${base}/api/pdp/upload-table`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku: 'test-editor',
+        filename: 'corrupt.xlsx',
+        dataBase64: Buffer.from('not-a-zip-file').toString('base64'),
+      }),
+    });
+    assert.equal(badXlsxRes.status, 400);
+    assert.equal(fs.existsSync(path.join(rootDir, 'products', 'test-editor', 'tables', 'corrupt.xlsx')), false);
+
+    // 5. Save structured form binding both Excel sheets + notices/packing_list & verify live preview
+    const saveFormRes = await fetch(`${base}/api/pdp/save-spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku: 'test-editor',
+        form: {
+          meta: { brand: '测试声学', model: 'AMP-X100', title: 'AMP-X100 彩页测试' },
+          hero: { title: '网页表单保存成功', image: 'front-view.png', badges: [{ value: '155W', label: '4Ω RMS' }] },
+          imageTable: { title: 'Excel 图文对比', file: 'tables/lineup.xlsx', sheet: '型号对比' },
+          specSheet: { title: 'Excel 规格表', file: 'tables/lineup.xlsx', sheet: '规格参数' },
+          notes: { notices: ['测试注意事项一'], packing_list: [{ name: '主机', qty: '× 1' }] },
+        },
+      }),
+    });
+    assert.equal(saveFormRes.status, 200);
+
+    const previewHtml = await (await fetch(`${base}/api/pdp/preview?sku=test-editor&template=catalog-clean`)).text();
+    assert.ok(previewHtml.includes('网页表单保存成功'));
+    assert.ok(previewHtml.includes('AMP-X100 &amp; Pro'));
+    assert.ok(previewHtml.includes('≥ 106 dB'));
+    assert.ok(previewHtml.includes('测试注意事项一'));
+    assert.ok(previewHtml.includes('主机'));
+
+    // Reject invalid raw YAML
+    const badRawRes = await fetch(`${base}/api/pdp/save-spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', rawYaml: 'meta:\n  brand: only-no-sections\n' }),
+    });
+    assert.equal(badRawRes.status, 400);
+
+    // 6. Browser E2E check of 素材与文案 tab (demo read-only + writable SKU Excel sheet switch & form save)
+    const browser = await chromium.launch({ executablePath: requireLocalBrowser(), headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+      page.setDefaultTimeout(8000);
+      const failures = [];
+      page.on('pageerror', (err) => failures.push(err.message));
+      page.on('response', (r) => {
+        if (r.status() >= 400) failures.push(`${r.status()} ${r.url()}`);
+      });
+      await page.goto(base);
+      await page.locator('[data-subtab="editor"]').click();
+      await page.locator('#editorDemoBanner').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#btnUploadImages').isDisabled(), true);
+      await page.waitForFunction(() => {
+        const imgs = [...document.querySelectorAll('#editorImageGrid img')];
+        return imgs.length === 3 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      });
+
+      await page.locator('#skuSelect').selectOption('test-editor');
+      await page.locator('#editorDemoBanner').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#btnUploadImages').isDisabled(), false);
+
+      // Verify uploaded image thumbnail & Excel sheet switching
+      await page.waitForFunction(() => {
+        const imgs = [...document.querySelectorAll('#editorImageGrid img')];
+        return imgs.length >= 1 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      });
+      await page.locator('#editorTableList button[data-sheet="规格参数"]').click();
+      await page.locator('#editorTableList').getByText('≥ 106 dB').waitFor();
+
+      // Edit hero title in form and save -> switches back to preview with updated title
+      await page.locator('#edHeroTitle').fill('浏览器实时编辑标题');
+      await page.locator('#imageUploadInput').setInputFiles({
+        name: 'second.png', mimeType: 'image/png', buffer: Buffer.from(TINY_PNG_B64, 'base64'),
+      });
+      await page.locator('#editorImageGrid').getByText('second.png', { exact: true }).waitFor();
+      assert.equal(await page.locator('#edHeroTitle').inputValue(), '浏览器实时编辑标题');
+      await page.locator('#btnSaveSpecForm').click();
+      await page.waitForFunction(() => {
+        const doc = document.querySelector('#previewFrame')?.contentDocument;
+        return Boolean(doc?.body?.textContent?.includes('浏览器实时编辑标题'));
+      });
+      assert.deepEqual(failures, []);
+    } finally {
+      await browser.close();
+    }
+
+    // 7. Delete image & table cleanly
+    const delImgRes = await fetch(`${base}/api/pdp/delete-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', relPath: 'images/front-view.png' }),
+    });
+    assert.equal(delImgRes.status, 200);
+    const delTblRes = await fetch(`${base}/api/pdp/delete-table`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku: 'test-editor', relPath: 'tables/lineup.xlsx' }),
+    });
+    assert.equal(delTblRes.status, 200);
   });
 } finally {
   await new Promise((resolve) => studio.server.close(resolve));

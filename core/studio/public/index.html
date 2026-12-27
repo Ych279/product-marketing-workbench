@@ -15,7 +15,7 @@
         <div class="brand-logo">W</div>
         <div>
           <div class="brand-title">产品营销工作台</div>
-          <div class="brand-sub">Local Studio · v2.1</div>
+          <div class="brand-sub">Local Studio · v2.2</div>
         </div>
       </div>
 
@@ -211,14 +211,17 @@
             <div class="card">
               <div class="card__head">
                 <h3>1. 选择产品资料</h3>
-                <button class="btn btn--xs btn--outline" id="btnNewSku">+ 新建型号</button>
+                <div class="card-head-btns">
+                  <button class="btn btn--xs btn--outline" id="btnOpenEditor" type="button">✏️ 素材/文案</button>
+                  <button class="btn btn--xs btn--outline" id="btnNewSku" type="button">+ 新建型号</button>
+                </div>
               </div>
               <div class="field-row">
                 <select id="skuSelect" aria-label="产品型号" class="input"></select>
                 <button class="btn btn--outline" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">📂 外部目录</button>
               </div>
               <div class="muted-hint" id="activeSkuHint">当前来源: -</div>
-              <p id="demoHint" class="demo-hint" hidden>虚构示例 · 选择下方模板即可切换预览。</p>
+              <p id="demoHint" class="demo-hint" hidden>只读演示 · 可切换模板预览。要上传自己的图片和表格，请先新建型号。</p>
             </div>
 
             <div class="card">
@@ -292,6 +295,7 @@
             <div class="stage-bar">
               <div class="subtabs">
                 <button class="subtab is-active" data-subtab="preview">预览</button>
+                <button class="subtab" data-subtab="editor">素材与文案</button>
                 <button class="subtab" data-subtab="exports">导出 <span class="count-dot" id="exportCount">0</span></button>
                 <button class="subtab" data-subtab="qa">质检 <span class="count-dot" id="qaBadge">待检</span></button>
               </div>
@@ -309,6 +313,198 @@
                 <div class="preview-frame-shell" id="previewShell">
                   <iframe id="previewFrame" sandbox="allow-same-origin" title="成品实时预览"></iframe>
                 </div>
+              </div>
+            </div>
+
+            <div class="subpane" id="subpane-editor">
+              <div class="editor-stack">
+                <div class="editor-demo-banner" id="editorDemoBanner" hidden>
+                  <div>
+                    <strong>当前为只读演示目录 (studio-demo)</strong>
+                    <div class="editor-demo-banner__sub">为保护开源示范文件不被改动，请先新建您自己的产品目录，即可直接上传产品图片、Excel (.xlsx) / CSV 表格并编辑文案。</div>
+                  </div>
+                  <button class="btn btn--primary btn--sm" id="btnEditorNewSku" type="button">+ 新建我的产品目录</button>
+                </div>
+
+                <!-- Section 1: Product Images -->
+                <div class="card">
+                  <div class="card__head">
+                    <h3>1. 产品图片素材 <span class="count-dot" id="editorImageCount">0</span></h3>
+                    <div class="card-head-btns">
+                      <input id="imageUploadInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.avif,.bmp" multiple hidden />
+                      <button class="btn btn--primary btn--sm" id="btnUploadImages" type="button">+ 上传产品图片（可多选）</button>
+                    </div>
+                  </div>
+                  <div class="muted-hint" style="margin-top:0;margin-bottom:10px;">
+                    支持 <code>.jpg</code> / <code>.png</code> / <code>.webp</code>（单张 ≤ 10 MB），上传后自动保存在当前产品目录 <code>images/</code>；表格中的 <code>产品图</code> 列填写下方文件名即可自动匹配。
+                  </div>
+                  <div class="media-grid" id="editorImageGrid"></div>
+                </div>
+
+                <!-- Section 2: Excel (.xlsx) / CSV Tables -->
+                <div class="card">
+                  <div class="card__head">
+                    <h3>2. Excel / CSV 表格数据 <span class="count-dot" id="editorTableCount">0</span></h3>
+                    <div class="card-head-btns">
+                      <input id="tableUploadInput" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+                      <button class="btn btn--primary btn--sm" id="btnUploadTable" type="button">+ 上传 Excel (.xlsx) / CSV</button>
+                    </div>
+                  </div>
+                  <div class="muted-hint" style="margin-top:0;margin-bottom:10px;">
+                    原生直读 <strong>Excel (.xlsx / .xlsm)</strong> 与 UTF-8 <code>.csv</code>，无需手动转换；支持多工作表（Sheet）切换预览与一键绑定到图文对比表或规格参数表。
+                  </div>
+                  <div class="table-card-list" id="editorTableList"></div>
+                </div>
+
+                <!-- Section 3: Structured Copy & Binding Form -->
+                <div class="card">
+                  <div class="card__head">
+                    <h3>3. 文案说明与表格绑定</h3>
+                    <button class="btn btn--primary btn--sm" id="btnSaveSpecForm" type="button">💾 保存并刷新预览</button>
+                  </div>
+
+                  <div class="editor-group-title">基本信息与页脚</div>
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>品牌名称 (meta.brand)</span>
+                      <input id="edMetaBrand" class="input" placeholder="填写自己的品牌，留空则不显示" />
+                    </label>
+                    <label class="field">
+                      <span>产品型号 (meta.model)</span>
+                      <input id="edMetaModel" class="input" placeholder="例如: AMP-K200" />
+                    </label>
+                    <label class="field">
+                      <span>彩页总标题 (meta.title)</span>
+                      <input id="edMetaTitle" class="input" placeholder="例如: AMP-K200 桌面 Hi-Fi 功放" />
+                    </label>
+                    <label class="field">
+                      <span>页脚说明 (meta.footer)</span>
+                      <input id="edMetaFooter" class="input" placeholder="参数以出厂实测为准" />
+                    </label>
+                  </div>
+
+                  <div class="editor-group-title">首屏主视觉 (Hero)</div>
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>左上角标签 (tag)</span>
+                      <input id="edHeroTag" class="input" placeholder="例如: 旗舰平衡功放" />
+                    </label>
+                    <label class="field">
+                      <span>型号副标 (model)</span>
+                      <input id="edHeroModel" class="input" placeholder="例如: AMP-K200 / SERIES" />
+                    </label>
+                    <label class="field">
+                      <span>首屏主标题 (title)</span>
+                      <input id="edHeroTitle" class="input" placeholder="一句打动客户的核心标题" />
+                    </label>
+                    <label class="field">
+                      <span>首屏主图 (image)</span>
+                      <select id="edHeroImage" class="input"></select>
+                    </label>
+                  </div>
+                  <label class="field" style="margin-top:10px;">
+                    <span>首屏核心卖点说明 (description)</span>
+                    <textarea id="edHeroDesc" class="input textarea-input" rows="2" placeholder="简明介绍核心结构、功率与适用场景"></textarea>
+                  </label>
+
+                  <div class="editor-group-title">首屏 4 组关键参数徽章 (badges · 留空则不显示)</div>
+                  <div class="badges-edit-grid" id="edBadgesGrid">
+                    <div class="badge-edit-pair">
+                      <input class="input" data-badge-val="0" placeholder="数值，如 155W×2" />
+                      <input class="input" data-badge-lbl="0" placeholder="说明，如 4Ω RMS" />
+                    </div>
+                    <div class="badge-edit-pair">
+                      <input class="input" data-badge-val="1" placeholder="数值，如 106dB" />
+                      <input class="input" data-badge-lbl="1" placeholder="说明，如 信噪比" />
+                    </div>
+                    <div class="badge-edit-pair">
+                      <input class="input" data-badge-val="2" placeholder="数值，如 XLR+RCA" />
+                      <input class="input" data-badge-lbl="2" placeholder="说明，如 双路输入" />
+                    </div>
+                    <div class="badge-edit-pair">
+                      <input class="input" data-badge-val="3" placeholder="数值，如 全铝CNC" />
+                      <input class="input" data-badge-lbl="3" placeholder="说明，如 机身工艺" />
+                    </div>
+                  </div>
+
+                  <div class="editor-group-title">图文对比表绑定 (image_table · 含对应产品图)</div>
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>模块标题</span>
+                      <input id="edImgTableTitle" class="input" placeholder="例如: 系列型号对比" />
+                    </label>
+                    <label class="field">
+                      <span>展示形态</span>
+                      <select id="edImgTableMode" class="input">
+                        <option value="rows">rows · 经典横向图文表格</option>
+                        <option value="cards-table">cards-table · 紧凑图文卡片流</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>数据源文件（Excel / CSV）</span>
+                      <select id="edImgTableFile" class="input"></select>
+                    </label>
+                    <label class="field">
+                      <span>Excel 工作表名称（Sheet，CSV 留空）</span>
+                      <input id="edImgTableSheet" class="input" list="edImgTableSheetList" placeholder="留空默认读第 1 个工作表" />
+                      <datalist id="edImgTableSheetList"></datalist>
+                    </label>
+                  </div>
+                  <label class="field" style="margin-top:10px;">
+                    <span>指定显示的参数列（英文逗号分隔；留空则自动显示除「产品图/型号/标签/说明」外的全部列）</span>
+                    <input id="edImgTableCols" class="input" placeholder="例如: 额定功率, 功放芯片, 推荐音箱（推荐留空自动识别）" />
+                  </label>
+
+                  <div class="editor-group-title">完整规格参数表绑定 (spec_sheet · 分组 / 参数项 / 参数值)</div>
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>模块标题</span>
+                      <input id="edSpecSheetTitle" class="input" placeholder="例如: 完整技术参数" />
+                    </label>
+                    <label class="field">
+                      <span>表底注释 (footnote)</span>
+                      <input id="edSpecSheetFootnote" class="input" placeholder="例如: 以上数据为实验室 4Ω 负载实测值" />
+                    </label>
+                    <label class="field">
+                      <span>数据源文件（Excel / CSV）</span>
+                      <select id="edSpecSheetFile" class="input"></select>
+                    </label>
+                    <label class="field">
+                      <span>Excel 工作表名称（Sheet，CSV 留空）</span>
+                      <input id="edSpecSheetSheet" class="input" list="edSpecSheetSheetList" placeholder="留空默认读第 1 个工作表" />
+                      <datalist id="edSpecSheetSheetList"></datalist>
+                    </label>
+                  </div>
+
+                  <div class="editor-group-title">注意事项与包装清单 (notes_and_box · 选填)</div>
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>使用注意事项（每行一条）</span>
+                      <textarea id="edNotices" class="input textarea-input" rows="3" placeholder="接线前请确认电源已关闭&#10;请勿遮挡机身顶部散热孔"></textarea>
+                    </label>
+                    <label class="field">
+                      <span>包装清单（每行格式：配件名 | 数量）</span>
+                      <textarea id="edPacking" class="input textarea-input" rows="3" placeholder="功放主机 | × 1&#10;电源适配器 | × 1&#10;中文说明书 | × 1"></textarea>
+                    </label>
+                  </div>
+
+                  <div class="editor-save-bar">
+                    <span class="muted-hint" style="margin-top:0;">保存仅更新表单对应字段，完整保留 highlights / io_diagram / story 等其他自定义模块。</span>
+                    <button class="btn btn--primary" id="btnSaveSpecFormBottom" type="button">💾 保存并刷新预览</button>
+                  </div>
+                </div>
+
+                <!-- Section 4: Advanced Raw spec.yaml -->
+                <details class="card editor-advanced" id="editorRawDetails">
+                  <summary class="editor-advanced__summary">高级模式：查看或直接编辑完整 <code>spec.yaml</code>（支持全部 8 大模块精细编排）</summary>
+                  <div style="margin-top:12px;">
+                    <textarea id="edRawYaml" class="code-editor" style="min-height:280px;" spellcheck="false"></textarea>
+                    <div class="editor-save-bar">
+                      <span class="muted-hint" style="margin-top:0;">保存前会自动校验 YAML 语法与 <code>sections</code> 结构。</span>
+                      <button class="btn btn--primary btn--sm" id="btnSaveRawYaml" type="button">💾 校验并保存 spec.yaml</button>
+                    </div>
+                  </div>
+                </details>
               </div>
             </div>
 

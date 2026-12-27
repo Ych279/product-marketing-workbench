@@ -47,6 +47,9 @@ products/*/output*/
 *.avif
 *.heic
 *.xlsx
+*.xlsm
+*.xls
+*.xlsb
 *.docx
 .npmrc
 .vscode/

@@ -22,15 +22,27 @@ import {
 } from '../registry.mjs';
 import { runWorkflow } from '../runner.mjs';
 import {
+  isDemoSkuDir,
   productFile,
   resolveAssetFile,
   resolveSkuDir,
 } from '../../workflows/pdp-generator/paths.mjs';
 import { renderDetailPageHtml } from '../../workflows/pdp-generator/renderer.mjs';
+import {
+  getSectionTableRef,
+  loadTableFile,
+  parseTableRef,
+} from '../../workflows/pdp-generator/table-loader.mjs';
 import { outputParts } from '../output.mjs';
 import { loadRulesPack, resolveRenderOptions, runFullQa } from '../../workflows/pdp-generator/steps.mjs';
 
 const STUDIO_HOST = '127.0.0.1';
+const UPLOAD_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp'];
+const LIST_IMAGE_EXTS = [...UPLOAD_IMAGE_EXTS, '.svg'];
+const UPLOAD_TABLE_EXTS = ['.xlsx', '.xlsm', '.csv'];
+const RESERVED_WIN_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const MAX_UPLOAD_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -72,22 +84,390 @@ function studioConfig(config) {
   return { activePack: config.activePack, paths: config.paths, ai };
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 2 * 1024 * 1024) throw new Error('请求内容超过 2 MB');
+    if (size > maxBytes) {
+      const mb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+      throw Object.assign(new Error(`请求内容超过 ${mb} MB`), { status: 413 });
+    }
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw Object.assign(new Error('请求 JSON 格式不正确'), { status: 400 });
+  }
 }
 
 function isInsideDir(parentDir, targetPath) {
   const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath));
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function assertWritableSkuDir(rootDir, skuDir) {
+  if (isDemoSkuDir(rootDir, skuDir)) {
+    throw Object.assign(
+      new Error('内置演示目录 studio-demo 为只读示例，请先点击「+ 新建型号」创建您自己的产品目录后再上传素材或编辑文案。'),
+      { status: 400 }
+    );
+  }
+  if (!fs.existsSync(productFile(skuDir, 'spec.yaml'))) {
+    throw Object.assign(new Error('产品目录无效（缺少 spec.yaml）'), { status: 404 });
+  }
+}
+
+function sanitizeUploadFilename(rawName, allowedExts) {
+  const raw = String(rawName || '').trim();
+  if (!raw || raw.includes('/') || raw.includes('\\') || raw.includes('\0')) {
+    throw Object.assign(new Error('文件名不合法（不能包含路径分隔符）'), { status: 400 });
+  }
+  const base = path.basename(raw);
+  if (!base || base === '.' || base === '..' || base.endsWith('.') || base.endsWith(' ')) {
+    throw Object.assign(new Error('文件名不合法'), { status: 400 });
+  }
+  if (/[<>:"|?*\x00-\x1f]/.test(base)) {
+    throw Object.assign(new Error('文件名包含系统禁止字符 (< > : " | ? *)'), { status: 400 });
+  }
+  const ext = path.extname(base).toLowerCase();
+  const stem = path.basename(base, ext);
+  if (!stem || RESERVED_WIN_NAMES.test(stem)) {
+    throw Object.assign(new Error('文件名为系统保留名称，请重命名后再上传'), { status: 400 });
+  }
+  if (!allowedExts.includes(ext)) {
+    throw Object.assign(
+      new Error(`不支持的文件类型 (${ext || '无扩展名'})，支持：${allowedExts.join(' / ')}`),
+      { status: 400 }
+    );
+  }
+  return base;
+}
+
+function decodeBase64Payload(dataBase64, maxRawBytes = MAX_UPLOAD_FILE_BYTES) {
+  if (typeof dataBase64 !== 'string' || !dataBase64.trim()) {
+    throw Object.assign(new Error('文件内容为空'), { status: 400 });
+  }
+  const cleaned = dataBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+  if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+    throw Object.assign(new Error('文件 Base64 编码格式无效'), { status: 400 });
+  }
+  const buf = Buffer.from(cleaned, 'base64');
+  if (!buf.length) throw Object.assign(new Error('文件内容为空'), { status: 400 });
+  if (buf.length > maxRawBytes) {
+    throw Object.assign(
+      new Error(`单文件大小不能超过 ${Math.round(maxRawBytes / (1024 * 1024))} MB`),
+      { status: 413 }
+    );
+  }
+  return buf;
+}
+
+function registerPreviewAssets(previewAssets, skuDir, names) {
+  const key = path.resolve(skuDir);
+  const set = new Set(previewAssets.get(key));
+  for (const name of names) {
+    if (name) set.add(String(name));
+  }
+  previewAssets.delete(key);
+  previewAssets.set(key, set);
+  if (previewAssets.size > 100) previewAssets.delete(previewAssets.keys().next().value);
+}
+
+function summarizeTableFile(skuDir, fullPath, relPath, { sheet } = {}) {
+  const name = path.basename(fullPath);
+  const ext = path.extname(fullPath).toLowerCase();
+  const sizeKb = (fs.statSync(fullPath).size / 1024).toFixed(1);
+  try {
+    const loaded = loadTableFile(fullPath, { sheet });
+    const imageCol = loaded.headers.includes('产品图') ? '产品图' : '';
+    const imageChecks = [];
+    if (imageCol) {
+      for (const row of loaded.records) {
+        const imgName = String(row[imageCol] || '').trim();
+        if (!imgName) {
+          imageChecks.push({ file: '', exists: false, missingField: true });
+        } else {
+          try {
+            const resolved = resolveAssetFile(skuDir, imgName);
+            imageChecks.push({ file: imgName, exists: resolved.exists });
+          } catch {
+            imageChecks.push({ file: imgName, exists: false });
+          }
+        }
+      }
+    }
+    return {
+      name,
+      relPath,
+      ext,
+      sizeKb,
+      ok: true,
+      sheets: loaded.sheets || [],
+      sheetName: loaded.sheetName || '',
+      headers: loaded.headers,
+      rowCount: loaded.records.length,
+      previewRows: loaded.records.slice(0, 8),
+      imageCol,
+      imageSummary: imageCol
+        ? {
+            total: imageChecks.length,
+            matched: imageChecks.filter((c) => c.exists).length,
+            missing: imageChecks.filter((c) => !c.exists && !c.missingField).map((c) => c.file),
+            emptyCount: imageChecks.filter((c) => c.missingField).length,
+          }
+        : null,
+    };
+  } catch (err) {
+    return {
+      name,
+      relPath,
+      ext,
+      sizeKb,
+      ok: false,
+      error: err.message,
+      sheets: [],
+      sheetName: '',
+      headers: [],
+      rowCount: 0,
+      previewRows: [],
+      imageCol: '',
+      imageSummary: null,
+    };
+  }
+}
+
+function collectProductData(rootDir, skuDir, previewAssets) {
+  const specPath = productFile(skuDir, 'spec.yaml');
+  if (!fs.existsSync(specPath)) {
+    throw Object.assign(new Error('未找到 spec.yaml，请先选择有效产品目录'), { status: 404 });
+  }
+  const rawYaml = fs.readFileSync(specPath, 'utf8');
+  let spec = {};
+  let yamlError = '';
+  try {
+    spec = yaml.load(rawYaml) || {};
+  } catch (err) {
+    yamlError = err.message;
+  }
+
+  const images = [];
+  const assetTokens = [];
+  const scanImageDir = (dirPath, location) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const dirent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue;
+      const ext = path.extname(dirent.name).toLowerCase();
+      if (!LIST_IMAGE_EXTS.includes(ext)) continue;
+      const fullPath = path.join(dirPath, dirent.name);
+      const relPath = location === 'images' ? `images/${dirent.name}` : dirent.name;
+      const sizeKb = (fs.statSync(fullPath).size / 1024).toFixed(1);
+      assetTokens.push(relPath, dirent.name);
+      images.push({
+        name: dirent.name,
+        relPath,
+        location,
+        ext,
+        sizeKb,
+        url: `/api/pdp/asset?skuDir=${encodeURIComponent(skuDir)}&file=${encodeURIComponent(relPath)}`,
+      });
+    }
+  };
+  scanImageDir(productFile(skuDir, 'images'), 'images');
+  scanImageDir(skuDir, 'root');
+  images.sort((a, b) => {
+    if (a.location !== b.location) return a.location === 'images' ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
+  registerPreviewAssets(previewAssets, skuDir, assetTokens);
+
+  const tables = [];
+  const scanTableDir = (dirPath, location) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const dirent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue;
+      const ext = path.extname(dirent.name).toLowerCase();
+      if (!UPLOAD_TABLE_EXTS.includes(ext)) continue;
+      const fullPath = path.join(dirPath, dirent.name);
+      const relPath = location === 'tables' ? `tables/${dirent.name}` : dirent.name;
+      tables.push(summarizeTableFile(skuDir, fullPath, relPath));
+    }
+  };
+  scanTableDir(productFile(skuDir, 'tables'), 'tables');
+  scanTableDir(skuDir, 'root');
+  tables.sort((a, b) => a.relPath.localeCompare(b.relPath, 'zh-CN'));
+
+  return {
+    skuDir,
+    isDemo: isDemoSkuDir(rootDir, skuDir),
+    spec,
+    rawYaml,
+    yamlError,
+    images,
+    tables,
+  };
+}
+
+function applySectionTableBinding(sec, skuDir, { file, sheet, columns }) {
+  const cleanFile = String(file || '').trim().replace(/\\/g, '/');
+  const cleanSheet = String(sheet || '').trim();
+  const prevRef = getSectionTableRef(sec);
+  const prevParsed = parseTableRef(prevRef, sec.sheet);
+
+  delete sec.csv;
+  delete sec.file;
+  delete sec.table;
+  delete sec.sheet;
+
+  if (cleanFile) {
+    const ext = path.extname(cleanFile).toLowerCase();
+    if (ext === '.xlsx' || ext === '.xlsm') sec.file = cleanFile;
+    else sec.csv = cleanFile;
+    if (cleanSheet) sec.sheet = cleanSheet;
+  }
+
+  if (Array.isArray(columns)) {
+    const cleanedCols = columns.map((c) => String(c || '').trim()).filter(Boolean);
+    if (cleanedCols.length > 0) sec.columns = cleanedCols;
+    else delete sec.columns;
+  } else if (cleanFile && (cleanFile !== prevParsed.fileRef || cleanSheet !== prevParsed.sheet)) {
+    // When binding a new table or sheet, drop stale explicit columns if they don't match new headers
+    if (Array.isArray(sec.columns) && sec.columns.length > 0) {
+      try {
+        const targetPath = productFile(skuDir, cleanFile);
+        if (fs.existsSync(targetPath)) {
+          const loaded = loadTableFile(targetPath, { sheet: cleanSheet || undefined });
+          const headerSet = new Set(loaded.headers);
+          if (!sec.columns.some((col) => headerSet.has(col))) {
+            delete sec.columns;
+          }
+        }
+      } catch {
+        // Keep existing columns if unreadable
+      }
+    }
+  }
+}
+
+function applySpecFormUpdate(spec, skuDir, form) {
+  const next = spec && typeof spec === 'object' && !Array.isArray(spec) ? structuredClone(spec) : {};
+  next.meta = next.meta && typeof next.meta === 'object' ? next.meta : {};
+  next.sections = Array.isArray(next.sections) ? next.sections : [];
+
+  if (form.meta && typeof form.meta === 'object') {
+    for (const key of ['brand', 'model', 'title', 'footer']) {
+      if (typeof form.meta[key] === 'string') {
+        const val = form.meta[key].trim();
+        if (val) next.meta[key] = val;
+        else delete next.meta[key];
+      }
+    }
+  }
+
+  if (form.hero && typeof form.hero === 'object') {
+    let hero = next.sections.find((s) => s && s.type === 'hero');
+    if (!hero) {
+      hero = { id: 'cover', type: 'hero' };
+      next.sections.unshift(hero);
+    }
+    for (const key of ['tag', 'model', 'title', 'description', 'image']) {
+      if (typeof form.hero[key] === 'string') {
+        const val = form.hero[key].trim();
+        if (val) hero[key] = val;
+        else delete hero[key];
+      }
+    }
+    if (Array.isArray(form.hero.badges)) {
+      const cleaned = form.hero.badges
+        .map((b) => ({
+          value: String(b?.value || '').trim(),
+          label: String(b?.label || '').trim(),
+        }))
+        .filter((b) => b.value || b.label);
+      if (cleaned.length > 0) hero.badges = cleaned;
+      else delete hero.badges;
+    }
+  }
+
+  if (form.imageTable && typeof form.imageTable === 'object') {
+    const fileVal = typeof form.imageTable.file === 'string' ? form.imageTable.file.trim() : undefined;
+    let sec = next.sections.find((s) => s && s.type === 'image_table');
+    if (!sec && fileVal) {
+      sec = { id: 'compare', type: 'image_table', title: '系列型号对比', eyebrow: 'SERIES LINEUP' };
+      const heroIdx = next.sections.findIndex((s) => s && s.type === 'hero');
+      next.sections.splice(heroIdx >= 0 ? heroIdx + 1 : next.sections.length, 0, sec);
+    }
+    if (sec) {
+      if (typeof form.imageTable.title === 'string' && form.imageTable.title.trim()) {
+        sec.title = form.imageTable.title.trim();
+      }
+      if (typeof form.imageTable.mode === 'string' && ['rows', 'cards-table'].includes(form.imageTable.mode)) {
+        sec.mode = form.imageTable.mode;
+      }
+      if (fileVal !== undefined) {
+        applySectionTableBinding(sec, skuDir, {
+          file: fileVal,
+          sheet: form.imageTable.sheet,
+          columns: form.imageTable.columns,
+        });
+      }
+    }
+  }
+
+  if (form.specSheet && typeof form.specSheet === 'object') {
+    const fileVal = typeof form.specSheet.file === 'string' ? form.specSheet.file.trim() : undefined;
+    let sec = next.sections.find((s) => s && s.type === 'spec_sheet');
+    if (!sec && fileVal) {
+      sec = { id: 'specs', type: 'spec_sheet', title: '完整技术参数', eyebrow: 'SPECIFICATION' };
+      next.sections.push(sec);
+    }
+    if (sec) {
+      if (typeof form.specSheet.title === 'string' && form.specSheet.title.trim()) {
+        sec.title = form.specSheet.title.trim();
+      }
+      if (typeof form.specSheet.footnote === 'string') {
+        const fn = form.specSheet.footnote.trim();
+        if (fn) sec.footnote = fn;
+        else delete sec.footnote;
+      }
+      if (fileVal !== undefined) {
+        applySectionTableBinding(sec, skuDir, {
+          file: fileVal,
+          sheet: form.specSheet.sheet,
+        });
+      }
+    }
+  }
+
+  if (form.notes && typeof form.notes === 'object') {
+    const notices = Array.isArray(form.notes.notices)
+      ? form.notes.notices.map((s) => String(s || '').trim()).filter(Boolean)
+      : null;
+    const packing = Array.isArray(form.notes.packing_list)
+      ? form.notes.packing_list
+          .map((p) => ({
+            name: String(p?.name ?? p?.item ?? '').trim(),
+            qty: String(p?.qty || '').trim() || '× 1',
+          }))
+          .filter((p) => p.name)
+      : null;
+
+    let sec = next.sections.find((s) => s && s.type === 'notes_and_box');
+    const hasContent = (notices && notices.length > 0) || (packing && packing.length > 0);
+    if (!sec && hasContent) {
+      sec = { id: 'notes', type: 'notes_and_box', title: '使用说明与包装清单', eyebrow: 'PACKAGE & NOTES' };
+      next.sections.push(sec);
+    }
+    if (sec) {
+      if (notices !== null) sec.notices = notices;
+      if (packing !== null) sec.packing_list = packing;
+    }
+  }
+
+  return next;
 }
 
 function listProducts(rootDir) {
@@ -521,6 +901,187 @@ export function createStudioServer({ rootDir = path.resolve(import.meta.dirname,
         return sendText(res, 200, html, 'text/html; charset=utf-8');
       }
 
+      // ---------- API: PDP Product Material & Copy Editor ----------
+      if (req.method === 'GET' && pathname === '/api/pdp/product-data') {
+        const sku = url.searchParams.get('sku') || undefined;
+        const dir = url.searchParams.get('dir') || undefined;
+        const skuDir = resolveSkuDir({
+          skuArg: sku,
+          dirArg: dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        const data = collectProductData(rootDir, skuDir, previewAssets);
+        return sendJson(res, 200, data);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/pdp/table-preview') {
+        const sku = url.searchParams.get('sku') || undefined;
+        const dir = url.searchParams.get('dir') || undefined;
+        const relFile = String(url.searchParams.get('file') || '').trim();
+        const sheet = String(url.searchParams.get('sheet') || '').trim() || undefined;
+        if (!relFile) return sendJson(res, 400, { error: '请指定表格文件' });
+        const skuDir = resolveSkuDir({
+          skuArg: sku,
+          dirArg: dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        const fullPath = productFile(skuDir, relFile);
+        const ext = path.extname(fullPath).toLowerCase();
+        if (!UPLOAD_TABLE_EXTS.includes(ext) || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+          return sendJson(res, 404, { error: '找不到指定的表格文件' });
+        }
+        return sendJson(res, 200, summarizeTableFile(skuDir, fullPath, relFile.replace(/\\/g, '/'), { sheet }));
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/upload-image') {
+        const body = await readJsonBody(req, MAX_UPLOAD_JSON_BYTES);
+        const skuDir = resolveSkuDir({
+          skuArg: body.sku,
+          dirArg: body.dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        assertWritableSkuDir(rootDir, skuDir);
+        const safeName = sanitizeUploadFilename(body.filename, UPLOAD_IMAGE_EXTS);
+        const buf = decodeBase64Payload(body.dataBase64);
+        const imagesDir = productFile(skuDir, 'images');
+        fs.mkdirSync(imagesDir, { recursive: true });
+        const target = productFile(skuDir, 'images', safeName);
+        if (fs.existsSync(target) && body.overwrite !== true) {
+          return sendJson(res, 409, { code: 'ASSET_EXISTS', error: '已存在同名图片' });
+        }
+        fs.writeFileSync(target, buf, { flag: body.overwrite === true ? 'w' : 'wx' });
+        const relPath = `images/${safeName}`;
+        registerPreviewAssets(previewAssets, skuDir, [relPath, safeName]);
+        return sendJson(res, 200, {
+          ok: true,
+          filename: safeName,
+          relPath,
+          sizeKb: (buf.length / 1024).toFixed(1),
+          url: `/api/pdp/asset?skuDir=${encodeURIComponent(skuDir)}&file=${encodeURIComponent(relPath)}`,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/delete-image') {
+        const body = await readJsonBody(req);
+        const skuDir = resolveSkuDir({
+          skuArg: body.sku,
+          dirArg: body.dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        assertWritableSkuDir(rootDir, skuDir);
+        const relPath = String(body.relPath || '').trim();
+        if (!relPath) return sendJson(res, 400, { error: '未指定要删除的图片路径' });
+        if (!/^(?:images\/)?[^/\\:]+$/.test(relPath)) return sendJson(res, 400, { error: '请选择素材列表中的图片' });
+        const target = productFile(skuDir, relPath);
+        const ext = path.extname(target).toLowerCase();
+        if (!LIST_IMAGE_EXTS.includes(ext)) {
+          return sendJson(res, 400, { error: '仅允许删除产品目录内的图片文件' });
+        }
+        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          return sendJson(res, 404, { error: '图片文件不存在' });
+        }
+        fs.unlinkSync(target);
+        return sendJson(res, 200, { ok: true, deleted: relPath });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/upload-table') {
+        const body = await readJsonBody(req, MAX_UPLOAD_JSON_BYTES);
+        const skuDir = resolveSkuDir({
+          skuArg: body.sku,
+          dirArg: body.dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        assertWritableSkuDir(rootDir, skuDir);
+        const safeName = sanitizeUploadFilename(body.filename, UPLOAD_TABLE_EXTS);
+        const buf = decodeBase64Payload(body.dataBase64);
+        const tablesDir = productFile(skuDir, 'tables');
+        fs.mkdirSync(tablesDir, { recursive: true });
+        const target = productFile(skuDir, 'tables', safeName);
+        const existedBefore = fs.existsSync(target);
+        if (existedBefore && body.overwrite !== true) {
+          return sendJson(res, 409, { code: 'ASSET_EXISTS', error: '已存在同名表格' });
+        }
+        const backupBuf = existedBefore ? fs.readFileSync(target) : null;
+        fs.writeFileSync(target, buf, { flag: existedBefore ? 'w' : 'wx' });
+
+        const relPath = `tables/${safeName}`;
+        const summary = summarizeTableFile(skuDir, target, relPath);
+        if (!summary.ok) {
+          if (existedBefore && backupBuf) fs.writeFileSync(target, backupBuf);
+          else if (fs.existsSync(target)) fs.unlinkSync(target);
+          return sendJson(res, 400, { error: `表格解析失败，未保存：${summary.error}` });
+        }
+        return sendJson(res, 200, { ok: true, table: summary });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/delete-table') {
+        const body = await readJsonBody(req);
+        const skuDir = resolveSkuDir({
+          skuArg: body.sku,
+          dirArg: body.dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        assertWritableSkuDir(rootDir, skuDir);
+        const relPath = String(body.relPath || '').trim();
+        if (!relPath) return sendJson(res, 400, { error: '未指定要删除的表格路径' });
+        if (!/^(?:tables\/)?[^/\\:]+$/.test(relPath)) return sendJson(res, 400, { error: '请选择素材列表中的表格' });
+        const target = productFile(skuDir, relPath);
+        const ext = path.extname(target).toLowerCase();
+        if (!UPLOAD_TABLE_EXTS.includes(ext)) {
+          return sendJson(res, 400, { error: '仅允许删除产品目录内的表格文件' });
+        }
+        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          return sendJson(res, 404, { error: '表格文件不存在' });
+        }
+        fs.unlinkSync(target);
+        return sendJson(res, 200, { ok: true, deleted: relPath });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/save-spec') {
+        const body = await readJsonBody(req);
+        const skuDir = resolveSkuDir({
+          skuArg: body.sku,
+          dirArg: body.dir,
+          rootDir,
+          productsRoot: resolveProductsRoot(rootDir),
+        });
+        assertWritableSkuDir(rootDir, skuDir);
+        const specPath = productFile(skuDir, 'spec.yaml');
+
+        if (typeof body.rawYaml === 'string') {
+          let parsed;
+          try {
+            parsed = yaml.load(body.rawYaml);
+          } catch (err) {
+            return sendJson(res, 400, { error: `YAML 语法错误: ${err.message}` });
+          }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.sections) || !parsed.sections.length) {
+            return sendJson(res, 400, { error: 'spec.yaml 必须包含有效的 sections 模块列表' });
+          }
+          fs.writeFileSync(specPath, body.rawYaml, 'utf8');
+          return sendJson(res, 200, { ok: true, spec: parsed, rawYaml: body.rawYaml });
+        }
+
+        if (body.form && typeof body.form === 'object') {
+          const existing = yaml.load(fs.readFileSync(specPath, 'utf8')) || {};
+          const updated = applySpecFormUpdate(existing, skuDir, body.form);
+          if (!Array.isArray(updated.sections) || !updated.sections.length) {
+            return sendJson(res, 400, { error: 'spec.yaml 必须至少保留一个有效模块' });
+          }
+          const dumped = yaml.dump(updated, { lineWidth: 120, noRefs: true });
+          fs.writeFileSync(specPath, dumped, 'utf8');
+          return sendJson(res, 200, { ok: true, spec: updated, rawYaml: dumped });
+        }
+
+        return sendJson(res, 400, { error: '请提供 form 表单数据或 rawYaml 文本' });
+      }
+
       // ---------- API: PDP QA Check & Workflow Execution ----------
       if (req.method === 'POST' && pathname === '/api/pdp/qa') {
         const body = await readJsonBody(req);
@@ -533,6 +1094,7 @@ export function createStudioServer({ rootDir = path.resolve(import.meta.dirname,
         const qa = runFullQa(skuDir, rootDir);
         return sendJson(res, 200, {
           ok: qa.errors.length === 0,
+          sampleNotice: qa.sampleNotice,
           skuDir,
           errors: qa.errors,
           warnings: qa.warnings,
@@ -749,7 +1311,7 @@ export function createStudioServer({ rootDir = path.resolve(import.meta.dirname,
 
       sendText(res, 404, 'Not Found');
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.status || 500, { ok: false, error: err.message });
     }
   });
 

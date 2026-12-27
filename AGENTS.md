@@ -15,7 +15,7 @@
    * **工作流支持自由修改**：步骤开关/顺序、多平台预设、输出子目录命名格式、行业敏感词库、以及详情彩页版式模板全部外置在 YAML/CSS 中，无需改动核心执行代码即可自定义。
 2. **产品详情彩页工作流 `pdp-generator`（✅ 已完整落地，面向客户发图与资料彩页）**：
    * 去除电商平台预设干扰，内置 **4 套彩页版式模板**（`hifi-flagship` / `catalog-clean` / `compact-cards` / `retro-acoustic`）+ **3 套配色主题**；
-   * 支持产品图片 + 带对应产品图的 CSV/YAML 表格 + 文字说明 → 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
+   * 支持产品图片 + 带对应产品图的 **Excel (`.xlsx` / `.xlsm`) / CSV / YAML** 表格 + 文字说明（含 Web UI 内直接上传素材与可视化表单编辑）→ 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
    * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
 4. **每日多平台产品发文工作流 `daily-content`（🚧 框架占位已注册，优先待实现）**：
@@ -83,8 +83,8 @@ product-marketing-workbench/
 │   ├── interactive.mjs                       # 备选终端交互菜单逻辑
 │   ├── mcp/server.mjs                        # ✅ 零依赖标准 MCP Server（stdio JSON-RPC，暴露 7 个工作台工具）
 │   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（零额外依赖，node:http）
-│       ├── server.mjs                        # 本地 API 与静态服务（预览/出图/目录浏览器/编辑配置/MCP配置）
-│       └── public/                           # index.html / styles.css / app.js（工作流中心 / 知识库 / MCP）
+│       ├── server.mjs                        # 本地 API 与静态服务（预览/出图/素材上传与编辑/目录浏览器/配置/MCP）
+│       └── public/                           # index.html / styles.css / app.js（工作流中心 / 素材与文案 / 知识库 / MCP）
 ├── workflows/
 │   ├── registry.json                         # 已注册工作流总表（可启停/排序/新增）
 │   ├── pdp-generator/                        # ✅ 工作流 1：产品详情彩页（客户发图/画册，无电商预设干扰）
@@ -92,6 +92,9 @@ product-marketing-workbench/
 │   │   ├── steps.mjs                         # 原子步骤实现（加载/素材校验/合规体检/渲染/切片/报告）
 │   │   ├── renderer.mjs                      # 8 模块渲染引擎（支持模板 override.css + 跨盘符图片路径）
 │   │   ├── csv.mjs                           # RFC-4180 CSV 解析器
+│   │   ├── xlsx.mjs                          # 零依赖纯 Node Excel (.xlsx / .xlsm) 多工作表解析器
+│   │   ├── table-loader.mjs                  # 统一 CSV / Excel 表格加载器（支持 sheet 与 #SheetName）
+│   │   ├── power-check.mjs                   # 功率与负载阻抗 / RMS 专项质检
 │   │   ├── paths.mjs                         # 外部目录/平铺图/中文与 # 安全编码 + 跨盘符 URL
 │   │   └── templates/                        # ★ 4 套可选可编辑详情彩页版式模板
 │   ├── ecommerce-detail/                     # ✅ 工作流 2：电商详情页（淘宝/天猫/京东/抖音上架专用）

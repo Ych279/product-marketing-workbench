@@ -138,6 +138,6 @@ sections:
 
 ## 保存与一键出图（3 步）
 
-1. 在电脑上运行 `node scripts/new-sku.mjs 您的型号名`（或直接复制 `products/studio-demo` 文件夹并重命名）。
+1. 在电脑上运行 `node scripts/new-sku.mjs 您的型号名` 新建空白产品目录，保留 `products/studio-demo` 供预览。
 2. 把产品图片放进 `images/`，把 AI 生成的 3 段内容分别粘贴覆盖到 `spec.yaml`、`tables/series-models.csv`、`tables/specs.csv`（用记事本保存时编码选 **UTF-8**）。
 3. 双击根目录 **`工作台.bat`**，选择型号和模板。核对产品图、功率条件、接口和质检报告后，选择目录并导出。

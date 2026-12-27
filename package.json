@@ -1,10 +1,10 @@
 {
   "name": "product-marketing-workbench",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
-  "description": "Windows 本地产品营销工作台，使用图片与 CSV/YAML 生成产品彩页和电商详情页，支持 MCP 与可编辑模板",
+  "description": "Windows 本地产品营销工作台，上传图片和 Excel / CSV，编辑文案并生成产品彩页和电商详情页，支持 MCP 与可编辑模板",
   "engines": { "node": ">=22" },
   "type": "module",
   "scripts": {

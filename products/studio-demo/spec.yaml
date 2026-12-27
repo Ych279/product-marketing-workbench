@@ -1,21 +1,21 @@
 # 虚构示例。图片为原创矢量示意图，所有文字由工作台排版。
 theme: dark-gold
 meta:
-  brand: "暮屿 · 概念设计"
-  model: "M01"
-  title: "暮屿 M01 桌面音箱（虚构示例）"
-  footer: "仅供展示排版。产品、型号和配色均为虚构，插图不代表实物。"
+  brand: "品牌名称 · 示例展示"
+  model: "DEMO-001"
+  title: "桌面音箱 · 演示型号"
+  footer: "仅供模板预览。产品、型号和配色均为虚构，插图不代表实物。"
 sections:
   - id: cover
     type: hero
-    tag: "非在售产品"
-    model: "M01   /   DESK SERIES"
+    tag: "模板预览 · 仅供演示"
+    model: "DEMO-001   /   DESK SERIES"
     title: "把音乐留在手边"
     description: "一对桌面音箱，两种配色。让琥珀色与石墨灰，在书桌上各有自己的位置。"
     image: pair.svg
     image_fit: cover
     badges:
-      - { value: "M01", label: "桌面系列" }
+      - { value: "001", label: "演示编号" }
       - { value: "琥珀", label: "暖色款" }
       - { value: "石墨", label: "冷色款" }
       - { value: "双拼", label: "混搭组合" }

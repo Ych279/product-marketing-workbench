@@ -1,6 +1,6 @@
 ---
 name: audio-detail-page
-description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Skill。支持用户自选输出路径（未选路径不运行）、4 套可选可编辑彩页模板与声明式可修改工作流，将产品图片、带对应产品图的 CSV/YAML 表格和文字说明转化为 2x 超清 PNG/JPG 长图与电商切片。
+description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Skill。支持用户自选输出路径（未选路径不运行）、4 套可选可编辑彩页模板与声明式可修改工作流，将产品图片、带对应产品图的 Excel (.xlsx)/CSV/YAML 表格和文字说明转化为 2x 超清 PNG/JPG 长图与电商切片。
 ---
 
 # 产品详情彩页生成技能（`pdp-generator` · 项目级 Skill）
@@ -36,10 +36,10 @@ node scripts/new-sku.mjs --dir "<外部产品目录>" --template <模板ID>
 ```
 盘点 `images/`（或目录根目录）内全部真实图片文件名；注意 YAML 中若文件名含 `#` 或冒号必须加双引号；CSV 含英文逗号的单元格用双引号包裹。
 
-### 第 3 步：填写 `spec.yaml` 与 `tables/*.csv`
-* `tables/series-models.csv` / `tables/matching-gear.csv`：带对应产品图的表格，保留 `产品图,型号,标签,...,说明,高亮` 列。
-* `tables/specs.csv`：完整规格表，固定 3 列 `分组,参数项,参数值`。
-* `spec.yaml`：可设置 `template: <模板ID>`、8 种模块（`hero` | `highlights` | `image_table` | `io_diagram` | `acoustic_metrics` | `gallery_story` | `spec_sheet` | `notes_and_box`）。
+### 第 3 步：填写 `spec.yaml` 与表格（原生支持 `.xlsx` / `.xlsm` 与 `.csv`）
+* `tables/*.xlsx` 或 `tables/series-models.csv`：带对应产品图的表格，保留 `产品图,型号,标签,...,说明,高亮` 列；同一 Excel 多工作表可通过 `sheet: 工作表名` 或 `file: tables/产品总表.xlsx#型号对比` 指定。
+* `tables/*.xlsx` 或 `tables/specs.csv`：完整规格表，固定 3 列 `分组,参数项,参数值`。
+* `spec.yaml`：可设置 `template: <模板ID>`、8 种模块（`hero` | `highlights` | `image_table` | `io_diagram` | `acoustic_metrics` | `gallery_story` | `spec_sheet` | `notes_and_box`）；非技术用户也可直接在工作台 UI「素材与文案」标签页上传图片/Excel 并可视化编辑。
 
 ### 第 4 步：执行质检与高清出图
 ```powershell
@@ -59,4 +59,4 @@ node core/runner.mjs run pdp-generator --sku <SKU> --template <模板ID>
 
 ## 发布示例
 
-`studio-demo` 仅用于演示，含有原创矢量示意图，禁止将示例当成真实产品。正式交付时替换全部示意图与虚构内容。电商平台预设在 `ecommerce-detail` 中使用。
+`studio-demo` 是只读示例，使用演示编号和原创矢量示意图。内置模板新建型号时只初始化型号和空白首屏。请在「素材与文案」填写标题，上传自有图片和表格，再绑定数据源。旧版创建的产品请检查是否仍含演示内容。电商平台预设在 `ecommerce-detail` 中使用。

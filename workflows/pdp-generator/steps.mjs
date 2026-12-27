@@ -12,7 +12,8 @@ import {
 import { outputParts, reserveOutputDir } from '../../core/output.mjs';
 import { requireLocalBrowser } from '../../core/browser.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
-import { resolveAssetFile, resolveSkuDir, resolveTableFile } from './paths.mjs';
+import { isDemoSkuDir, productFile, resolveAssetFile, resolveSkuDir } from './paths.mjs';
+import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath } from './table-loader.mjs';
 import { checkPowerRatings } from './power-check.mjs';
 import { renderDetailPageHtml, resolveTableRows } from './renderer.mjs';
 
@@ -75,10 +76,10 @@ function collectImages(spec, skuDir) {
     if (sec.type === 'image_table') {
       const imageCol = sec.image_col || '产品图';
       const nameCol = sec.name_col || '型号';
-      if (sec.csv) {
-        const csvPath = resolveTableFile(skuDir, sec.csv);
-        if (!fs.existsSync(csvPath)) {
-          refs.push({ location: `模块 [${tag}] CSV 数据源`, file: sec.csv, fullPath: csvPath, exists: false });
+      if (getSectionTableRef(sec)) {
+        const resolved = resolveSectionTablePath(skuDir, sec);
+        if (!fs.existsSync(resolved.fullPath) || !fs.statSync(resolved.fullPath).isFile()) {
+          refs.push({ location: `模块 [${tag}] 表格数据源`, file: resolved.raw, fullPath: resolved.fullPath, exists: false });
           continue;
         }
       }
@@ -99,10 +100,10 @@ function collectImages(spec, skuDir) {
       });
     }
 
-    if (sec.type === 'spec_sheet' && sec.csv) {
-      const csvPath = resolveTableFile(skuDir, sec.csv);
-      if (!fs.existsSync(csvPath)) {
-        refs.push({ location: `规格表 [${tag}] CSV 数据源`, file: sec.csv, fullPath: csvPath, exists: false });
+    if (sec.type === 'spec_sheet' && getSectionTableRef(sec)) {
+      const resolved = resolveSectionTablePath(skuDir, sec);
+      if (!fs.existsSync(resolved.fullPath) || !fs.statSync(resolved.fullPath).isFile()) {
+        refs.push({ location: `规格表 [${tag}] 表格数据源`, file: resolved.raw, fullPath: resolved.fullPath, exists: false });
       }
     }
   }
@@ -143,19 +144,32 @@ export function runAssetCheck(spec, skuDir) {
   return { errors, warnings, passed };
 }
 
-export function runComplianceCheck(spec, skuDir, rules = DEFAULT_RULES) {
+export function runComplianceCheck(spec, skuDir, rules = DEFAULT_RULES, rootDir = path.resolve(import.meta.dirname, '../..')) {
   const errors = [];
   const warnings = [];
   const passed = [];
 
   const textCorpus = collectAllText(spec);
   for (const sec of spec.sections || []) {
-    if (sec.csv) {
-      const p = resolveTableFile(skuDir, sec.csv);
-      if (fs.existsSync(p)) textCorpus.push(fs.readFileSync(p, 'utf8'));
+    if (getSectionTableRef(sec)) {
+      const resolved = resolveSectionTablePath(skuDir, sec);
+      if (fs.existsSync(resolved.fullPath) && fs.statSync(resolved.fullPath).isFile()) {
+        textCorpus.push(extractTablePlainText(resolved.fullPath, { sheet: resolved.sheet }));
+      }
     }
   }
   const merged = textCorpus.join('\n');
+  const hero = spec.sections?.find(section => section?.type === 'hero');
+  let sampleNotice = '';
+  if (isDemoSkuDir(rootDir, skuDir)) {
+    sampleNotice = '当前是只读演示产品，导出的图片仅供预览。';
+  } else if (/品牌名称 · 示例展示|DEMO-001\b|仅供展示排版|仅供模板预览|此页仅展示设计概念|桌面音箱（虚构示例）|M01\s+\/\s+DESK SERIES|原创矢量示意图/.test(merged)) {
+    sampleNotice = '检测到演示文案或示例型号，正式交付前请核对并替换。';
+    warnings.push(sampleNotice);
+  } else if (hero && !hero.title && !spec.meta?.title && !hero.image) {
+    sampleNotice = '首屏尚未填写产品标题或选择主图，请在「素材与文案」中补充。';
+    warnings.push(sampleNotice);
+  }
 
   const riskyWords = rules.riskyAdWords || DEFAULT_RULES.riskyAdWords;
   const foundRisky = riskyWords.filter((w) => w && merged.includes(w));
@@ -178,21 +192,22 @@ export function runComplianceCheck(spec, skuDir, rules = DEFAULT_RULES) {
     }
   }
 
-  return { errors, warnings, passed };
+  return { errors, warnings, passed, sampleNotice };
 }
 
 export function runFullQa(skuDir, rootDir, rulesFileRel) {
-  const specPath = path.join(skuDir, 'spec.yaml');
+  const specPath = productFile(skuDir, 'spec.yaml');
   if (!fs.existsSync(specPath)) {
     throw new Error(`找不到配置文件: ${specPath}`);
   }
   const spec = yaml.load(fs.readFileSync(specPath, 'utf8'));
   const rules = loadRulesPack(rootDir, rulesFileRel);
   const assets = runAssetCheck(spec, skuDir);
-  const comp = runComplianceCheck(spec, skuDir, rules);
+  const comp = runComplianceCheck(spec, skuDir, rules, rootDir);
   return {
     spec,
     rules,
+    sampleNotice: comp.sampleNotice,
     errors: [...assets.errors, ...comp.errors],
     warnings: [...assets.warnings, ...comp.warnings],
     passed: [...assets.passed, ...comp.passed],
@@ -338,7 +353,7 @@ export async function prepareContext(ctx) {
 export const STEP_HANDLERS = {
   async 'load-spec'(ctx, step) {
     const { rootDir, workflow, options, state } = ctx;
-    const specPath = path.join(state.skuDir, 'spec.yaml');
+    const specPath = productFile(state.skuDir, 'spec.yaml');
     if (!fs.existsSync(specPath)) {
       throw new Error(`找不到产品配置文件: ${specPath}`);
     }
@@ -387,7 +402,7 @@ export const STEP_HANDLERS = {
 
   async 'qa-compliance'(ctx, step) {
     const { state, options } = ctx;
-    const res = runComplianceCheck(state.spec, state.skuDir, state.rules);
+    const res = runComplianceCheck(state.spec, state.skuDir, state.rules, ctx.rootDir);
     state.qa.errors.push(...res.errors);
     state.qa.warnings.push(...res.warnings);
     state.qa.passed.push(...res.passed);

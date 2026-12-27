@@ -8,6 +8,9 @@ const appState = {
   zoom: 'fit',
   exporting: false,
   renderState: {},
+  productData: null,
+  tableOverrides: {},
+  newSkuOpenEditor: false,
 };
 
 const pickerState = {
@@ -471,21 +474,570 @@ function applyPreviewZoom() {
   shell.style.height = Math.ceil(height * zoom) + 'px';
 }
 
-function refreshPreview() {
+function refreshPreview({ switchToPreview = true } = {}) {
   const cfg = currentRenderCfg();
   const frame = $('previewFrame');
   if (!appState.selectedSku && !appState.externalSkuDir) {
     frame.removeAttribute('src');
     return;
   }
-  switchSubtab('preview');
+  if (switchToPreview) switchSubtab('preview');
   const params = previewParams(cfg.template);
   if (cfg.preset) params.set('preset', cfg.preset);
   if (cfg.theme) params.set('theme', cfg.theme);
   if (cfg.width) params.set('width', cfg.width);
   frame.onload = applyPreviewZoom;
   frame.src = '/api/pdp/preview?' + params;
-  $('subpane-preview').scrollTo(0, 0);
+  if (switchToPreview) $('subpane-preview').scrollTo(0, 0);
+}
+
+/* ==================== Visual Material Upload & Copy Editor ==================== */
+
+function productPayloadBase() {
+  return {
+    sku: appState.externalSkuDir ? undefined : appState.selectedSku,
+    dir: appState.externalSkuDir || undefined,
+  };
+}
+
+function productQueryString() {
+  const params = new URLSearchParams();
+  if (appState.externalSkuDir) params.set('dir', appState.externalSkuDir);
+  else if (appState.selectedSku) params.set('sku', appState.selectedSku);
+  return params.toString();
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`读取文件失败: ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function splitTableRefUi(sec) {
+  const raw = String(sec?.file || sec?.table || sec?.csv || '').trim().replace(/\\/g, '/');
+  const m = /^(.*?\.(?:xlsx|xlsm))#(.+)$/i.exec(raw);
+  if (m) return { file: m[1].trim(), sheet: sec?.sheet || m[2].trim() };
+  return { file: raw, sheet: String(sec?.sheet || '').trim() };
+}
+
+function syncSheetDatalist(fileRelPath, datalistId) {
+  const listEl = $(datalistId);
+  listEl.replaceChildren();
+  const tables = appState.productData?.tables || [];
+  const norm = String(fileRelPath || '').replace(/\\/g, '/');
+  const found = tables.find((t) => t.relPath === norm || t.name === norm);
+  for (const s of found?.sheets || []) {
+    const opt = document.createElement('option');
+    opt.value = s;
+    listEl.appendChild(opt);
+  }
+}
+
+function populateTableFileSelect(selectEl, currentFile) {
+  const tables = appState.productData?.tables || [];
+  const normCurrent = String(currentFile || '').replace(/\\/g, '/');
+  selectEl.replaceChildren();
+  selectEl.add(new Option('（不绑定外部表格文件）', ''));
+  let matched = false;
+  for (const t of tables) {
+    const sheetInfo = t.sheets?.length > 1 ? ` · ${t.sheets.length}个工作表` : '';
+    const opt = new Option(`${t.relPath} (${t.rowCount}行${sheetInfo})`, t.relPath);
+    if (normCurrent && (t.relPath === normCurrent || t.name === normCurrent)) {
+      opt.selected = true;
+      matched = true;
+    }
+    selectEl.add(opt);
+  }
+  if (normCurrent && !matched) {
+    const opt = new Option(`${normCurrent}（未找到）`, normCurrent, true, true);
+    selectEl.add(opt);
+  }
+}
+
+function renderEditorImages() {
+  const data = appState.productData;
+  const grid = $('editorImageGrid');
+  grid.replaceChildren();
+  if (!data) {
+    $('editorImageCount').textContent = '0';
+    return;
+  }
+  const images = data.images || [];
+  $('editorImageCount').textContent = String(images.length);
+  const heroSec = (data.spec?.sections || []).find((s) => s && s.type === 'hero');
+  const heroImg = String(heroSec?.image || '').replace(/^\.?\/?images\//i, '');
+
+  if (images.length === 0) {
+    grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;padding:24px 12px;"><div class="empty-state__desc">暂无产品图片，点击右上角「+ 上传产品图片」即可直接导入 .jpg / .png / .webp。</div></div>';
+    return;
+  }
+
+  for (const img of images) {
+    const isHero = Boolean(heroImg) && (heroImg === img.name || heroImg === img.relPath);
+    const card = document.createElement('div');
+    card.className = `media-card${isHero ? ' is-hero' : ''}`;
+    card.innerHTML = `
+      <div class="media-card__thumb" title="点击查看大图">
+        <img src="${escapeText(img.url)}&_v=${Date.now()}" alt="${escapeText(img.name)}" />
+        ${isHero ? '<span class="media-card__badge">首屏主图</span>' : ''}
+      </div>
+      <div class="media-card__body">
+        <div class="media-card__name" title="${escapeText(img.relPath)}">${escapeText(img.name)}</div>
+        <div class="media-card__meta">${escapeText(img.relPath)} · ${escapeText(img.sizeKb)} KB</div>
+        <div class="media-card__actions">
+          <button type="button" class="btn btn--outline" data-act="copy">复制名</button>
+          <button type="button" class="btn btn--outline" data-act="hero"${data.isDemo ? ' disabled' : ''}>${isHero ? '当前主图' : '设为主图'}</button>
+          <button type="button" class="btn btn--danger-ghost" data-act="del"${data.isDemo ? ' disabled' : ''}>删</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('.media-card__thumb').addEventListener('click', () => {
+      $('lightboxTitle').textContent = `${img.relPath} (${img.sizeKb} KB)`;
+      $('lightboxImg').src = `${img.url}&_v=${Date.now()}`;
+      $('lightboxModal').hidden = false;
+    });
+    card.querySelector('[data-act="copy"]').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(img.name);
+        showToast(`已复制文件名 "${img.name}"，可直接粘贴到表格「产品图」列`, 'ok');
+      } catch {
+        showToast(`图片文件名：${img.name}`);
+      }
+    });
+    card.querySelector('[data-act="hero"]').addEventListener('click', async () => {
+      try {
+        await api('/api/pdp/save-spec', {
+          method: 'POST',
+          body: JSON.stringify({ ...productPayloadBase(), form: { hero: { image: img.name } } }),
+        });
+        await loadProductEditorData();
+        renderTemplates();
+        refreshPreview({ switchToPreview: false });
+        showToast(`已将 "${img.name}" 设为首屏主图`, 'ok');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+    card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+      if (!window.confirm(`确定删除图片 "${img.relPath}" 吗？`)) return;
+      try {
+        await api('/api/pdp/delete-image', {
+          method: 'POST',
+          body: JSON.stringify({ ...productPayloadBase(), relPath: img.relPath }),
+        });
+        await loadProductEditorData();
+        renderTemplates();
+        refreshPreview({ switchToPreview: false });
+        showToast(`已删除图片 ${img.name}`, 'ok');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+    grid.appendChild(card);
+  }
+}
+
+function renderEditorTables() {
+  const data = appState.productData;
+  const wrap = $('editorTableList');
+  wrap.replaceChildren();
+  if (!data) {
+    $('editorTableCount').textContent = '0';
+    return;
+  }
+  const tables = data.tables || [];
+  $('editorTableCount').textContent = String(tables.length);
+
+  const sections = data.spec?.sections || [];
+  const imgBind = splitTableRefUi(sections.find((s) => s && s.type === 'image_table'));
+  const specBind = splitTableRefUi(sections.find((s) => s && s.type === 'spec_sheet'));
+  const imageNames = new Set((data.images || []).flatMap((i) => [i.name, i.relPath]));
+
+  if (tables.length === 0) {
+    wrap.innerHTML = '<div class="empty-state" style="padding:24px 12px;"><div class="empty-state__desc">暂无表格数据，点击右上角「+ 上传 Excel (.xlsx) / CSV」即可直接导入参数表或型号对比表。</div></div>';
+    return;
+  }
+
+  for (const baseTable of tables) {
+    const t = appState.tableOverrides[baseTable.relPath] || baseTable;
+    const isXlsx = t.ext === '.xlsx' || t.ext === '.xlsm';
+    const matches = bind => (bind.file === t.relPath || bind.file === t.name) &&
+      (!isXlsx || (bind.sheet || t.sheets[0]) === t.sheetName);
+    const isImgBound = matches(imgBind);
+    const isSpecBound = matches(specBind);
+
+    const card = document.createElement('div');
+    card.className = 'table-card';
+
+    let sheetPillsHtml = '';
+    if (isXlsx && t.sheets?.length > 1) {
+      sheetPillsHtml = `
+        <div class="sheet-pills">
+          <span class="sheet-pills__label">工作表 (Sheet)：</span>
+          ${t.sheets
+            .map(
+              (s) =>
+                `<button type="button" class="chip${s === t.sheetName ? ' is-active' : ''}" data-sheet="${escapeText(s)}">${escapeText(s)}</button>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    let matchHtml = '';
+    if (!t.ok) {
+      matchHtml = `<div class="table-match-line table-match-line--warn">⚠️ 读取失败：${escapeText(t.error)}</div>`;
+    } else if (t.imageSummary) {
+      const ms = t.imageSummary;
+      if (ms.missing.length === 0 && ms.emptyCount === 0) {
+        matchHtml = `<div class="table-match-line table-match-line--ok">✔ 检测到「产品图」列：${ms.matched} / ${ms.total} 行图片全部匹配成功</div>`;
+      } else {
+        const details = [];
+        if (ms.missing.length) details.push(`缺失文件: ${ms.missing.join('、')}`);
+        if (ms.emptyCount) details.push(`${ms.emptyCount} 行未填写文件名`);
+        matchHtml = `<div class="table-match-line table-match-line--warn">⚠️ 「产品图」列匹配 ${ms.matched}/${ms.total}（${escapeText(details.join('；'))}）</div>`;
+      }
+    }
+
+    let previewTableHtml = '';
+    if (t.ok && t.headers.length > 0) {
+      const rowsHtml = (t.previewRows || [])
+        .map((row) => {
+          const tds = t.headers
+            .map((h) => {
+              const val = row[h] ?? '';
+              let cls = '';
+              if (h === t.imageCol && val) {
+                const clean = String(val).trim().replace(/^\.?\/?images\//i, '');
+                cls = imageNames.has(clean) || imageNames.has(String(val).trim()) ? ' class="is-ok-img"' : ' class="is-missing-img"';
+              }
+              return `<td${cls} title="${escapeText(val)}">${escapeText(val)}</td>`;
+            })
+            .join('');
+          return `<tr>${tds}</tr>`;
+        })
+        .join('');
+      previewTableHtml = `
+        <div class="mini-table-wrap">
+          <table class="mini-table">
+            <thead><tr>${t.headers.map((h) => `<th>${escapeText(h)}</th>`).join('')}</tr></thead>
+            <tbody>${rowsHtml || `<tr><td colspan="${t.headers.length}">（暂无数据行）</td></tr>`}</tbody>
+          </table>
+        </div>
+        ${t.rowCount > t.previewRows.length ? `<div class="muted-hint" style="margin-top:6px;">预览前 ${t.previewRows.length} 行，共 ${t.rowCount} 行数据</div>` : ''}
+      `;
+    }
+
+    card.innerHTML = `
+      <div class="table-card__head">
+        <div class="table-card__title">
+          <span class="table-ext-tag ${isXlsx ? 'table-ext-tag--xlsx' : 'table-ext-tag--csv'}">${escapeText(t.ext.replace('.', ''))}</span>
+          <span>${escapeText(t.relPath)}</span>
+          <span class="muted-hint" style="margin-top:0;">${t.rowCount} 行 · ${escapeText(t.sizeKb)} KB</span>
+          ${isImgBound ? '<span class="table-bind-tag">图文对比表</span>' : ''}
+          ${isSpecBound ? '<span class="table-bind-tag">完整规格表</span>' : ''}
+        </div>
+        <div class="card-head-btns">
+          <button type="button" class="btn btn--xs btn--outline" data-bind="image_table"${data.isDemo || !t.ok ? ' disabled' : ''}>设为图文对比表</button>
+          <button type="button" class="btn btn--xs btn--outline" data-bind="spec_sheet"${data.isDemo || !t.ok ? ' disabled' : ''}>设为完整规格表</button>
+          <button type="button" class="btn btn--xs btn--danger-ghost" data-bind="del"${data.isDemo ? ' disabled' : ''}>删</button>
+        </div>
+      </div>
+      ${sheetPillsHtml}
+      ${matchHtml}
+      ${previewTableHtml}
+    `;
+
+    card.querySelectorAll('[data-sheet]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const sheet = btn.dataset.sheet;
+        try {
+          const summary = await api(
+            `/api/pdp/table-preview?${productQueryString()}&file=${encodeURIComponent(baseTable.relPath)}&sheet=${encodeURIComponent(sheet)}`
+          );
+          if (appState.productData !== data) return;
+          appState.tableOverrides[baseTable.relPath] = summary;
+          renderEditorTables();
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+    });
+
+    card.querySelector('[data-bind="image_table"]').addEventListener('click', async () => {
+      try {
+        await api('/api/pdp/save-spec', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...productPayloadBase(),
+            form: { imageTable: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } },
+          }),
+        });
+        await loadProductEditorData();
+        renderTemplates();
+        refreshPreview({ switchToPreview: false });
+        showToast(`已将 "${baseTable.relPath}"${isXlsx && t.sheetName ? ` [${t.sheetName}]` : ''} 绑定为图文对比表`, 'ok');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    card.querySelector('[data-bind="spec_sheet"]').addEventListener('click', async () => {
+      try {
+        await api('/api/pdp/save-spec', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...productPayloadBase(),
+            form: { specSheet: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } },
+          }),
+        });
+        await loadProductEditorData();
+        renderTemplates();
+        refreshPreview({ switchToPreview: false });
+        showToast(`已将 "${baseTable.relPath}"${isXlsx && t.sheetName ? ` [${t.sheetName}]` : ''} 绑定为完整规格表`, 'ok');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    card.querySelector('[data-bind="del"]').addEventListener('click', async () => {
+      if (!window.confirm(`确定删除表格 "${baseTable.relPath}" 吗？`)) return;
+      try {
+        await api('/api/pdp/delete-table', {
+          method: 'POST',
+          body: JSON.stringify({ ...productPayloadBase(), relPath: baseTable.relPath }),
+        });
+        delete appState.tableOverrides[baseTable.relPath];
+        await loadProductEditorData();
+        showToast(`已删除表格 ${baseTable.name}`, 'ok');
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    });
+
+    wrap.appendChild(card);
+  }
+}
+
+function populateSpecForm() {
+  const data = appState.productData;
+  if (!data) return;
+  const spec = data.spec || {};
+  const meta = spec.meta || {};
+  const sections = Array.isArray(spec.sections) ? spec.sections : [];
+  const hero = sections.find((s) => s && s.type === 'hero') || {};
+  const imgTable = sections.find((s) => s && s.type === 'image_table') || {};
+  const specSheet = sections.find((s) => s && s.type === 'spec_sheet') || {};
+  const notes = sections.find((s) => s && s.type === 'notes_and_box') || {};
+
+  $('edMetaBrand').value = meta.brand || '';
+  $('edMetaModel').value = meta.model || '';
+  $('edMetaTitle').value = meta.title || '';
+  $('edMetaFooter').value = meta.footer || '';
+
+  $('edHeroTag').value = hero.tag || '';
+  $('edHeroModel').value = hero.model || '';
+  $('edHeroTitle').value = hero.title || '';
+  $('edHeroDesc').value = hero.description || '';
+
+  // Hero image dropdown
+  const heroSel = $('edHeroImage');
+  const currentHeroImg = String(hero.image || '').trim();
+  const cleanHeroImg = currentHeroImg.replace(/^\.?\/?images\//i, '');
+  heroSel.replaceChildren();
+  heroSel.add(new Option('（不设主图）', ''));
+  let heroMatched = false;
+  for (const img of data.images || []) {
+    const opt = new Option(`${img.name} (${img.sizeKb} KB)`, img.name);
+    if (cleanHeroImg && (img.name === cleanHeroImg || img.relPath === currentHeroImg)) {
+      opt.selected = true;
+      heroMatched = true;
+    }
+    heroSel.add(opt);
+  }
+  if (currentHeroImg && !heroMatched) {
+    heroSel.add(new Option(`${currentHeroImg}（当前未找到）`, currentHeroImg, true, true));
+  }
+
+  // Hero badges (up to 4)
+  const badges = Array.isArray(hero.badges) ? hero.badges : [];
+  for (let i = 0; i < 4; i++) {
+    const valEl = document.querySelector(`[data-badge-val="${i}"]`);
+    const lblEl = document.querySelector(`[data-badge-lbl="${i}"]`);
+    if (valEl) valEl.value = badges[i]?.value || '';
+    if (lblEl) lblEl.value = badges[i]?.label || '';
+  }
+
+  // Image table binding
+  const imgBind = splitTableRefUi(imgTable);
+  $('edImgTableTitle').value = imgTable.title || '';
+  $('edImgTableMode').value = imgTable.mode === 'cards-table' ? 'cards-table' : 'rows';
+  populateTableFileSelect($('edImgTableFile'), imgBind.file);
+  $('edImgTableSheet').value = imgBind.sheet;
+  syncSheetDatalist($('edImgTableFile').value, 'edImgTableSheetList');
+  $('edImgTableCols').value = Array.isArray(imgTable.columns) ? imgTable.columns.join(', ') : '';
+
+  // Spec sheet binding
+  const specBind = splitTableRefUi(specSheet);
+  $('edSpecSheetTitle').value = specSheet.title || '';
+  $('edSpecSheetFootnote').value = specSheet.footnote || '';
+  populateTableFileSelect($('edSpecSheetFile'), specBind.file);
+  $('edSpecSheetSheet').value = specBind.sheet;
+  syncSheetDatalist($('edSpecSheetFile').value, 'edSpecSheetSheetList');
+
+  // Notices & Packing list
+  $('edNotices').value = Array.isArray(notes.notices) ? notes.notices.join('\n') : '';
+  $('edPacking').value = Array.isArray(notes.packing_list)
+    ? notes.packing_list.map((p) => `${p.name || p.item || ''} | ${p.qty || '× 1'}`).join('\n')
+    : '';
+
+  $('edRawYaml').value = data.rawYaml || '';
+}
+
+// Media refreshes must not replace text that has not yet been saved.
+const editedFields = new Set();
+let editorRequest = 0;
+let editorSource = '';
+async function loadProductEditorData({ resetOverrides = false, saved = false } = {}) {
+  const request = ++editorRequest;
+  const source = productQueryString();
+  const actions = ['btnUploadImages', 'btnUploadTable', 'btnSaveSpecForm', 'btnSaveSpecFormBottom', 'btnSaveRawYaml'];
+  if (saved || source !== editorSource) editedFields.clear();
+  if (source !== editorSource) {
+    editorSource = source;
+    appState.tableOverrides = {};
+    appState.productData = null;
+    for (const id of actions) $(id).disabled = true;
+    renderEditorImages();
+    renderEditorTables();
+  }
+  if (!getProductSource()) {
+    appState.productData = null;
+    renderEditorImages();
+    renderEditorTables();
+    return;
+  }
+  if (resetOverrides) appState.tableOverrides = {};
+  try {
+    const data = await api(`/api/pdp/product-data?${source}`);
+    if (request !== editorRequest || source !== productQueryString()) return;
+    appState.productData = data;
+    $('editorDemoBanner').hidden = !data.isDemo;
+    for (const id of actions) {
+      $(id).disabled = Boolean(data.isDemo);
+    }
+    renderEditorImages();
+    renderEditorTables();
+    const draft = [...editedFields].map(field => [field, field.value]);
+    populateSpecForm();
+    for (const [field, value] of draft) field.value = value;
+  } catch (err) {
+    if (request !== editorRequest || source !== productQueryString()) return;
+    showToast(`加载产品素材失败: ${err.message}`, 'err');
+  }
+}
+
+async function uploadEditorFile(kind, file, source) {
+  if (file.size > 10 * 1024 * 1024) throw new Error('单个文件不能超过 10 MB');
+  const dataBase64 = await readFileAsBase64(file);
+  if (source !== productQueryString()) throw new Error('产品已切换，上传已取消');
+  const body = { ...productPayloadBase(), filename: file.name, dataBase64 };
+  const send = overwrite => api('/api/pdp/upload-' + kind, {
+    method: 'POST', body: JSON.stringify({ ...body, overwrite }),
+  });
+  try {
+    return await send(false);
+  } catch (err) {
+    if (err.code !== 'ASSET_EXISTS') throw err;
+    if (source !== productQueryString() || !window.confirm(`已有同名文件「${file.name}」，确认覆盖原文件吗？`)) {
+      throw new Error('已保留原文件');
+    }
+    return send(true);
+  }
+}
+
+async function saveSpecFromForm() {
+  if (!appState.productData || appState.productData.isDemo) {
+    showToast('演示目录为只读，请先点击「+ 新建我的产品目录」', 'err');
+    return;
+  }
+  const badges = [];
+  for (let i = 0; i < 4; i++) {
+    const value = document.querySelector(`[data-badge-val="${i}"]`)?.value.trim() || '';
+    const label = document.querySelector(`[data-badge-lbl="${i}"]`)?.value.trim() || '';
+    if (value || label) badges.push({ value, label });
+  }
+  const rawCols = $('edImgTableCols').value.trim();
+  const columns = rawCols
+    ? rawCols.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+    : [];
+  const notices = $('edNotices')
+    .value.split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const packing_list = $('edPacking')
+    .value.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [name, qty] = line.split(/[|｜]/).map((s) => s.trim());
+      return { name, qty: qty || '× 1' };
+    })
+    .filter((p) => p.name);
+
+  const form = {
+    meta: {
+      brand: $('edMetaBrand').value,
+      model: $('edMetaModel').value,
+      title: $('edMetaTitle').value,
+      footer: $('edMetaFooter').value,
+    },
+    hero: {
+      tag: $('edHeroTag').value,
+      model: $('edHeroModel').value,
+      title: $('edHeroTitle').value,
+      description: $('edHeroDesc').value,
+      image: $('edHeroImage').value,
+      badges,
+    },
+    imageTable: {
+      title: $('edImgTableTitle').value,
+      mode: $('edImgTableMode').value,
+      file: $('edImgTableFile').value,
+      sheet: $('edImgTableSheet').value,
+      columns,
+    },
+    specSheet: {
+      title: $('edSpecSheetTitle').value,
+      footnote: $('edSpecSheetFootnote').value,
+      file: $('edSpecSheetFile').value,
+      sheet: $('edSpecSheetSheet').value,
+    },
+    notes: {
+      notices,
+      packing_list,
+    },
+  };
+
+  try {
+    await api('/api/pdp/save-spec', {
+      method: 'POST',
+      body: JSON.stringify({ ...productPayloadBase(), form }),
+    });
+    await loadProductEditorData({ saved: true });
+    renderTemplates();
+    refreshPreview({ switchToPreview: true });
+    showToast('已保存文案与表格配置，预览已实时刷新', 'ok');
+  } catch (err) {
+    showToast(`保存失败: ${err.message}`, 'err');
+  }
 }
 
 function renderQaReport(qa) {
@@ -700,6 +1252,7 @@ function switchSubtab(name) {
   });
   $('zoomControls').hidden = name !== 'preview';
   if (name === 'preview') requestAnimationFrame(applyPreviewZoom);
+  if (name === 'editor') loadProductEditorData();
 }
 
 async function loadState(preservePreview = false) {
@@ -881,6 +1434,104 @@ function bindEvents() {
   });
 
   // Product & render controls
+  $('subpane-editor').addEventListener('input', e => {
+    if (!appState.productData || appState.productData.isDemo || e.target.type === 'file') return;
+    if (e.target.matches('input,textarea,select')) editedFields.add(e.target);
+  });
+  $('btnOpenEditor').addEventListener('click', () => {
+    switchSubtab('editor');
+  });
+
+  $('btnEditorNewSku').addEventListener('click', () => {
+    appState.newSkuOpenEditor = true;
+    $('confirmNewSku').textContent = '创建并编辑素材';
+    $('newSkuName').value = '';
+    $('newSkuModal').hidden = false;
+  });
+
+  $('btnUploadImages').addEventListener('click', () => {
+    $('imageUploadInput').value = '';
+    $('imageUploadInput').click();
+  });
+
+  $('imageUploadInput').addEventListener('change', async (e) => {
+    const source = productQueryString();
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let okCount = 0;
+    const errs = [];
+    for (const file of files) {
+      try {
+        await uploadEditorFile('image', file, source);
+        okCount++;
+      } catch (err) {
+        errs.push(`${file.name}: ${err.message}`);
+      }
+    }
+    if (source !== productQueryString()) return;
+    await loadProductEditorData();
+    renderTemplates();
+    refreshPreview({ switchToPreview: false });
+    if (errs.length) {
+      showToast(`上传完成 ${okCount} 张，失败 ${errs.length} 张（${errs[0]}）`, 'err');
+    } else {
+      showToast(`已成功上传 ${okCount} 张产品图片到 images/`, 'ok');
+    }
+  });
+
+  $('btnUploadTable').addEventListener('click', () => {
+    $('tableUploadInput').value = '';
+    $('tableUploadInput').click();
+  });
+
+  $('tableUploadInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const source = productQueryString();
+      const res = await uploadEditorFile('table', file, source);
+      if (source !== productQueryString()) return;
+      await loadProductEditorData({ resetOverrides: true });
+      renderTemplates();
+      refreshPreview({ switchToPreview: false });
+      const info = res.table;
+      showToast(
+        `已上传并解析 "${info.name}"（${info.rowCount} 行${info.sheets?.length > 1 ? ` · ${info.sheets.length} 个工作表` : ''}），可点击卡片按钮绑定为对比表或规格表`,
+        'ok'
+      );
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
+  $('edImgTableFile').addEventListener('change', (e) => {
+    syncSheetDatalist(e.target.value, 'edImgTableSheetList');
+    $('edImgTableSheet').value = '';
+  });
+
+  $('edSpecSheetFile').addEventListener('change', (e) => {
+    syncSheetDatalist(e.target.value, 'edSpecSheetSheetList');
+    $('edSpecSheetSheet').value = '';
+  });
+
+  $('btnSaveSpecForm').addEventListener('click', saveSpecFromForm);
+  $('btnSaveSpecFormBottom').addEventListener('click', saveSpecFromForm);
+
+  $('btnSaveRawYaml').addEventListener('click', async () => {
+    try {
+      await api('/api/pdp/save-spec', {
+        method: 'POST',
+        body: JSON.stringify({ ...productPayloadBase(), rawYaml: $('edRawYaml').value }),
+      });
+      await loadProductEditorData({ saved: true });
+      renderTemplates();
+      refreshPreview({ switchToPreview: true });
+      showToast('已校验并保存 spec.yaml，预览已实时刷新', 'ok');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
   $('skuSelect').addEventListener('change', (e) => {
     appState.selectedSku = e.target.value;
     const product = appState.serverState.products.find(p => p.id === appState.selectedSku);
@@ -893,7 +1544,13 @@ function bindEvents() {
     renderTemplates();
     $('qaBadge').textContent = '待检';
     $('qaContainer').textContent = '产品已切换，请重新质检。';
-    refreshPreview();
+    const editorActive = $('subpane-editor').classList.contains('is-active');
+    if (editorActive) {
+      loadProductEditorData({ resetOverrides: true });
+      refreshPreview({ switchToPreview: false });
+    } else {
+      refreshPreview();
+    }
   });
 
   $('btnPickExternalSku').addEventListener('click', async () => {
@@ -907,7 +1564,13 @@ function bindEvents() {
     renderTemplates();
     $('qaBadge').textContent = '待检';
     $('qaContainer').textContent = '产品已切换，请重新质检。';
-    refreshPreview();
+    const editorActive = $('subpane-editor').classList.contains('is-active');
+    if (editorActive) {
+      await loadProductEditorData({ resetOverrides: true });
+      refreshPreview({ switchToPreview: false });
+    } else {
+      refreshPreview();
+    }
     showToast(`已切换至外部产品目录: ${chosen}`, 'ok');
   });
 
@@ -980,10 +1643,19 @@ function bindEvents() {
     const wfId = appState.activeRenderWorkflow;
     const cfg = currentRenderCfg();
     const product = getProductSource();
+    if (editedFields.size && editorSource === productQueryString() &&
+        !window.confirm('素材与文案有未保存的修改。仍按上次保存的内容导出吗？')) return;
     appState.exporting = true;
     updateRunButton();
 
     try {
+      const source = productQueryString();
+      const check = await api('/api/pdp/qa', {
+        method: 'POST', body: JSON.stringify(productPayloadBase()),
+      });
+      if (source !== productQueryString() || appState.activeRenderWorkflow !== wfId ||
+          currentRenderCfg() !== cfg || getEffectiveOutRoot() !== outRoot) return;
+      if (check.sampleNotice && !window.confirm(check.sampleNotice + '\n仍要导出到「' + outRoot + '」吗？')) return;
       const result = await api('/api/pdp/run', {
         method: 'POST',
         body: JSON.stringify({
@@ -996,7 +1668,7 @@ function bindEvents() {
           width: Number(cfg.width) || 750,
           format: cfg.format || 'both',
           maxSliceHeight: Number(cfg.maxSliceHeight) || 1500,
-          outRoot: $('tempOutRoot').value.trim() || undefined,
+          outRoot,
         }),
       });
       const history = appState.serverState.recentExports;
@@ -1181,6 +1853,8 @@ function bindEvents() {
 
   // New SKU modal
   $('btnNewSku').addEventListener('click', () => {
+    appState.newSkuOpenEditor = false;
+    $('confirmNewSku').textContent = '创建并打开文件夹';
     $('newSkuName').value = '';
     $('newSkuModal').hidden = false;
   });
@@ -1193,6 +1867,7 @@ function bindEvents() {
       showToast('请输入新型号目录名', 'err');
       return;
     }
+    const openEditorAfter = appState.newSkuOpenEditor;
     try {
       const res = await api('/api/pdp/new-sku', {
         method: 'POST',
@@ -1204,9 +1879,15 @@ function bindEvents() {
       $('qaContainer').textContent = '产品已切换，请重新质检。';
       appState.selectedSku = name;
       appState.externalSkuDir = '';
-      await loadState(false);
-      await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: res.dir }) });
-      showToast(`已创建型号目录 ${name}`, 'ok');
+      await loadState(openEditorAfter);
+      if (openEditorAfter) {
+        switchSubtab('editor');
+        refreshPreview({ switchToPreview: false });
+        showToast(`已创建产品目录 ${name}，现在可以直接上传图片和 Excel 表格了`, 'ok');
+      } else {
+        await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: res.dir }) });
+        showToast(`已创建型号目录 ${name}`, 'ok');
+      }
     } catch (err) {
       showToast(err.message, 'err');
     }

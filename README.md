@@ -1,12 +1,12 @@
 # 产品营销工作台
 
-把一份产品资料排成客户彩页和电商详情页。在 Windows 本机选择图片、文案和参数表，切换模板预览，检查素材，再导出完整长图和分段图。
+把一份产品资料排成客户彩页和电商详情页。在 Windows 本机上传图片和 Excel / CSV 表格，编辑文案、切换模板并检查素材，再导出完整长图和分段图。
 
-**[下载 Windows 版 v2.1.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.1.0/product-marketing-workbench-2.1.0-windows.zip)** · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
+**[下载 Windows 版 v2.2.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.2.0/product-marketing-workbench-2.2.0-windows.zip)** · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
 
 <p align="center">
-  <img src="products/studio-demo/images/pair.svg" width="630" alt="虚构品牌暮屿 M01 桌面音箱，琥珀色与石墨灰搭配的原创矢量示意图">
-  <br><sub>暮屿 M01 是虚构的排版示例。工作台使用 HTML 和 CSS 排版文字、标注与表格。</sub>
+  <img src="products/studio-demo/images/pair.svg" width="630" alt="DEMO-001 桌面音箱示例，琥珀色与石墨灰搭配的原创矢量示意图">
+  <br><sub>DEMO-001 是无实际品牌的虚构排版示例。工作台使用 HTML 和 CSS 排版文字、标注与表格。</sub>
 </p>
 
 ## 第一次使用
@@ -39,16 +39,26 @@
 
 ## 换成自己的产品
 
-在界面点「新建型号」，或在项目根目录运行 `node scripts/new-sku.mjs MY-MODEL --template catalog-clean`。新目录会带有示例内容，正式使用前请全部替换。也可点击「外部目录」直接选择已有 `spec.yaml` 的资料夹。
+在界面点「新建型号」，或在项目根目录运行 `node scripts/new-sku.mjs MY-MODEL --template catalog-clean`。内置模板只会初始化型号和空白首屏，品牌可留空。也可点击「外部目录」直接选择已有 `spec.yaml` 的资料夹。
+
+想在网页内完成操作，可从 **「素材与文案」 → 「新建我的产品目录」** 开始。公开示例 `studio-demo` 只读。
+
+1. **上传产品图**。可多选 JPG、PNG、WebP 等图片，单个文件不超过 10 MB。设定主图后，将需要对比的图片文件名填入表格的「产品图」列。
+2. **上传并绑定表格**。支持 Excel（`.xlsx`、`.xlsm`）和 UTF-8 CSV，单个文件不超过 10 MB。选择工作表，核对图片匹配结果，点击「设为图文对比表」或「设为完整规格表」。同一工作簿可以分别绑定两张工作表。表头放在首个非空行。解析器读取单元格保存的值，不运行宏或重新计算公式。嵌入工作表的图片请另行上传。
+3. **填写文案并保存**。可修改品牌、型号、标题、卖点徽章、注意事项与包装清单。保存后预览会刷新。高级模式支持直接编辑完整的 `spec.yaml`。同名素材需确认后才能覆盖。
+
+网页导出前会检查部分演示标记、空白首屏和未保存的修改。从旧版升级时，已有产品资料不会自动改写。请核对所有图片和表格，尤其是曾复制过演示资料的型号。
+
+### 手动整理产品目录
 
 | 文件 | 编辑内容 |
 | --- | --- |
-| [spec.yaml](products/studio-demo/spec.yaml) | 型号、标题、文案、图片文件名、页面模块与顺序 |
+| [spec.yaml](products/studio-demo/spec.yaml) | 型号、标题、文案、图片文件名、页面模块与顺序（表格可用 `file:` 或 `csv:`，多 Sheet 可设 `sheet:` 或 `表.xlsx#工作表名`） |
 | [images/](products/studio-demo/images) | 放入有权使用的产品图片，保留真实外观和接口 |
-| [tables/series-models.csv](products/studio-demo/tables/series-models.csv) | 每行对应一个型号，产品图列填写图片文件名 |
-| [tables/specs.csv](products/studio-demo/tables/specs.csv) | 依次填写分组、参数项、参数值 |
+| `tables/*.xlsx` 或 [tables/series-models.csv](products/studio-demo/tables/series-models.csv) | 每行对应一个型号，`产品图` 列填写图片文件名 |
+| `tables/*.xlsx` 或 [tables/specs.csv](products/studio-demo/tables/specs.csv) | 依次填写 `分组`、`参数项`、`参数值` |
 
-保存为 UTF-8。YAML 中含 `#` 的文件名请加引号，CSV 中含英文逗号的字段请加双引号。修改后刷新预览。
+CSV 需保存为 UTF-8，含英文逗号的字段请加双引号；YAML 中含 `#` 的文件名请加引号。修改后刷新预览。
 
 质检会提示缺图、敏感用词、输出功率缺少负载阻抗或 RMS / 峰值标注等问题。它无法判断图片与实物是否一致，也无法核验参数真实性。请以产品说明书、铭牌和实测资料为准，逐项复核提醒。
 

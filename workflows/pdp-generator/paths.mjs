@@ -6,6 +6,12 @@ export function isExternalUrl(value) {
   return /^(https?:|data:|file:)/i.test(String(value || '').trim());
 }
 
+export function isDemoSkuDir(rootDir, skuDir) {
+  const demo = path.resolve(rootDir, 'products', 'studio-demo');
+  const canonical = dir => fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir);
+  return path.relative(canonical(demo), canonical(skuDir)) === '';
+}
+
 /**
  * Resolve product SKU directory:
  * - Explicit `--dir <path>` always wins.
@@ -93,9 +99,11 @@ export function resolveAssetFile(skuDir, filename) {
   return { external: false, exists: false, fullPath: inImages };
 }
 
-export function resolveTableFile(skuDir, csvRef) {
-  if (!/\.csv$/i.test(String(csvRef))) throw new Error('表格数据源必须为 CSV 文件');
-  const normalized = String(csvRef || '').trim().replace(/\\/g, '/');
+export function resolveTableFile(skuDir, tableRef) {
+  if (!/\.(?:csv|xlsx|xlsm)$/i.test(String(tableRef || '').trim())) {
+    throw new Error('表格数据源必须为 CSV 或 Excel (.xlsx / .xlsm) 文件');
+  }
+  const normalized = String(tableRef || '').trim().replace(/\\/g, '/');
   const direct = productFile(skuDir, normalized);
   if (fs.existsSync(direct)) return direct;
 

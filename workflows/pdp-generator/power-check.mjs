@@ -1,6 +1,5 @@
 import fs from 'node:fs';
-import { loadCsvFile } from './csv.mjs';
-import { resolveTableFile } from './paths.mjs';
+import { getSectionTableRef, loadTableFile, resolveSectionTablePath } from './table-loader.mjs';
 
 // Keep a power figure with its own column heading / caption. An impedance
 // elsewhere in a catalogue cannot qualify another model's rating.
@@ -32,7 +31,7 @@ export function checkPowerRatings(spec, skuDir, checks = {}) {
       obj.forEach((item, i) => scan(item, where + ' #' + (i + 1)));
     } else if (obj && typeof obj === 'object') {
       for (const [key, value] of Object.entries(obj)) {
-        if (['image', 'csv', 'id', 'type', 'columns'].includes(key)) continue;
+        if (['image', 'csv', 'file', 'table', 'sheet', 'id', 'type', 'columns'].includes(key)) continue;
         if (typeof value === 'string') {
           const caption = key === 'value' ? obj.label : key === 'metric' ? obj.description : key;
           check(value, caption, where + ' · ' + key);
@@ -45,15 +44,15 @@ export function checkPowerRatings(spec, skuDir, checks = {}) {
   for (const section of spec.sections || []) {
     const name = section.id || section.type;
     scan(section, name);
-    if (!section.csv) continue;
-    const file = resolveTableFile(skuDir, section.csv);
-    if (!fs.existsSync(file)) continue;
-    const { records } = loadCsvFile(file);
+    if (!getSectionTableRef(section)) continue;
+    const resolved = resolveSectionTablePath(skuDir, section);
+    if (!fs.existsSync(resolved.fullPath) || !fs.statSync(resolved.fullPath).isFile()) continue;
+    const { records } = loadTableFile(resolved.fullPath, { sheet: resolved.sheet });
     records.forEach((row, index) => {
       for (const [column, value] of Object.entries(row)) {
         if (column === (section.image_col || '产品图')) continue;
         const caption = column === '参数值' || column === 'value' ? row['参数项'] || row.label : column;
-        check(value, caption, section.csv + ' 第' + (index + 1) + '条 · ' + column);
+        check(value, caption, resolved.raw + ' 第' + (index + 1) + '条 · ' + column);
       }
     });
   }
