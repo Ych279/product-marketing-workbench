@@ -71,6 +71,19 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
             </div>
           </div>
           <p class="dy-note" id="dailySourceHelp"></p>
+          <div class="dy-line dy-drafts" id="dailyDraftBar">
+            <div class="dy-actions">
+              <button type="button" class="btn btn--outline btn--sm" id="dailySaveDraft" title="保存这篇草稿到本机 (Ctrl+S)">保存草稿</button>
+              <label class="dy-check" title="仅当前稿件。保存正文和写作要求，不保存发布方式、授权或排期。">
+                <input type="checkbox" id="dailyAutosave" />自动保存本篇
+              </label>
+            </div>
+            <div class="dy-actions">
+              <small role="status" id="dailyDraftStatus"></small>
+              <button type="button" class="link-btn" id="dailyResume" hidden>继续写</button>
+              <button type="button" class="link-btn" id="dailyDeleteDraft" hidden>删除草稿</button>
+            </div>
+          </div>
           <div class="dy-cols">
             <label class="field">文章方向
               <input class="input" id="dailyDirection" list="dailyOptions" placeholder="选择或自定义方向" maxlength="300" />
@@ -218,20 +231,26 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     return drafts.get(current);
   }
   function canLeave(action) {
-    if (busy) {
+    if (busy || [...drafts.values()].some(d => d.saving)) {
       showToast('请等当前发文操作结束。', 'err');
       return false;
     }
     return ![...drafts.values()].some(d => d.dirty) ||
-      window.confirm(action + '可能丢失尚未入队的稿件。仍要继续吗？');
+      window.confirm(action + '可能丢失尚未保存的稿件。仍要继续吗？');
   }
   window.addEventListener('beforeunload', e => {
-    if (busy || [...drafts.values()].some(d => d.dirty)) {
+    if (busy || [...drafts.values()].some(d => d.dirty || d.saving)) {
       e.preventDefault();
       e.returnValue = true;
     }
   });
-  const canReplace = d => !d.dirty || window.confirm('这会替换' + platforms[d.article.platform].label + '的未保存稿件。继续吗？');
+  const canReplace = d => {
+    if (d.saving) {
+      showToast('正在保存草稿，请稍后再试。', 'err');
+      return false;
+    }
+    return !d.dirty || window.confirm('这会替换' + platforms[d.article.platform].label + '的未保存稿件。继续吗？');
+  };
   function evidence(sources) {
     return sources?.length ? `<details><summary>核对原文 · ${sources.length} 条</summary>
       ${map(sources, (s, i) => `<div class="dy-source">
@@ -257,7 +276,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       el.disabled = !state?.platforms.some(p => p.id === id);
       const d = drafts.get(id);
       el.querySelector('small').textContent = el.disabled ? '未启用' :
-        d?.dirty ? '草稿' : d?.article.demo ? '演示' : d?.approved ? '已入队' : '';
+        d?.dirty ? '编辑中' : d?.article.demo ? '演示' : d?.approved ? '已入队' : saved(id) ? '有草稿' : '';
     }
   }
   function controls() {
@@ -296,12 +315,152 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       d.approved ? '队列保留此前定稿。需要修改时，请在队列中点「取消并改稿」。' :
       isApi(d) ? '确认入队后，在发布队列中再次核对，单独确认提交。' : '入队只保存本机记录。请核实广告标识与平台声明要求。';
     cover();
+    draftBar();
     nav();
     gate();
   }
   function gate() {
     $('Preview').disabled = !chosen() || checking || !audit || audit.issues.length > 0;
   }
+  const saved = platform => state?.drafts.find(item => item.platform === platform);
+  function hasContent(d) {
+    const a = d.article;
+    return !!(a.title || a.body || a.extra || a.imageId || a.sourceIds.length || d.voice || d.opinion);
+  }
+  function draftBar() {
+    const d = draft(), prev = saved(current);
+    const linked = !!prev && prev.revision === d.revision;
+    const usable = hasOutput() && chosen() && !d.article.demo;
+    $('DraftBar').hidden = d.article.demo;
+    $('SaveDraft').disabled = !usable || d.saving || !hasContent(d);
+    $('Autosave').disabled = !usable || !!d.saving;
+    $('Autosave').checked = !!d.autoSpace;
+    $('Resume').hidden = !usable || !prev || (linked && !d.dirty);
+    $('Resume').textContent = linked ? '还原' : '继续写';
+    $('DeleteDraft').hidden = !usable || !prev;
+    $('Resume').disabled = $('DeleteDraft').disabled = !!d.saving;
+    const status = $('DraftStatus');
+    status.dataset.saved = linked && !d.dirty;
+    status.textContent = !hasOutput() ? '选好默认目录后可保存' : d.saving ? '保存中…' :
+      d.saveError ? '未保存，请核对提示' : d.dirty && d.autoSpace && hasContent(d) ? '等待保存…' :
+      linked && !d.dirty ? '已存本机 · ' + when(prev.updatedAt) : prev ? '本机草稿 · ' + when(prev.updatedAt) :
+      d.dirty ? '未保存 · Ctrl+S' : '每个平台保留一份';
+    status.title = '按默认输出目录和知识库区分。稿件与写作要求保存在本机，发布方式、授权及排期需重新设置。';
+  }
+  function stopSave(d) {
+    clearTimeout(d.saveTimer);
+    d.autoSpace = '';
+  }
+  function queueSave(d) {
+    d.editVersion = (d.editVersion || 0) + 1;
+    d.saveError = false;
+    clearTimeout(d.saveTimer);
+    if (d.autoSpace && hasContent(d)) {
+      d.saveTimer = setTimeout(() => saveDraft(d, true), 900);
+    }
+    if (draft() === d) draftBar();
+  }
+  function localChange(space, platform, meta) {
+    if (space !== state.draftSpace) return;
+    ++syncVersion;
+    state.drafts = state.drafts.filter(item => item.platform !== platform);
+    if (meta) state.drafts.unshift(meta);
+    nav();
+    draftBar();
+  }
+  // One in-flight write per draft. Do not mark edits arriving while a save
+  // is in flight as persisted. An older tab is bound to its original revision.
+  async function saveDraft(d, auto = false) {
+    const { platform } = d.article;
+    if (d.saving || drafts.get(platform) !== d || !hasContent(d) || d.article.demo) return;
+    const space = state?.draftSpace;
+    if (!space || !hasOutput() || (auto && d.autoSpace !== space)) return;
+    const prev = saved(platform);
+    let revision = d.revision || '';
+    if (!auto && (prev?.revision || '') !== revision) {
+      if (!window.confirm('本机的' + platforms[platform].label + '草稿' +
+        (prev ? '保存于 ' + when(prev.updatedAt) : '已被删除') + '。确定用当前稿件替换吗？')) {
+        stopSave(d);
+        draftBar();
+        return;
+      }
+      revision = prev?.revision || '';
+    }
+    clearTimeout(d.saveTimer);
+    const edit = d.editVersion;
+    d.saving = true;
+    draftBar();
+    try {
+      const { draft: meta } = await post('save-draft', { platform, draftSpace: space, revision,
+        article: d.article, voice: d.voice, opinion: d.opinion });
+      if (space !== state.draftSpace) throw new Error('目录已切换，原草稿保存到了之前的工作区。');
+      d.revision = meta.revision;
+      d.saveError = false;
+      if (d.editVersion === edit) d.dirty = false;
+      localChange(space, platform, meta);
+      if (!auto) showToast('草稿已存本机。发布方式和排期需在续写时重新设置。', 'ok');
+    } catch (err) {
+      stopSave(d);
+      d.saveError = true;
+      notice(platforms[platform].label + '草稿未能保存。' + err.message);
+      await refreshState().catch(() => {});
+    } finally {
+      d.saving = false;
+      if (d.autoSpace && d.editVersion !== edit && d.dirty) queueSave(d);
+      if (draft() === d) {
+        draftBar();
+        if (!d.dirty && !d.approved) $('ReviewMode').textContent = '本机检查';
+      }
+    }
+  }
+  $('SaveDraft').onclick = () => saveDraft(draft());
+  $('Autosave').onchange = () => {
+    const d = draft();
+    if ($('Autosave').checked) {
+      d.autoSpace = state.draftSpace;
+      if (hasContent(d)) saveDraft(d);
+    } else stopSave(d);
+    draftBar();
+  };
+  root.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's' ||
+        dialog.open || queueMode || busy) return;
+    e.preventDefault();
+    if (!hasOutput()) return notice('请先在顶部选择默认输出目录。');
+    if (!e.repeat && !$('SaveDraft').disabled) saveDraft(draft());
+  });
+  function resume(platform) {
+    if (busy || dialog.open || !Object.hasOwn(platforms, platform)) return;
+    return run(async () => {
+      await refreshState();
+      const prev = saved(platform);
+      if (!prev) throw new Error('当前默认目录和知识库下没有对应平台的草稿。');
+      const existing = drafts.get(platform);
+      if (existing && !canReplace(existing)) return;
+      const data = await post('load-draft', { platform, revision: prev.revision, draftSpace: state.draftSpace });
+      const d = blank(platform, data.article);
+      Object.assign(d, { revision: prev.revision, sources: data.sources, voice: data.voice, opinion: data.opinion });
+      drafts.set(platform, d);
+      current = platform;
+      viewQueue(false);
+      showToast('已恢复本机草稿。请重新核对文稿与发布设置。', 'ok');
+    }, '正在核对草稿和引用权限…');
+  }
+  $('Resume').onclick = () => resume(current);
+  $('DeleteDraft').onclick = () => {
+    const d = draft(), prev = saved(current);
+    if (!prev || d.saving || !window.confirm('删除' + platforms[current].label +
+      '的本机草稿？将停止本篇自动保存，保留编辑框文字和已入队任务。')) return;
+    stopSave(d);
+    run(async () => {
+      const space = state.draftSpace;
+      await post('delete-draft', { platform: current, revision: prev.revision, draftSpace: space, confirmed: true });
+      if (prev.revision === d.revision && !d.approved) d.dirty = true;
+      d.revision = '';
+      localChange(space, current);
+      showToast('已删除本机草稿。', 'ok');
+    });
+  };
   function readInputs() {
     const d = draft();
     Object.assign(d.article, {
@@ -331,10 +490,11 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     draft().warnings = [];
     $('Advisory').replaceChildren();
     $('ReviewMode').textContent = '编辑中';
+    queueSave(draft());
     nav();
     scheduleAudit();
   }
-  for (const el of all('#dailyDesk input, #dailyDesk textarea, #dailyDesk select')) {
+  for (const el of all('#dailyDesk input:not(#dailyAutosave), #dailyDesk textarea, #dailyDesk select')) {
     el.addEventListener('input', () => {
       modified();
       if (el === $('Channel') || el === $('Later')) controls();
@@ -459,6 +619,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       d.article.aiDisclosure ||= useAI;
       d.dirty = true;
       d.warnings = useAI ? [] : ['本地提纲仅供起草。请用自己的文字替换写作提示，核对引用。'];
+      queueSave(d);
       showDraft();
     }, useAI ? '正在使用已授权引文起草…' : '正在本机整理提纲…');
   }
@@ -588,6 +749,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       if (!$('Reviewed').checked || $('Approve').disabled) return;
       const { job } = await post('approve', { token: data.token, confirmed: true });
       d.dirty = false;
+      stopSave(d);
       d.approved = job.id;
       close();
       applyJob(job);
@@ -795,7 +957,21 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     const version = ++syncVersion;
     const next = await api('/api/daily/state');
     if (version !== syncVersion) return;
+    let resetEditor = false;
+    if (state && state.draftSpace !== next.draftSpace) {
+      for (const [platform, d] of drafts) {
+        stopSave(d);
+        // A saved, unmodified copy belongs to its previous workspace.
+        // Preserve unsaved typing, but stop all automatic writes on a switch.
+        if (d.revision && !d.dirty && !d.saving) {
+          drafts.delete(platform);
+          if (platform === current) resetEditor = true;
+        }
+        d.revision = '';
+      }
+    }
     state = next;
+    if (resetEditor) showDraft();
     updateCounts();
     if (queueMode) renderJobs();
   }
@@ -819,5 +995,5 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   window.setInterval(poll, 30000);
   document.addEventListener('visibilitychange', poll);
   window.addEventListener('focus', poll);
-  return { sync, canLeave, fromKnowledge };
+  return { sync, canLeave, fromKnowledge, resume, openQueue: () => { viewQueue(true); sync(); } };
 }

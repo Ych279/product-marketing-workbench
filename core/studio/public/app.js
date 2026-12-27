@@ -1,3 +1,5 @@
+import { initBatch } from './batch.js';
+import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
 import { initDaily } from './daily.js';
 import { initTableStudio } from './table-studio.js';
@@ -137,10 +139,12 @@ function canUpdate() {
   if (!table.canLeave('更新工作台')) return;
   if (!daily.canLeave('更新工作台')) return;
   if (!kb.canLeave('更新工作台')) return;
-  const changes = Object.entries(appState.renderState).some(([id, cfg]) => cfg &&
-    cfg.template !== (appState.serverState?.config?.renderDefaults?.[id]?.template || getWfDef(id)?.defaultTemplate));
+  const changes = Object.entries(appState.renderState).some(([id, cfg]) => {
+    const preferred = preferredRender(id);
+    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight'].some(key => cfg[key] !== preferred[key]);
+  });
   if (($('tempOutRoot').value || changes) &&
-      !window.confirm('当前模板或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先在导出参数中保存本机默认。仍要继续更新吗？')) return;
+      !window.confirm('当前模板、导出参数或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先在导出参数中保存本机默认。仍要继续更新吗？')) return;
   if (editedFields.size && editorSource === productQueryString()) {
     return showToast('请先保存「素材与文案」中的修改。', 'err');
   }
@@ -170,14 +174,14 @@ function getWfTemplates(wfId) {
     : appState.serverState?.templates) || [];
 }
 
-function setRenderDefaults(id, templateId, presetName = '') {
+function renderDefaults(id, templateId, presetName = '') {
   const wf = getWfDef(id);
   const preset = wf.presets?.[presetName];
   const templates = getWfTemplates(id);
   const preferred = templateId || preset?.template || wf.defaultTemplate;
   const template = templates.find(t => t.id === preferred) || templates.find(t => t.isDefault) || templates[0];
   const defaults = template?.defaults || {};
-  appState.renderState[id] = {
+  return {
     template: template?.id || '',
     preset: preset ? presetName : '',
     theme: preset?.theme || '',
@@ -186,6 +190,42 @@ function setRenderDefaults(id, templateId, presetName = '') {
     maxSliceHeight: String(preset?.maxSliceHeight || defaults.maxSliceHeight || 1500),
     lastExport: appState.renderState[id]?.lastExport || null,
   };
+}
+
+function setRenderDefaults(id, templateId, presetName) {
+  appState.renderState[id] = renderDefaults(id, templateId, presetName);
+}
+
+function preferredRender(id) {
+  const saved = appState.serverState.config.renderDefaults?.[id];
+  const wf = getWfDef(id);
+  const valid = saved && getWfTemplates(id).some(t => t.id === saved.template);
+  const preset = valid ? saved.preset : wf.defaultPreset;
+  const template = valid ? saved.template : wf.defaultTemplate;
+  const preferred = renderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
+  if (valid && saved.options) {
+    const { width, maxSliceHeight, format, theme } = saved.options;
+    if (Number.isInteger(width) && Number.isInteger(maxSliceHeight) && ['both', 'png', 'jpg'].includes(format) &&
+        ['', 'dark-gold', 'studio-silver', 'warm-tube'].includes(theme)) {
+      Object.assign(preferred, { width: String(width), maxSliceHeight: String(maxSliceHeight), format, theme });
+    }
+  }
+  return preferred;
+}
+
+function applyPreferences(id) {
+  appState.renderState[id] = preferredRender(id);
+}
+
+function renderRequest() {
+  const cfg = currentRenderCfg();
+  if (!$('maxSliceInput').reportValidity() || !$('maxSliceInput').value || !cfg.template) {
+    showToast('请检查模板和分段高度。', 'err');
+    return null;
+  }
+  return { workflowId: appState.activeRenderWorkflow, template: cfg.template,
+    preset: cfg.preset || undefined, theme: cfg.theme || undefined, width: Number(cfg.width),
+    format: cfg.format, maxSliceHeight: Number($('maxSliceInput').value), outRoot: getEffectiveOutRoot() };
 }
 
 function currentRenderCfg() {
@@ -338,7 +378,11 @@ function updateRunButton() {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
   $('btnRunPdp').disabled = appState.exporting || !getEffectiveOutRoot() || !getProductSource();
   $('btnRunPdp').textContent = appState.exporting ? '正在生成图片…' :
-    isEcom ? '🚀 生成电商详情页切片' : '🚀 生成高清彩页图片';
+    isEcom ? '生成电商详情页' : '生成高清彩页';
+  $('openBatch').disabled = appState.exporting;
+  const cfg = currentRenderCfg();
+  if (cfg) $('outputSummary').textContent = Number(cfg.width) * 2 + ' px · ' +
+    (cfg.format === 'both' ? 'PNG + JPG' : cfg.format.toUpperCase()) + ' · 分段 ' + (cfg.maxSliceHeight || '未填');
 }
 
 function getProductSource() {
@@ -352,7 +396,7 @@ function updatePathBanner() {
   const badge = $('pathBadge');
   const display = $('pathDisplay');
   $('btnSaveRenderDefaults').textContent = $('tempOutRoot').value
-    ? '将当前模板和临时目录保存为本机默认' : '将当前模板保存为本机默认';
+    ? '保存模板、导出参数及临时目录为默认' : '保存模板和导出参数为默认';
 
   if (effectiveOut) {
     badge.textContent = !kbActive && $('tempOutRoot').value ? '临时输出目录' : '默认输出目录';
@@ -427,6 +471,7 @@ function updateActiveSkuHint() {
     select.add(option, 0);
     select.selectedIndex = 0;
   } else select.value = appState.selectedSku;
+  $('activeSkuHint').title = appState.externalSkuDir || appState.serverState?.products?.find(p => p.id === appState.selectedSku)?.dir || '';
   $('demoHint').hidden = Boolean(appState.externalSkuDir) || appState.selectedSku !== 'studio-demo';
   if (appState.externalSkuDir) {
     $('activeSkuHint').textContent = `当前来源（外部目录）: ${appState.externalSkuDir}`;
@@ -535,6 +580,7 @@ function renderTemplates() {
     opt.textContent = `${t.name} (${t.id})`;
     newSkuSel.appendChild(opt);
   }
+  newSkuSel.value = appState.renderState['pdp-generator'].template;
 }
 
 function renderPresets() {
@@ -723,13 +769,7 @@ function renderEditorImages() {
     });
     card.querySelector('[data-act="hero"]').addEventListener('click', async () => {
       try {
-        await api('/api/pdp/save-spec', {
-          method: 'POST',
-          body: JSON.stringify({ ...productPayloadBase(), form: { hero: { image: img.name } } }),
-        });
-        await loadProductEditorData();
-        renderTemplates();
-        refreshPreview({ switchToPreview: false });
+        if (!await saveProduct({ form: { hero: { image: img.name } } })) return;
         showToast(`已将 "${img.name}" 设为首屏主图`, 'ok');
       } catch (err) {
         showToast(err.message, 'err');
@@ -742,6 +782,7 @@ function renderEditorImages() {
           method: 'POST',
           body: JSON.stringify({ ...productPayloadBase(), relPath: img.relPath }),
         });
+        invalidateQuality();
         await loadProductEditorData();
         renderTemplates();
         refreshPreview({ switchToPreview: false });
@@ -856,12 +897,14 @@ function renderEditorTables() {
         </div>
         <div class="card-head-btns">
           <button type="button" class="btn btn--xs btn--outline" data-bind="image_table"${data.isDemo || !t.ok ? ' disabled' : ''}>设为图文对比表</button>
-          <button type="button" class="btn btn--xs btn--outline" data-bind="spec_sheet"${data.isDemo || !t.ok ? ' disabled' : ''}>设为完整规格表</button>
+          <button type="button" class="btn btn--xs btn--outline" data-bind="spec_sheet" title="${escapeText(t.specColumns?.error || '')}"${data.isDemo || !t.ok || t.specColumns?.error ? ' disabled' : ''}>设为完整规格表</button>
           <button type="button" class="btn btn--xs btn--danger-ghost" data-bind="del"${data.isDemo ? ' disabled' : ''}>删</button>
         </div>
       </div>
       ${sheetPillsHtml}
       ${matchHtml}
+      ${t.specColumns?.label ? '<div class="muted-hint">规格表列 · ' + escapeText(t.specColumns.label) + ' → ' + escapeText(t.specColumns.value) + '</div>' :
+        t.specColumns?.error && !t.imageCol ? '<div class="muted-hint">' + escapeText(t.specColumns.error) + '</div>' : ''}
       ${previewTableHtml}
     `;
 
@@ -883,16 +926,7 @@ function renderEditorTables() {
 
     card.querySelector('[data-bind="image_table"]').addEventListener('click', async () => {
       try {
-        await api('/api/pdp/save-spec', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...productPayloadBase(),
-            form: { imageTable: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } },
-          }),
-        });
-        await loadProductEditorData();
-        renderTemplates();
-        refreshPreview({ switchToPreview: false });
+        if (!await saveProduct({ form: { imageTable: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } } })) return;
         showToast(`已将 "${baseTable.relPath}"${isXlsx && t.sheetName ? ` [${t.sheetName}]` : ''} 绑定为图文对比表`, 'ok');
       } catch (err) {
         showToast(err.message, 'err');
@@ -901,16 +935,7 @@ function renderEditorTables() {
 
     card.querySelector('[data-bind="spec_sheet"]').addEventListener('click', async () => {
       try {
-        await api('/api/pdp/save-spec', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...productPayloadBase(),
-            form: { specSheet: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } },
-          }),
-        });
-        await loadProductEditorData();
-        renderTemplates();
-        refreshPreview({ switchToPreview: false });
+        if (!await saveProduct({ form: { specSheet: { file: baseTable.relPath, sheet: isXlsx ? t.sheetName : '' } } })) return;
         showToast(`已将 "${baseTable.relPath}"${isXlsx && t.sheetName ? ` [${t.sheetName}]` : ''} 绑定为完整规格表`, 'ok');
       } catch (err) {
         showToast(err.message, 'err');
@@ -925,6 +950,7 @@ function renderEditorTables() {
           body: JSON.stringify({ ...productPayloadBase(), relPath: baseTable.relPath }),
         });
         delete appState.tableOverrides[baseTable.relPath];
+        invalidateQuality();
         await loadProductEditorData();
         showToast(`已删除表格 ${baseTable.name}`, 'ok');
       } catch (err) {
@@ -1013,13 +1039,77 @@ function populateSpecForm() {
 
 // Media refreshes must not replace text that has not yet been saved.
 const editedFields = new Set();
+function markDraft() {
+  const dirty = editedFields.size > 0 && editorSource === productQueryString();
+  $('previewDraft').hidden = $('unsavedProduct').hidden = !dirty;
+  $('reloadProduct').hidden = !dirty;
+}
+function invalidateQuality() {
+  $('qaBadge').textContent = '待检';
+  $('qaContainer').textContent = '请对当前已保存的产品资料重新质检。';
+}
+function canReplaceProduct() {
+  if (productSaving) { showToast('正在保存产品，请稍候。'); return false; }
+  if (!editedFields.size || editorSource !== productQueryString()) return true;
+  return window.confirm('当前产品有未保存的修改。确定放弃这些修改？取消后可继续编辑。');
+}
+function resetProductDraft() {
+  editedFields.clear();
+  markDraft();
+  invalidateQuality();
+}
+function switchProduct(id, dir = '') {
+  if (!canReplaceProduct()) { updateActiveSkuHint(); return false; }
+  resetProductDraft();
+  appState.selectedSku = id;
+  appState.externalSkuDir = dir;
+  const product = !dir && appState.serverState.products.find(p => p.id === id);
+  if (product?.template && !appState.serverState.config.renderDefaults?.['pdp-generator'] &&
+      getWfTemplates('pdp-generator').some(t => t.id === product.template)) {
+    setRenderDefaults('pdp-generator', product.template);
+  }
+  updateActiveSkuHint();
+  syncControlsFromActiveRenderState();
+  const editorActive = $('subpane-editor').classList.contains('is-active');
+  if (editorActive) loadProductEditorData({ resetOverrides: true });
+  refreshPreview({ switchToPreview: !editorActive });
+  return true;
+}
+let productSaving = false;
+async function saveProduct(change, full = false) {
+  const old = appState.productData;
+  if (!old || old.isDemo || productSaving || editorSource !== productQueryString()) throw Error('请等待产品资料就绪后操作。');
+  const rawDirty = editedFields.has($('edRawYaml'));
+  if (!full && editedFields.size) throw Error('请先保存文案，再单独更换主图或绑定表格。');
+  if (full && (change.form ? rawDirty : editedFields.size > Number(rawDirty))) {
+    const other = change.form ? 'YAML 原文' : '表单';
+    if (!window.confirm(other + '有未保存的修改。继续将丢弃这些修改，是否继续？')) return false;
+  }
+  productSaving = true;
+  $('subpane-editor').inert = true;
+  try {
+    await api('/api/pdp/save-spec', { method: 'POST', body: JSON.stringify({
+      ...productPayloadBase(), ...change, revision: old.revision,
+    }) });
+    resetProductDraft();
+    await loadProductEditorData({ saved: true });
+    renderTemplates();
+    refreshPreview({ switchToPreview: full });
+    return true;
+  } finally {
+    productSaving = false;
+    $('subpane-editor').inert = false;
+  }
+}
+
 let editorRequest = 0;
 let editorSource = '';
 async function loadProductEditorData({ resetOverrides = false, saved = false } = {}) {
   const request = ++editorRequest;
   const source = productQueryString();
   const actions = ['btnUploadImages', 'btnUploadTable', 'btnSaveSpecForm', 'btnSaveSpecFormBottom', 'btnSaveRawYaml'];
-  if (saved || source !== editorSource) editedFields.clear();
+  if (saved || source !== editorSource) resetProductDraft();
+  if (resetOverrides || saved) invalidateQuality();
   if (source !== editorSource) {
     editorSource = source;
     appState.tableOverrides = {};
@@ -1038,6 +1128,10 @@ async function loadProductEditorData({ resetOverrides = false, saved = false } =
   try {
     const data = await api(`/api/pdp/product-data?${source}`);
     if (request !== editorRequest || source !== productQueryString()) return;
+    if (editedFields.size && appState.productData?.revision !== data.revision) {
+      showToast('磁盘上的文案已变更。当前修改已保留，请复制后重新载入。', 'err');
+      return;
+    }
     appState.productData = data;
     $('editorDemoBanner').hidden = !data.isDemo;
     for (const id of actions) {
@@ -1137,13 +1231,7 @@ async function saveSpecFromForm() {
   };
 
   try {
-    await api('/api/pdp/save-spec', {
-      method: 'POST',
-      body: JSON.stringify({ ...productPayloadBase(), form }),
-    });
-    await loadProductEditorData({ saved: true });
-    renderTemplates();
-    refreshPreview({ switchToPreview: true });
+    if (!await saveProduct({ form }, true)) return;
     showToast('已保存文案与表格配置，预览已实时刷新', 'ok');
   } catch (err) {
     showToast(`保存失败: ${err.message}`, 'err');
@@ -1153,6 +1241,7 @@ async function saveSpecFromForm() {
 function renderQaReport(qa) {
   const container = $('qaContainer');
   const parts = [];
+  if (editedFields.size) parts.push('<p class="qa-box qa-box--warn">仅检查了已保存的资料，当前文案还未保存。</p>');
 
   if (qa.errors?.length) {
     parts.push(`<div class="qa-box qa-box--err"><h4>❌ 阻断错误 (${qa.errors.length})</h4><ul>${qa.errors.map((e) => `<li>${escapeText(e)}</li>`).join('')}</ul></div>`);
@@ -1177,9 +1266,10 @@ function renderExportAreaFromState() {
   cfg.lastExport = entries.find(item => item.outDir === cfg.lastExport?.outDir) || entries[0] || null;
   const result = cfg.lastExport;
   const history = $('exportHistory');
+  $('exportCount').title = '最近导出 ' + entries.length + ' 次';
   history.replaceChildren();
   for (const entry of entries) {
-    history.add(new Option(new Date(entry.time).toLocaleTimeString('zh-CN') + ' · ' + entry.skuLabel +
+    history.add(new Option(new Date(entry.time).toLocaleString('zh-CN') + ' · ' + entry.skuLabel +
       ' · ' + entry.template.name, entry.outDir, false, entry === result));
   }
   if (!result) {
@@ -1192,7 +1282,7 @@ function renderExportAreaFromState() {
   $('exportsEmpty').hidden = true;
   $('exportsContent').hidden = false;
   $('exportCount').textContent = String(result.sliceReport.length);
-  $('exportSummaryTitle').textContent = `已导出 ${result.sliceReport.length} 张高清图片（模板: ${result.template.name} · 主题: ${result.theme}）`;
+  $('exportSummaryTitle').textContent = `${result.skuLabel} · ${result.sliceReport.length} 张高清图片（模板: ${result.template.name} · 主题: ${result.theme}）`;
   $('exportSummaryPath').textContent = result.outDir;
 
   const gallery = $('sliceGallery');
@@ -1220,8 +1310,10 @@ function renderExportAreaFromState() {
   }
 }
 
+let stepRevision;
 function renderStepEditorPanel() {
-  draftSettings.delete('工作流步骤');
+  if (draftSettings.has('工作流步骤')) return;
+  stepRevision = getWfDef(appState.editorWorkflowId).revision;
   const wfId = appState.editorWorkflowId;
   const wf = getWfDef(wfId);
   const templates = getWfTemplates(wfId);
@@ -1262,6 +1354,7 @@ function renderCloneBaseTemplates() {
   const wfId = appState.cloneWorkflowId;
   const templates = getWfTemplates(wfId);
   const sel = $('cloneBaseSelect');
+  const previous = sel.value;
   sel.innerHTML = '';
   for (const t of templates) {
     const opt = document.createElement('option');
@@ -1269,6 +1362,7 @@ function renderCloneBaseTemplates() {
     opt.textContent = `${t.name} (${t.id})`;
     sel.appendChild(opt);
   }
+  if (templates.some(t => t.id === previous)) sel.value = previous;
 }
 
 function renderWorkflowEditor() {
@@ -1287,11 +1381,11 @@ function renderWorkflowEditor() {
   if (prevPath && [...sel.options].some((o) => o.value === prevPath)) {
     sel.value = prevPath;
   }
-  loadSelectedConfigFile();
-  loadKbYamlFile();
+  if (!draftSettings.has('工作流或模板文件')) loadSelectedConfigFile();
+  if (!draftSettings.has('知识库配置')) loadKbYamlFile();
+  if (draftSettings.has('AI 接口配置')) return;
 
   const ai = appState.serverState.config?.ai || {};
-  draftSettings.delete('AI 接口配置');
   $('aiTextProvider').value = ai.text?.provider || 'openai-compatible';
   $('aiTextBaseUrl').value = ai.text?.baseUrl || '';
   $('aiTextModel').value = ai.text?.model || '';
@@ -1310,35 +1404,72 @@ function renderWorkflowEditor() {
   }
 }
 
-async function loadSelectedConfigFile() {
-  const filePath = $('fileEditorSelect').value;
+const fileStates = new Map();
+function confirmReload(label) {
+  return !draftSettings.has(label) || window.confirm(label + '有未保存的修改。确定放弃并重新载入？');
+}
+async function readSettings(label, editor, save, filePath, select) {
   if (!filePath) return;
+  const field = $(editor);
+  const previous = fileStates.get(editor);
+  if (!confirmReload(label)) {
+    if (select && previous) select.value = previous.path;
+    return;
+  }
+  const request = Symbol();
+  field.pendingRead = request;
+  field.readOnly = true;
+  $(save).disabled = true;
   try {
-    const data = await api(`/api/config-file?path=${encodeURIComponent(filePath)}`);
-    $('fileEditorTextarea').value = data.content;
-    draftSettings.delete('工作流或模板文件');
+    const data = await api('/api/config-file?path=' + encodeURIComponent(filePath));
+    if (request !== field.pendingRead) return;
+    fileStates.set(editor, { path: filePath, revision: data.revision });
+    field.value = data.content;
+    draftSettings.delete(label);
   } catch (err) {
-    showToast(`读取失败: ${err.message}`, 'err');
+    if (request !== field.pendingRead) return;
+    if (select && previous) select.value = previous.path;
+    showToast('读取失败，已保留上次内容。' + err.message, 'err');
+  } finally {
+    if (request === field.pendingRead) field.readOnly = $(save).disabled = !fileStates.has(editor);
   }
 }
-
-async function loadKbYamlFile() {
+function loadSelectedConfigFile() {
+  const sel = $('fileEditorSelect');
+  return readSettings('工作流或模板文件', 'fileEditorTextarea', 'btnSaveFile', sel.value, sel);
+}
+function loadKbYamlFile() {
+  return readSettings('知识库配置', 'kbYamlTextarea', 'btnSaveKbYaml', 'workflows/kb-manager/workflow.yaml');
+}
+async function saveSettings(label, editor) {
+  const target = fileStates.get(editor);
+  const field = $(editor);
+  if (!target || field.readOnly) return;
+  const content = field.value;
   try {
-    const data = await api('/api/config-file?path=workflows%2Fkb-manager%2Fworkflow.yaml');
-    $('kbYamlTextarea').value = data.content;
-    draftSettings.delete('知识库配置');
-  } catch {
-    // Ignore if missing
-  }
+    const res = await api('/api/config-file', {
+      method: 'POST', body: JSON.stringify({ ...target, content }),
+    });
+    target.revision = res.revision;
+    if (target === fileStates.get(editor) && field.value === content) draftSettings.delete(label);
+    invalidateQuality();
+    await loadState(false);
+    showToast('已保存 ' + target.path, 'ok');
+  } catch (err) { showToast('保存失败。' + err.message, 'err'); }
 }
 
+let pendingView;
 function switchMainView(viewId) {
+  if (!appState.serverState) { pendingView = viewId; return; }
   kb.resetConsent();
   document.querySelectorAll('.nav-item').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.view === viewId);
+    if (b.dataset.view === viewId) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
 
   if (viewId === 'pdp' || viewId === 'ecom') {
+    if ((appState.activeRenderWorkflow === 'ecommerce-detail') !== (viewId === 'ecom')) invalidateQuality();
     appState.activeRenderWorkflow = viewId === 'ecom' ? 'ecommerce-detail' : 'pdp-generator';
     document.querySelectorAll('.view-pane').forEach((p) => {
       p.classList.toggle('is-active', p.id === 'view-pdp');
@@ -1373,14 +1504,7 @@ function switchSubtab(name) {
 async function loadState(preservePreview = false) {
   appState.serverState = await api('/api/state');
   for (const id of ['pdp-generator', 'ecommerce-detail']) {
-    if (!appState.renderState[id]) {
-      const saved = appState.serverState.config.renderDefaults?.[id];
-      const wf = getWfDef(id);
-      const valid = saved && getWfTemplates(id).some(t => t.id === saved.template);
-      const preset = valid ? saved.preset : wf.defaultPreset;
-      const template = valid ? saved.template : wf.defaultTemplate;
-      setRenderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
-    }
+    if (!appState.renderState[id]) applyPreferences(id);
   }
   updatePathBanner();
   if ($('view-kb').classList.contains('is-active')) kb.sync();
@@ -1390,9 +1514,19 @@ async function loadState(preservePreview = false) {
   renderSkuSelect();
   syncControlsFromActiveRenderState();
   renderWorkflowEditor();
-  if (!preservePreview) refreshPreview();
+  if (!preservePreview) refreshPreview({ switchToPreview: !editedFields.size });
+  if (pendingView) { switchMainView(pendingView); pendingView = ''; }
 }
 
+async function pickTempOutput() {
+  const chosen = await openFolderPicker({
+    title: '选择本次临时输出目录',
+    initialDir: $('tempOutRoot').value.trim() || appState.serverState?.config?.paths?.outputRoot || '',
+  });
+  if (!chosen) return;
+  $('tempOutRoot').value = chosen;
+  updatePathBanner();
+}
 function bindEvents() {
   $('btnCheckUpdate').addEventListener('click', () => requestUpdate('check'));
   $('btnInstallUpdate').addEventListener('click', confirmUpdate);
@@ -1526,6 +1660,7 @@ function bindEvents() {
   });
 
   $('btnClearOutput').addEventListener('click', async () => {
+    if (!window.confirm('取消本机默认输出目录？原有文件会保留。重新选择原目录后可查看该目录的草稿和队列。')) return;
     try {
       await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ outputRoot: '' }) });
       await loadState(true);
@@ -1576,7 +1711,24 @@ function bindEvents() {
   // Product & render controls
   $('subpane-editor').addEventListener('input', e => {
     if (!appState.productData || appState.productData.isDemo || e.target.type === 'file') return;
-    if (e.target.matches('input,textarea,select')) editedFields.add(e.target);
+    if (e.target.matches('input,textarea,select')) {
+      editedFields.add(e.target);
+      markDraft();
+      invalidateQuality();
+    }
+  });
+  $('backToDraft').onclick = () => switchSubtab('editor');
+  $('reloadProduct').onclick = () => {
+    if (!canReplaceProduct()) return;
+    resetProductDraft();
+    loadProductEditorData({ resetOverrides: true });
+    refreshPreview({ switchToPreview: false });
+  };
+  window.addEventListener('beforeunload', e => {
+    if (editedFields.size || draftSettings.size || productSaving || appState.exporting) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
   });
   $('btnOpenEditor').addEventListener('click', () => {
     switchSubtab('editor');
@@ -1609,6 +1761,7 @@ function bindEvents() {
       }
     }
     if (source !== productQueryString()) return;
+    invalidateQuality();
     await loadProductEditorData();
     renderTemplates();
     refreshPreview({ switchToPreview: false });
@@ -1659,58 +1812,25 @@ function bindEvents() {
 
   $('btnSaveRawYaml').addEventListener('click', async () => {
     try {
-      await api('/api/pdp/save-spec', {
-        method: 'POST',
-        body: JSON.stringify({ ...productPayloadBase(), rawYaml: $('edRawYaml').value }),
-      });
-      await loadProductEditorData({ saved: true });
-      renderTemplates();
-      refreshPreview({ switchToPreview: true });
+      if (!await saveProduct({ rawYaml: $('edRawYaml').value }, true)) return;
       showToast('已校验并保存 spec.yaml，预览已实时刷新', 'ok');
     } catch (err) {
       showToast(err.message, 'err');
     }
   });
 
-  $('skuSelect').addEventListener('change', (e) => {
-    appState.selectedSku = e.target.value;
-    const product = appState.serverState.products.find(p => p.id === appState.selectedSku);
-    if (product?.template) {
-      setRenderDefaults('pdp-generator', product.template);
-      syncControlsFromActiveRenderState();
-    }
-    appState.externalSkuDir = '';
-    updateActiveSkuHint();
-    renderTemplates();
-    $('qaBadge').textContent = '待检';
-    $('qaContainer').textContent = '产品已切换，请重新质检。';
-    const editorActive = $('subpane-editor').classList.contains('is-active');
-    if (editorActive) {
-      loadProductEditorData({ resetOverrides: true });
-      refreshPreview({ switchToPreview: false });
-    } else {
-      refreshPreview();
-    }
-  });
+  $('skuSelect').addEventListener('change', e => switchProduct(e.target.value));
 
   $('btnPickExternalSku').addEventListener('click', async () => {
     const chosen = await openFolderPicker({
       title: '请选择包含 spec.yaml 的外部产品资料文件夹',
       initialDir: appState.externalSkuDir || appState.serverState?.productsRoot || '',
     });
-    if (!chosen) return;
-    appState.externalSkuDir = chosen;
-    updateActiveSkuHint();
-    renderTemplates();
-    $('qaBadge').textContent = '待检';
-    $('qaContainer').textContent = '产品已切换，请重新质检。';
-    const editorActive = $('subpane-editor').classList.contains('is-active');
-    if (editorActive) {
-      await loadProductEditorData({ resetOverrides: true });
-      refreshPreview({ switchToPreview: false });
-    } else {
-      refreshPreview();
-    }
+    if (!chosen || chosen === appState.externalSkuDir) return;
+    try {
+      await api('/api/pdp/product-data?dir=' + encodeURIComponent(chosen));
+    } catch (e) { return showToast(e.message, 'err'); }
+    if (!switchProduct(appState.selectedSku, chosen)) return;
     showToast(`已切换至外部产品目录: ${chosen}`, 'ok');
   });
 
@@ -1732,35 +1852,44 @@ function bindEvents() {
 
   $('formatSelect').addEventListener('change', (e) => {
     currentRenderCfg().format = e.target.value;
+    updateRunButton();
   });
 
-  $('maxSliceInput').addEventListener('change', (e) => {
+  $('maxSliceInput').addEventListener('input', (e) => {
     currentRenderCfg().maxSliceHeight = e.target.value;
+    updateRunButton();
   });
+  $('pickOnce').onclick = pickTempOutput;
+  $('editOutput').onclick = () => {
+    $('paramsCardHeading').closest('.card').scrollIntoView({ block: 'start' });
+    $('themeSelect').focus({ preventScroll: true });
+  };
+
+  $('restoreDefaults').onclick = () => {
+    applyPreferences(appState.activeRenderWorkflow);
+    syncControlsFromActiveRenderState();
+    refreshPreview();
+    showToast('已恢复该工作流的模板和导出参数。');
+  };
 
   $('btnSaveRenderDefaults').addEventListener('click', async () => {
-    const { template, preset } = currentRenderCfg();
+    const request = renderRequest();
+    if (!request) return;
+    const { template, preset, theme, width, format, maxSliceHeight } = request;
     const outputRoot = $('tempOutRoot').value.trim();
     if (outputRoot && !window.confirm('将临时目录保存为所有工作流的默认输出目录？\n' + outputRoot)) return;
     try {
       await api('/api/render-defaults', { method: 'POST', body: JSON.stringify({
-        workflowId: appState.activeRenderWorkflow, template, preset, outputRoot,
+        workflowId: request.workflowId, template, preset, outputRoot,
+        options: { theme: theme || '', width, format, maxSliceHeight },
       }) });
       $('tempOutRoot').value = '';
       await loadState(true);
-      showToast('已保存本机默认模板' + (outputRoot ? '和输出目录' : '') + '，重启和原地升级后继续使用。', 'ok');
+      showToast('已保存本机默认模板和导出参数' + (outputRoot ? '和输出目录' : '') + '，重启和原地升级后继续使用。', 'ok');
     } catch (err) { showToast(err.message, 'err'); }
   });
 
-  $('btnPickTempOut').addEventListener('click', async () => {
-    const chosen = await openFolderPicker({
-      title: '选择本次临时输出目录',
-      initialDir: $('tempOutRoot').value.trim() || appState.serverState?.config?.paths?.outputRoot || '',
-    });
-    if (!chosen) return;
-    $('tempOutRoot').value = chosen;
-    updatePathBanner();
-  });
+  $('btnPickTempOut').addEventListener('click', pickTempOutput);
 
   $('btnClearTempOut').addEventListener('click', () => {
     $('tempOutRoot').value = '';
@@ -1769,14 +1898,14 @@ function bindEvents() {
 
   // QA button
   $('btnRunQa').addEventListener('click', async () => {
+    const source = productQueryString();
+    const workflowId = appState.activeRenderWorkflow;
+    if (editedFields.size && !window.confirm('将只检查已经保存的资料。仍要继续吗？')) return;
     try {
       const qa = await api('/api/pdp/qa', {
-        method: 'POST',
-        body: JSON.stringify({
-          sku: appState.externalSkuDir ? undefined : appState.selectedSku,
-          dir: appState.externalSkuDir || undefined,
-        }),
+        method: 'POST', body: JSON.stringify({ ...productPayloadBase(), workflowId }),
       });
+      if (source !== productQueryString() || workflowId !== appState.activeRenderWorkflow) return;
       renderQaReport(qa);
       switchSubtab('qa');
       showToast(qa.ok ? '质检通过，零阻断错误' : `发现 ${qa.errors.length} 项阻断错误`, qa.ok ? 'ok' : 'err');
@@ -1794,8 +1923,9 @@ function bindEvents() {
       return;
     }
 
-    const wfId = appState.activeRenderWorkflow;
-    const cfg = currentRenderCfg();
+    const request = renderRequest();
+    if (!request || productSaving || appState.exporting) return;
+    const payload = { ...request, ...productPayloadBase() };
     const product = getProductSource();
     if (editedFields.size && editorSource === productQueryString() &&
         !window.confirm('素材与文案有未保存的修改。仍按上次保存的内容导出吗？')) return;
@@ -1803,38 +1933,31 @@ function bindEvents() {
     updateRunButton();
 
     try {
-      const source = productQueryString();
       const check = await api('/api/pdp/qa', {
-        method: 'POST', body: JSON.stringify(productPayloadBase()),
+        method: 'POST', body: JSON.stringify(payload),
       });
-      if (source !== productQueryString() || appState.activeRenderWorkflow !== wfId ||
-          currentRenderCfg() !== cfg || getEffectiveOutRoot() !== outRoot) return;
+      const sameRequest = () => getProductSource() === product &&
+        JSON.stringify(renderRequest()) === JSON.stringify(request);
+      if (!sameRequest()) return showToast('产品或参数已切换，请重新生成。', 'err');
+      renderQaReport(check);
+      if (!check.ok) {
+        switchSubtab('qa');
+        return showToast('存在阻断错误，未生成图片。请按质检提示修正。', 'err');
+      }
       if (check.sampleNotice && !window.confirm(check.sampleNotice + '\n仍要导出到「' + outRoot + '」吗？')) return;
+      const warnings = check.warnings.filter(message => message !== check.sampleNotice);
+      if (warnings.length && !window.confirm('发现 ' + warnings.length + ' 项风险提醒，请核对后再继续。\n' +
+        warnings.join('\n') + '\n继续生成？取消可查看完整质检报告。')) {
+        switchSubtab('qa');
+        return;
+      }
       const result = await api('/api/pdp/run', {
-        method: 'POST',
-        body: JSON.stringify({
-          workflowId: wfId,
-          sku: appState.externalSkuDir ? undefined : appState.selectedSku,
-          dir: appState.externalSkuDir || undefined,
-          template: cfg.template,
-          preset: cfg.preset || undefined,
-          theme: cfg.theme || undefined,
-          width: Number(cfg.width) || 750,
-          format: cfg.format || 'both',
-          maxSliceHeight: Number(cfg.maxSliceHeight) || 1500,
-          outRoot,
-        }),
+        method: 'POST', body: JSON.stringify({ ...payload, review: check.review }),
       });
-      const history = appState.serverState.recentExports;
-      history.unshift(result);
-      history.splice(30);
-      cfg.lastExport = result;
-      if (appState.activeRenderWorkflow === wfId) {
-        renderExportAreaFromState();
-        if (getProductSource() === product) {
-          renderQaReport(result.qa);
-          switchSubtab('exports');
-        }
+      rememberExport(result);
+      if (sameRequest() && $('view-pdp').classList.contains('is-active') && !editedFields.size) {
+        renderQaReport(result.qa);
+        switchSubtab('exports');
       }
       showToast(`生成完成！共导出 ${result.sliceReport.length} 张高清图片`, 'ok');
     } catch (err) {
@@ -1857,6 +1980,10 @@ function bindEvents() {
 
   // Jump to parent Workflow Center with matching workflow preselected
   $('btnJumpTemplates').addEventListener('click', () => {
+    if (appState.editorWorkflowId !== appState.activeRenderWorkflow) {
+      if (!confirmReload('工作流步骤')) return;
+      draftSettings.delete('工作流步骤');
+    }
     appState.editorWorkflowId = appState.activeRenderWorkflow;
     appState.cloneWorkflowId = appState.activeRenderWorkflow;
     $('cloneWfSelect').value = appState.cloneWorkflowId;
@@ -1867,6 +1994,8 @@ function bindEvents() {
 
   // Workflow Center actions
   $('stepWfSelect').addEventListener('change', (e) => {
+    if (!confirmReload('工作流步骤')) { e.target.value = appState.editorWorkflowId; return; }
+    draftSettings.delete('工作流步骤');
     appState.editorWorkflowId = e.target.value;
     renderStepEditorPanel();
   });
@@ -1886,11 +2015,13 @@ function bindEvents() {
         method: 'POST',
         body: JSON.stringify({
           workflowId: appState.editorWorkflowId,
-          steps,
+          revision: stepRevision, steps,
           subDirPattern: $('subDirPatternInput').value.trim(),
           defaultTemplate: $('defaultTplSelect').value,
         }),
       });
+      draftSettings.delete('工作流步骤');
+      invalidateQuality();
       await loadState(true);
       showToast('已保存工作流步骤与输出规则，下次运行立即生效', 'ok');
     } catch (err) {
@@ -1924,37 +2055,9 @@ function bindEvents() {
 
   $('fileEditorSelect').addEventListener('change', loadSelectedConfigFile);
   $('btnReloadFile').addEventListener('click', loadSelectedConfigFile);
-  $('btnSaveFile').addEventListener('click', async () => {
-    const filePath = $('fileEditorSelect').value;
-    try {
-      await api('/api/config-file', {
-        method: 'POST',
-        body: JSON.stringify({ path: filePath, content: $('fileEditorTextarea').value }),
-      });
-      await loadState(false);
-      showToast(`已保存 ${filePath}，实时预览已同步更新`, 'ok');
-    } catch (err) {
-      showToast(`保存失败（语法错误或路径受限）: ${err.message}`, 'err');
-    }
-  });
-
-  // Independent KB YAML editor actions
-  $('btnReloadKbYaml').addEventListener('click', loadKbYamlFile);
-  $('btnSaveKbYaml').addEventListener('click', async () => {
-    try {
-      await api('/api/config-file', {
-        method: 'POST',
-        body: JSON.stringify({
-          path: 'workflows/kb-manager/workflow.yaml',
-          content: $('kbYamlTextarea').value,
-        }),
-      });
-      draftSettings.delete('知识库配置');
-      showToast('已保存知识库配置文件 (kb-manager/workflow.yaml)', 'ok');
-    } catch (err) {
-      showToast(`保存失败: ${err.message}`, 'err');
-    }
-  });
+  $('btnSaveFile').onclick = () => saveSettings('工作流或模板文件', 'fileEditorTextarea');
+  $('btnReloadKbYaml').onclick = loadKbYamlFile;
+  $('btnSaveKbYaml').onclick = () => saveSettings('知识库配置', 'kbYamlTextarea');
 
   // Copy MCP config JSON
   $('btnCopyMcp').addEventListener('click', async () => {
@@ -1993,6 +2096,7 @@ function bindEvents() {
           },
         }),
       });
+      draftSettings.delete('AI 接口配置');
       await loadState(true);
       showToast('已保存本机 AI 双协议配置（不上传 GitHub）', 'ok');
     } catch (err) {
@@ -2016,6 +2120,7 @@ function bindEvents() {
       showToast('请输入新型号目录名', 'err');
       return;
     }
+    if (!canReplaceProduct()) return;
     const openEditorAfter = appState.newSkuOpenEditor;
     try {
       const res = await api('/api/pdp/new-sku', {
@@ -2023,6 +2128,7 @@ function bindEvents() {
         body: JSON.stringify({ name, template: $('newSkuTemplate').value }),
       });
       closeNewSku();
+      resetProductDraft();
       setRenderDefaults('pdp-generator', $('newSkuTemplate').value);
       $('qaBadge').textContent = '待检';
       $('qaContainer').textContent = '产品已切换，请重新质检。';
@@ -2062,6 +2168,89 @@ const table = initTableStudio({
   root: $('tableRoot'), api, showToast, escapeText, openFolderPicker, switchMainView,
   getConfig: () => appState.serverState?.config,
 });
+function rememberExport(result) {
+  const history = appState.serverState.recentExports;
+  history.unshift(result);
+  history.splice(30);
+  const cfg = appState.renderState[result.workflowId];
+  cfg.lastExport = result;
+  if (appState.activeRenderWorkflow === result.workflowId) renderExportAreaFromState();
+}
+
+function batchContext() {
+  if (appState.exporting || productSaving || !appState.serverState) return;
+  if (editedFields.size) {
+    switchSubtab('editor');
+    showToast('请先保存素材与文案，再进行批量质检。', 'err');
+    return;
+  }
+  const request = renderRequest();
+  if (!request) return;
+  const products = appState.serverState.products.filter(p => p.id !== 'studio-demo');
+  const external = appState.externalSkuDir;
+  if (external && !products.some(p => p.dir === external)) {
+    products.unshift({ external: true, id: '外部产品', title: external.split(/[\\/]/).pop(), dir: external });
+  }
+  const current = external || products.find(p => p.id === appState.selectedSku)?.dir;
+  const title = getWfTemplates(request.workflowId).find(t => t.id === request.template)?.name;
+  const description = [request.workflowId === 'ecommerce-detail' ? '电商详情页' : '详情彩页', title,
+    $('themeSelect').selectedOptions[0]?.textContent, request.width * 2 + ' px', $('formatSelect').selectedOptions[0]?.textContent,
+    '分段 ' + request.maxSliceHeight + ' px'].join(' · ');
+  return { request, description, products, current };
+}
+const batch = initBatch({ api, context: batchContext, setWorking: busy => {
+  appState.exporting = busy;
+  updateRunButton();
+}, onResult: rememberExport, chooseOutput: pickTempOutput, notify: showToast,
+  chooseProducts: () => openFolderPicker({ title: '选择产品文件夹或上级目录，仅列出本层和下一层含 spec.yaml 的型号',
+    initialDir: appState.externalSkuDir || appState.serverState.productsRoot }),
+});
+$('openBatch').onclick = batch.open;
+
+function enterRender() {
+  if (!$('view-pdp').classList.contains('is-active')) {
+    switchMainView(appState.activeRenderWorkflow === 'ecommerce-detail' ? 'ecom' : 'pdp');
+  }
+}
+function openKbSection(name) {
+  switchMainView('kb');
+  kb.openSection(name);
+}
+const quick = initQuickFind({
+  api, notify: showToast, getState: () => appState.serverState,
+  tasks: [
+    ['资料', '整理文件与增量扫描', '知识库导入多目录', () => openKbSection('organize'), true],
+    ['核对', '核对冲突参数', '待确认资料纠错', () => openKbSection('conflicts'), true],
+    ['选表', '按清单选产品、做对比表', 'Excel CSV 筛选', () => switchMainView('table'), true],
+    ['作图', '新建型号并上传素材', 'Excel 图片文案', () => { enterRender(); $('btnEditorNewSku').click(); }, true],
+    ['作图', '批量质检与出图', '多款批处理', () => { enterRender(); batch.open(); }, true],
+    ['发文', '查发布队列与排期', '发布台账', () => { switchMainView('daily'); daily.openQueue(); }, true],
+    ['资料', '产品档案', '型号 已采信 知识库', () => openKbSection('products')],
+    ['资料', '检索原文与引文', '知识库搜索', () => openKbSection('search')],
+    ['资料', '知识库分类规划', '建库', () => openKbSection('plan')],
+    ['选表', '从知识库选取参数', '已公开资料', () => table.openKnowledge()],
+    ['作图', '制作详情彩页', '客户画册', () => switchMainView('pdp')],
+    ['作图', '制作电商详情页', '京东淘宝抖音', () => switchMainView('ecom')],
+    ['作图', '编辑当前产品素材与文案', '主图表格修改', () => { enterRender(); switchSubtab('editor'); }],
+    ['发文', '创作与发布中心', '小红书知乎搜狐号写稿', () => switchMainView('daily')],
+    ['设置', '输出目录', '修改保存路径', () => $('btnPickOutput').click()],
+    ['设置', '工作流与模板编辑', '自定义', () => switchMainView('workflows')],
+    ['设置', 'MCP 与 AI 接入', '模型密钥接口', () => switchMainView('settings')],
+  ],
+  gotoProduct: id => {
+    enterRender();
+    if (appState.selectedSku !== id || appState.externalSkuDir) switchProduct(id);
+  },
+  gotoExport: entry => {
+    switchMainView(entry.workflowId === 'ecommerce-detail' ? 'ecom' : 'pdp');
+    currentRenderCfg().lastExport = entry;
+    renderExportAreaFromState();
+    switchSubtab('exports');
+  },
+  gotoDraft: platform => { switchMainView('daily'); daily.resume(platform); },
+});
+$('findProduct').onclick = () => quick.open('products');
+
 initUpdateTools({ api, showToast, requestUpdate, escapeText, canUpdate });
 bindEvents();
 requestUpdate();

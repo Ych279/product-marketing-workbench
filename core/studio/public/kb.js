@@ -14,21 +14,39 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
   let busy = false, dirtyDraft = false, dirtyDoc = false, dirtyPlan = false;
   let auditGeneration = 0, auditTimer;
   const savedHint = $('kbSaveInfo').textContent;
-  let batch;
+  let batch, nextSection, linkedSource;
+  const back = document.createElement('button');
+  back.className = 'link-btn';
+  back.id = 'kbBackToOrganizer';
+  back.textContent = '← 回到整理中心';
+  back.hidden = true;
+  back.onclick = () => run(async () => {
+    await navigate('organize');
+    organizer.returnToSource(linkedSource?.entry);
+  });
+  $('kbDocName').before(back);
   const organizer = initOrganizer({root:$('kbOrganizer'),api,showToast,escapeText:h,run,
-    async openDocument(id) {
+    async openDocument(id, focus, entry) {
       if (!canChangeDocument()) return;
       dirtyDoc = false;
       clearResults();
       $('kbSearchForm').reset();
-      await navigate('search');
-      if (detail?.document.id !== id) await showDocument(id,0,'');
-      $('kbDocName').scrollIntoView({block:'nearest'});
+      linkedSource = { id, focus, entry };
+      await navigate('search', linkedSource);
+      (view.querySelector('.kb-focus') || $('kbDocName')).scrollIntoView({block:'center'});
     },
-    async openWriting(partId, optionId) {
-      const ref = await get('organize/citation',{id:optionId});
-      if (!refs.has(ref.id) && !changeRef(ref,true)) return;
+    async openWriting(items) {
+      const additions = items.filter(ref => !refs.has(ref.id));
+      if (refs.size + additions.length > 12) {
+        throw new Error(`试写中已有 ${refs.size} 条引文，再增加 ${additions.length} 条将超过 12 条。请减少勾选或先移除旧引文。`);
+      }
+      for (const ref of additions) refs.set(ref.id, ref);
+      if (additions.length) {
+        if (val('kbTitle') || val('kbBody')) dirtyDraft = true;
+        expirePrompt();
+      }
       await navigate('write');
+      showToast(additions.length ? `已带入 ${additions.length} 条参数。请核对引文和编号。` : '所选参数已在试写中。', 'ok');
     },
   });
 
@@ -55,6 +73,8 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
       view.inert = false;
       view.removeAttribute('aria-busy');
       busy = false;
+      if (nextSection && view.classList.contains('is-active')) openSection(nextSection);
+      else nextSection = '';
     }
   }
 
@@ -63,7 +83,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
       showToast('请等待知识库处理完成。', 'err');
       return false;
     }
-    if (!dirtyDraft && !dirtyDoc && !dirtyPlan && !refs.size) return true;
+    if (!dirtyDraft && !dirtyDoc && !dirtyPlan && !refs.size && !organizer.hasEdits()) return true;
     return window.confirm(action + '后，未保存的修改和已选引文会丢失。确认继续吗？');
   }
 
@@ -96,6 +116,8 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     if (state && state.goal !== next.goal) expirePrompt();
     const switched = !!state?.kbDir && next.kbDir !== state.kbDir;
     if (switched) {
+      linkedSource = null;
+      organizer.reset();
       discardPlan();
       clearDraft();
       $('kbSourceDir').value = '';
@@ -154,22 +176,41 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
   function sync() {
     return run(async () => {
       await loadState();
+      if (nextSection) return;
       if (tab === 'organize') await organizer.refresh(state);
-      if (tab === 'search' && !dirtyDoc) await search(offset, detail?.document.id);
+      if (tab === 'search' && !dirtyDoc) await search(offset, detail?.document.id, linkedSource);
     });
   }
 
-  async function navigate(name) {
+  // Navigation from the main workbench may arrive while sync() is loading
+  // the active library. Keep the latest destination and never start a scan.
+  function openSection(section) {
+    if (!['plan','organize','products','conflicts','documents','search','write'].includes(section)) return;
+    if (busy) { nextSection = section; return; }
+    nextSection = '';
+    return run(async () => {
+      if (!state) await loadState();
+      if (['products','conflicts','documents'].includes(section)) {
+        await navigate('organize', section);
+        $('kbOrganizer').scrollIntoView({ block: 'start' });
+      } else {
+        if (section === 'organize') $('kbBatch').open = true;
+        await navigate(section);
+      }
+    });
+  }
+
+  async function navigate(name, target) {
     resetConsent();
     tab = name;
     each('[data-kb-tab]', el => el.setAttribute('aria-pressed', el.dataset.kbTab === name));
     each('[data-kb-pane]', el => { el.hidden = el.dataset.kbPane !== name; });
     view.querySelector('.page-scroll').scrollTop = 0;
     if (name === 'organize') {
-      await organizer.refresh(state);
+      await organizer.refresh(state, target);
       renderBatch();
     }
-    if (name === 'search' && !dirtyDoc) await search(offset, detail?.document.id);
+    if (name === 'search' && !dirtyDoc) await search(offset, detail?.document.id, target);
     if (name === 'write') updateRefs();
     if (name === 'organize') expirePrompt();
   }
@@ -583,16 +624,19 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     return !dirtyDoc || window.confirm('资料分类、标签或公开范围尚未保存，放弃修改并继续吗？');
   }
 
-  async function search(from = 0, preferred = '') {
+  async function search(from = 0, preferred = '', linked = null) {
     if (!canChangeDocument()) return;
     const query = { q: val('kbQuery'), kind: val('kbKind'), category: val('kbCategory'), publicOnly: $('kbPublicOnly').checked ? '1' : '0' };
+    if (linked) Object.assign(query, { document: linked.id, q: '', kind: '', category: '', publicOnly: '0' });
     const data = state?.kbDir ? await get('search', { ...query, offset: from }) : { total: 0, items: [] };
     clearResults();
     dirtyDoc = false;
+    linkedSource = linked;
+    back.hidden = !linked;
     filters = query;
     if (from && !data.items.length && data.total) return search(0);
     offset = from;
-    $('kbTotal').textContent = `找到 ${data.total} 份资料`;
+    $('kbTotal').textContent = linked ? '档案关联原件' : `找到 ${data.total} 份资料`;
     const box = $('kbResults');
     box.innerHTML = data.items.map(d => `
       <button class="kb-result" data-kb-doc="${h(d.id)}">
@@ -607,12 +651,12 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     }
     box.scrollTop = 0;
     pager('kbPage', data.total, offset, n => search(n));
-    await showDocument(data.items.find(d => d.id === preferred)?.id || data.items[0].id);
+    await showDocument(data.items.find(d => d.id === preferred)?.id || data.items[0].id, 0, query.q, linked?.focus);
   }
 
-  async function showDocument(id, from = 0, q = filters.q) {
+  async function showDocument(id, from = 0, q = filters.q, focus = '') {
     if (!canChangeDocument()) return;
-    const data = await get('document', { id, offset: from, q });
+    const data = await get('document', { id, offset: from, q, focus });
     if (q && !data.total) return showDocument(id, 0, '');
     const doc = data.document;
     dirtyDoc = false;
@@ -637,7 +681,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     const box = $('kbParts');
     const matching = q && data.total < doc.partsCount;
     box.innerHTML = (matching ? '<button class="link-btn" id="kbShowAll">显示全部原文</button>' : '') +
-      data.parts.map(p => `<div class="kb-part">
+      data.parts.map(p => `<div class="kb-part${p.id === focus ? ' kb-focus' : ''}">
         <label><input type="checkbox" data-kb-part="${h(p.id)}" ${refs.has(p.id) ? 'checked' : ''}
           ${doc.stale || !doc.isPublic || p.blocked ? 'disabled' : ''} />${h(p.location)}</label>
         ${p.blocked ? '<small>' + h(p.blocked) + '</small>' : ''}
@@ -645,7 +689,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     if (!data.parts.length) box.textContent = '该资料没有可引用的文本。';
     if (matching) $('kbShowAll').onclick = () => run(() => showDocument(id, 0, ''));
     box.scrollTop = 0;
-    pager('kbPartPage', data.total, from, n => showDocument(id, n, q));
+    pager('kbPartPage', data.total, data.offset, n => showDocument(id, n, q));
   }
 
   $('kbSearchForm').onsubmit = e => { e.preventDefault(); run(() => search()); };
@@ -675,7 +719,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     if (affectsRefs) removeRefs(linked);
     dirtyDoc = false;
     await loadState();
-    await search(offset, remove ? '' : id);
+    await search(offset, remove ? '' : id, remove ? null : linkedSource);
     showToast(remove ? '已移除索引，原文件未改动。' : '资料信息已保存。', 'ok');
   }
   $('kbEdit').onclick = () => run(() => changeDocument(false));
@@ -887,11 +931,11 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
   $('kbCopyPrompt').onclick = () => copy(val('kbPrompt'));
 
   window.addEventListener('beforeunload', event => {
-    if (busy || dirtyPlan || dirtyDraft || dirtyDoc) {
+    if (busy || dirtyPlan || dirtyDraft || dirtyDoc || organizer.hasEdits()) {
       event.preventDefault();
       event.returnValue = true;
     }
   });
 
-  return { sync, canLeave, resetConsent };
+  return { sync, canLeave, resetConsent, openSection };
 }

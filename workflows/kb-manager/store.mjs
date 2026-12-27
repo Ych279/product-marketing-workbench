@@ -244,6 +244,10 @@ export function search(db, query) {
   if (!db) return { total: 0, items: [] };
   const { words, offset } = queryArgs(query);
   const filters = ['1'], params = [];
+  if (query.document) {
+    filters.push('d.id=?');
+    params.push(field(query.document,80,'资料编号'));
+  }
   for (const key of ['category','kind']) if (query[key]) {
     filters.push('d.' + key + '=?');
     params.push(query[key]);
@@ -274,7 +278,14 @@ function rejectedPart(db) {
 
 export function detail(db, query) {
   const doc = getDoc(db, query.id);
-  const { words, offset } = queryArgs(query);
+  const { words, offset: requested } = queryArgs(query);
+  let offset = requested;
+  if (query.focus) {
+    const part = db.prepare('SELECT position FROM parts WHERE docId=? AND id=?')
+      .get(doc.id,field(query.focus,80,'原文位置'));
+    if (words.length || !part) no('原文位置已变化，请重新打开产品档案。',409);
+    offset = Math.floor(part.position / 40) * 40;
+  }
   const params = [doc.id];
   const clause = ' FROM parts p WHERE p.docId=?' + words.map(word => ' AND ' + matchPart(word, params)).join('');
   const total = db.prepare('SELECT count(*) n' + clause).get(...params).n;
@@ -287,7 +298,7 @@ export function detail(db, query) {
       else if (rejected.get(part.id)) part.blocked = '含未采信的参数，请到 AI 整理中心核对';
     }
   }
-  return { document: summary(doc), parts, total };
+  return { document: summary(doc), parts, total, offset };
 }
 
 export function sourcesFor(db, ids, verify = true) {

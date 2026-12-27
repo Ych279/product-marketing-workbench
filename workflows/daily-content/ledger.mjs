@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { requireOutputRoot } from '../../core/config.mjs';
 import { outputParts } from '../../core/output.mjs';
 import { hash, no } from '../kb-manager/store.mjs';
@@ -30,11 +31,39 @@ export function withLedger(rootDir, write, fn, expectedRoot, finishingRequest = 
       'CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, ' +
       'fingerprint TEXT NOT NULL, job TEXT NOT NULL, article TEXT NOT NULL, card BLOB);' +
       'CREATE INDEX IF NOT EXISTS jobs_workspace ON jobs(workspace);' +
-      'CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint);');
+      'CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint);' +
+      'CREATE TABLE IF NOT EXISTS drafts(space TEXT NOT NULL, platform TEXT NOT NULL, revision TEXT NOT NULL,' +
+      'updatedAt TEXT NOT NULL, sourceHash TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(space,platform));');
     const result = fn(db, root);
     if (write) db.exec('COMMIT');
     return result;
   } finally { db.close(); }
+}
+
+// Avoid upgrading existing databases on read. The first explicit write creates the table.
+const hasDrafts = db => db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drafts'").get();
+export function listDrafts(db, space) {
+  if (!hasDrafts(db)) return [];
+  return db.prepare('SELECT platform,revision,updatedAt FROM drafts WHERE space=? ORDER BY updatedAt DESC').all(space);
+}
+
+// Compare and write under the same transaction. A stale tab must never silently
+// overwrite a newer draft or revive a draft deleted by another tab.
+export function editDraft(db, space, platform, revision, action, content, now) {
+  const previous = hasDrafts(db) && db.prepare('SELECT * FROM drafts WHERE space=? AND platform=?').get(space, platform);
+  if ((previous?.revision || '') !== revision || (!previous && action !== 'save-draft')) {
+    no('本机草稿已变化，当前输入仍保留。请刷新草稿信息并核对后再操作。', 409);
+  }
+  if (action === 'load-draft') return { ...JSON.parse(previous.content), sourceHash: previous.sourceHash };
+  if (action === 'delete-draft') {
+    db.prepare('DELETE FROM drafts WHERE space=? AND platform=?').run(space, platform);
+    return {};
+  }
+  const { sourceHash, ...data } = content;
+  const meta = { platform, revision: randomUUID(), updatedAt: new Date(now).toISOString() };
+  db.prepare('INSERT OR REPLACE INTO drafts(space,platform,revision,updatedAt,sourceHash,content) VALUES(?,?,?,?,?,?)')
+    .run(space, platform, meta.revision, meta.updatedAt, sourceHash, JSON.stringify(data));
+  return { draft: meta };
 }
 
 const compact = s => s.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}]/gu, '');

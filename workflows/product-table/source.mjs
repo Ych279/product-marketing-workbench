@@ -17,6 +17,12 @@ export function definition(rootDir) {
   return wf;
 }
 
+const clean = text => text.normalize('NFKC').replace(/[\s_\p{Default_Ignorable_Code_Point}-]/gu, '').toLowerCase();
+function restricted(wf, name) {
+  const header = clean(name);
+  return wf.sensitiveKeywords.some(word => header.includes(clean(word)));
+}
+
 function checkSize(rows, columns) {
   if (columns > 257 || rows > 50000 || rows * (columns - 1) > 500000) no('合并后数据过多，请分批选表。');
 }
@@ -66,6 +72,10 @@ function fromKnowledge(rootDir, verify = false) {
 }
 
 export function recheck(rootDir, table) {
+  const wf = definition(rootDir);
+  if (table.columns.some(c => !c.sensitive && restricted(wf, c.name))) {
+    no('当前表格含新增的敏感列，请重新载入并核对列权限。', 409);
+  }
   if (table.kind === 'knowledge' && fromKnowledge(rootDir, true).sourceHash !== table.sourceHash) {
     no('知识库的授权、原件或采信结果发生变化，请重新载入。', 409);
   }
@@ -157,9 +167,8 @@ export async function openSource(rootDir, input, body = {}) {
   const sourceHash = parsed.sourceHash || hash(JSON.stringify([files.map(f => [f.name, hash(f.bytes ?? f.text)]),
     parsed.sheetNames, parsed.headerRows, options.fillMerged]));
   const impliedPublic = ['knowledge', 'demo'].includes(kind);
-  const clean = s => s.normalize('NFKC').replace(/[\s_\u200B-\u200D\uFEFF-]/g, '').toLowerCase();
   const columns = parsed.columns.map(({ id, name, virtual }) => {
-    const sensitive = wf.sensitiveKeywords.some(word => clean(name).includes(clean(word)));
+    const sensitive = restricted(wf, name);
     const access = sensitive ? 'secret' : virtual ? 'internal' : impliedPublic ? 'public' : 'unknown';
     const group = sensitive ? '内部字段' : virtual ? '来源' : /分类|类别|名称|型号|系列|品类|sku|model/i.test(name) ? '基础信息' : '产品参数';
     return { id, name, access, group, sensitive };

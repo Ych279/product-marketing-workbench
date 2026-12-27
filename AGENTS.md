@@ -6,6 +6,12 @@
 
 ---
 
+## v2.7.0 常用工作与资料保护
+
+- Studio 快速查找位于 `core/studio/public/quick-find.js`。批量出图使用 `batch.js` 和 `core/studio/review.mjs`，复用原出图工作流，按素材、规则和渲染参数复核，禁止将演示内容作为正式批次导出。
+- 选表使用清单查找与隐藏行列复核。知识库允许多条已采信公开参数一起带入试写。发布中心本机草稿与审核队列分离，按默认输出目录、知识库和平台隔离，禁止随草稿保存投稿确认。
+- `npm.cmd run verify` 已含 `scripts/test-workspace.mjs` 和选表浏览器回归。要额外实跑批量出图，使用 `node scripts/test-workspace.mjs --out-root "<指定验收目录>"`。只用虚构测试资料。
+
 ## 一、项目定位与演进目标
 
 本项目是一个面向 **Windows 本地使用、支持跨电脑自选路径部署、通过 GitHub 分发** 的「个人产品营销与多模态知识库工作台」，采用**声明式可修改工作流架构（`workflows/*/workflow.yaml` + `packs/*/rules.yaml`）**：

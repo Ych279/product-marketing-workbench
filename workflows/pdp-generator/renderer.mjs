@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getSectionTableRef, loadTableFile, resolveSectionTablePath } from './table-loader.mjs';
+import { getSectionTableRef, loadTableFile, resolveSectionTablePath, specColumns } from './table-loader.mjs';
 import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 
@@ -377,14 +377,16 @@ function renderSpecSheet(sec, idx, skuDir) {
 
   if (getSectionTableRef(sec)) {
     const resolved = resolveSectionTablePath(skuDir, sec);
-    const { records } = loadTableFile(resolved.fullPath, { sheet: resolved.sheet });
+    const table = loadTableFile(resolved.fullPath, { sheet: resolved.sheet });
+    const fields = specColumns(table);
+    if (fields.error) throw new Error(resolved.raw + ' · ' + fields.error);
     const map = new Map();
-    for (const r of records) {
-      const g = r['分组'] || r.group || '核心规格参数';
+    for (const r of table.records) {
+      const g = (fields.group && r[fields.group]) || '核心规格参数';
       if (!map.has(g)) map.set(g, []);
       map.get(g).push({
-        label: r['参数项'] || r.label || '',
-        value: r['参数值'] || r.value || '',
+        label: r[fields.label] ?? '',
+        value: r[fields.value] ?? '',
       });
     }
     groups = [...map.entries()].map(([title, rows]) => ({ title, rows }));
@@ -464,7 +466,7 @@ function renderNotesAndBox(sec, idx) {
   `;
 }
 
-function resolveThemeDir(rootDir, activePack = 'audio-hifi') {
+export function resolveThemeDir(rootDir, activePack = 'audio-hifi') {
   const packThemes = path.join(rootDir, 'packs', activePack, 'themes');
   if (fs.existsSync(packThemes)) return packThemes;
   return path.join(rootDir, 'brand', 'themes');

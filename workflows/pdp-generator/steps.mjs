@@ -13,7 +13,7 @@ import { outputParts, reserveOutputDir } from '../../core/output.mjs';
 import { requireLocalBrowser } from '../../core/browser.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 import { isDemoSkuDir, productFile, resolveAssetFile, resolveSkuDir } from './paths.mjs';
-import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath } from './table-loader.mjs';
+import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath, loadTableFile, specColumns } from './table-loader.mjs';
 import { checkPowerRatings } from './power-check.mjs';
 import { renderDetailPageHtml, resolveTableRows } from './renderer.mjs';
 
@@ -55,11 +55,12 @@ export function loadRulesPack(rootDir, rulesFileRel) {
   };
 }
 
-function collectImages(spec, skuDir) {
+function collectImages(spec, skuDir, inputs, errors, warnings) {
   const refs = [];
   const pushImg = (location, file) => {
     const resolved = resolveAssetFile(skuDir, file);
     if (resolved.external) return;
+    inputs?.add(resolved.fullPath);
     refs.push({ location, file: String(file), fullPath: resolved.fullPath, exists: resolved.exists });
   };
 
@@ -78,12 +79,18 @@ function collectImages(spec, skuDir) {
       const nameCol = sec.name_col || '型号';
       if (getSectionTableRef(sec)) {
         const resolved = resolveSectionTablePath(skuDir, sec);
+        inputs?.add(resolved.fullPath);
         if (!fs.existsSync(resolved.fullPath) || !fs.statSync(resolved.fullPath).isFile()) {
           refs.push({ location: `模块 [${tag}] 表格数据源`, file: resolved.raw, fullPath: resolved.fullPath, exists: false });
           continue;
         }
       }
-      const { rows } = resolveTableRows(sec, skuDir);
+      const { headers, rows } = resolveTableRows(sec, skuDir);
+      if (getSectionTableRef(sec)) {
+        const missing = Array.isArray(sec.columns) ? sec.columns.filter(c => !headers.includes(c)) : [];
+        if (missing.length) errors.push('图文对比表 [' + tag + '] 缺少指定列「' + missing.join('、') + '」，请重新核对表头。');
+        if (!rows.length) errors.push('图文对比表 [' + tag + '] 缺少产品数据。');
+      }
       rows.forEach((row, i) => {
         const img = row[imageCol];
         const rowLabel = row[nameCol] || `第${i + 1}行`;
@@ -102,8 +109,13 @@ function collectImages(spec, skuDir) {
 
     if (sec.type === 'spec_sheet' && getSectionTableRef(sec)) {
       const resolved = resolveSectionTablePath(skuDir, sec);
+      inputs?.add(resolved.fullPath);
       if (!fs.existsSync(resolved.fullPath) || !fs.statSync(resolved.fullPath).isFile()) {
         refs.push({ location: `规格表 [${tag}] 表格数据源`, file: resolved.raw, fullPath: resolved.fullPath, exists: false });
+      } else {
+        const fields = specColumns(loadTableFile(resolved.fullPath, { sheet: resolved.sheet }));
+        if (fields.error) errors.push(resolved.raw + ' · ' + fields.error);
+        else if (fields.incomplete) warnings.push(resolved.raw + ' 有 ' + fields.incomplete + ' 行参数项或数值为空，请核对。');
       }
     }
   }
@@ -121,7 +133,7 @@ function collectAllText(obj, out = []) {
   return out;
 }
 
-export function runAssetCheck(spec, skuDir) {
+export function runAssetCheck(spec, skuDir, inputs) {
   const errors = [];
   const warnings = [];
   const passed = [];
@@ -129,7 +141,7 @@ export function runAssetCheck(spec, skuDir) {
   if (!Array.isArray(spec?.sections) || !spec.sections.length) {
     return { errors: ['spec.yaml 必须至少有一个有效模块'], warnings, passed };
   }
-  const refs = collectImages(spec, skuDir);
+  const refs = collectImages(spec, skuDir, inputs, errors, warnings);
   let validAssetCount = 0;
   for (const r of refs) {
     if (r.missingField) {
@@ -195,14 +207,14 @@ export function runComplianceCheck(spec, skuDir, rules = DEFAULT_RULES, rootDir 
   return { errors, warnings, passed, sampleNotice };
 }
 
-export function runFullQa(skuDir, rootDir, rulesFileRel) {
+export function runFullQa(skuDir, rootDir, rulesFileRel, inputs) {
   const specPath = productFile(skuDir, 'spec.yaml');
   if (!fs.existsSync(specPath)) {
     throw new Error(`找不到配置文件: ${specPath}`);
   }
   const spec = yaml.load(fs.readFileSync(specPath, 'utf8'));
   const rules = loadRulesPack(rootDir, rulesFileRel);
-  const assets = runAssetCheck(spec, skuDir);
+  const assets = runAssetCheck(spec, skuDir, inputs);
   const comp = runComplianceCheck(spec, skuDir, rules, rootDir);
   return {
     spec,

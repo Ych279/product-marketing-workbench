@@ -45,6 +45,7 @@
 }
 #kbOrganizer #orgQuery { width: clamp(12em, 25cqw, 26em); flex: 1 1 12em; }
 #kbOrganizer #orgFilters { margin: 0 0 12px; gap: 6px; }
+#kbOrganizer #orgPending { margin-bottom: 10px; padding: 8px 12px; background: var(--warn-bg); border-radius: 8px; }
 #kbOrganizer #orgFilters .org-options { gap: 4px; }
 #kbOrganizer [data-org-filter] { font-size: 12.5px; padding: 4px 9px; }
 #kbOrganizer :is([data-org-filter],[data-org-model])[aria-pressed=true] {
@@ -72,8 +73,17 @@
 #kbOrganizer .org-related { padding: 8px 0 12px; }
 #kbOrganizer .org-related .org-line { padding: 4px 0; }
 #kbOrganizer .org-related .link-btn { text-align: left; }
-#kbOrganizer .org-field { border-top: 1px solid var(--border); padding: 12px 0; }
-#kbOrganizer .org-field:last-child { padding-bottom: 0; }
+#kbOrganizer .org-item { border-top: 1px solid var(--border); padding: 12px 0; }
+#kbOrganizer .org-item:last-child { padding-bottom: 0; }
+#kbOrganizer #orgFindField { margin: 0 0 10px; }
+#kbOrganizer #orgTerm { flex: 1 1 180px; }
+#kbOrganizer #orgSelected:not(:empty) { background: #f0f6ff; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }
+#kbOrganizer #orgSelected > .org-options { margin-top: 6px; }
+#kbOrganizer [data-org-drop] { border: 1px solid #bed5ff; color: var(--accent); background: white; cursor: pointer; }
+#kbOrganizer .org-item { position: relative; }
+#kbOrganizer .org-pick { position: absolute; right: 0; cursor: pointer; height: 21px; color: var(--accent); }
+#kbOrganizer .org-pick:has(input:disabled) { color: var(--text-muted); }
+#kbOrganizer .org-pick + details > summary { padding-right: 72px; }
 #kbOrganizer .org-field > summary { display: flex; gap: 8px; align-items: center; }
 #kbOrganizer .org-field > summary::before { content: '▸'; }
 #kbOrganizer .org-field[open] > summary::before { content: '▾'; }
@@ -105,6 +115,7 @@
 #kbOrganizer .org-candidate summary { font-size: 12px; color: var(--accent); }
 #kbOrganizer .org-candidate [data-org-write] { margin-top: 9px; }
 #kbOrganizer .org-candidate:not(:has(input:checked)) [data-org-write] { display: none; }
+#kbOrganizer .org-field:has([data-org-dirty]:not([hidden])) [data-org-write] { display: none; }
 #kbOrganizer .org-quote {
   padding: 5px 9px; line-height: 1.65; white-space: pre-wrap; margin-top: 5px;
   border-left: 2px solid var(--border-strong); font-size: 12.5px; max-height: 13em; overflow: auto;

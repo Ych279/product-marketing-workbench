@@ -10,17 +10,23 @@ const ruleTypes = {
 
 export function initOrganizer({ root, api, showToast, escapeText: h, run, openDocument, openWriting }) {
   const base = '/api/kb/organize/';
-  const get = (action, params) => api(base + action + (params ? '?' + new URLSearchParams(params) : ''));
+  const get = (action, params) => api(base + action + '?' + new URLSearchParams({ ...params, libraryDir: kbDir }));
   const post = (action, body) => api(base + action, { method: 'POST', body: JSON.stringify({ ...body, libraryDir: kbDir }) });
   const $ = selector => root.querySelector(selector);
   const all = selector => root.querySelectorAll(selector);
   const collect = (items, fn) => items.map(fn).join('');
   const hint = text => `<p class="org-empty">${h(text)}</p>`;
   const tag = (text, tone = '') => `<span class="org-tag ${tone}">${h(text)}</span>`;
-  const source = (id, label = '查看资料') => `<button type="button" class="link-btn" data-org-document="${h(id)}">${h(label)}</button>`;
-  const defaults = () => ({ view: 'products', model: '', params: 0, offset: 0, q: '', filter: 'all' });
+  const source = (id, label = '查看资料', part = '') => `<button type="button" class="link-btn" data-org-document="${h(id)}" data-org-part="${h(part)}">${h(label)}</button>`;
+  const defaults = () => ({ view: 'products', model: '', params: 0, offset: 0, q: '', term: '', filter: 'all' });
   let state = defaults(), kbDir, counts, product, documents = [], rules = [], proposal;
   const locked = () => counts?.ready ? '' : 'disabled';
+  // Keep unfinished field reviews in memory, scoped to this library and
+  // the exact alternatives inspected. Only the field's save button commits.
+  const edits = new Map();
+  const editKey = row => JSON.stringify([product.model, row.field]);
+  const picks = new Map();
+  const selected = () => [...picks].filter(([,p]) => p.model === product.model);
 
   root.innerHTML = `
     <div id="orgOverview"></div>
@@ -37,6 +43,10 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
         </form>
       </div>
       <div class="org-line" id="orgFilters"></div>
+      <div class="org-options" id="orgPending" hidden>
+        <small id="orgPendingCount"></small>
+        <button class="link-btn" id="orgDropPending">放弃未保存的核对</button>
+      </div>
       <div id="orgContent"></div>
     </div>`;
 
@@ -91,11 +101,19 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     for (const el of all('[data-org-view]')) el.setAttribute('aria-pressed', el.dataset.orgView === state.view);
     $('#orgSearch').hidden = $('#orgFilters').hidden = state.view === 'rules';
     $('#orgQuery').value = state.q;
-    $('#orgQuery').placeholder = docs ? '查找文件名或型号' : '查找产品型号';
+    $('#orgQuery').placeholder = docs ? '查找文件名或型号' : '查找产品型号或完整别名';
     $('#orgQuery').setAttribute('aria-label', $('#orgQuery').placeholder);
     $('#orgFilters').innerHTML = `<div class="org-options">${collect(Object.entries(labels), ([key, label]) => `
       <button data-org-filter="${key}" aria-pressed="${state.filter === key}">${label}${key === 'all' ? '' : ' ' + h(number[key])}</button>`)}</div>
       <span class="kb-note">${docs ? '公开范围可在「查看资料」中修改。' : '确认前请对照原文，核对版本、单位和测试条件。'}</span>`;
+    renderPending();
+  }
+
+  function renderPending() {
+    $('#orgPending').hidden = !edits.size || state.view !== 'products';
+    if (!edits.size) return;
+    const models = [...new Set([...edits.values()].map(edit => edit.model))];
+    $('#orgPendingCount').textContent = `${models.slice(0,3).join('、')}${models.length > 3 ? ' 等' : ''} 有 ${edits.size} 项核对尚未保存，关页后丢失。`;
   }
 
   async function renderProducts() {
@@ -127,27 +145,27 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     await renderProduct();
   }
 
-  function candidate(option, index, selected, conflict) {
+  function candidate(option, index, accepted, conflict, active) {
     const problem = option.stale ? '原文件有变化，请先重新扫描。' : option.warning;
-    const approved = selected && !problem;
-    return `<div class="org-candidate">
+    const approved = accepted && !problem;
+    return `<div class="org-candidate" data-org-entry="${h(option.id)}">
       <div class="org-line">
         <label>
           <input type="radio" name="choice-${index}" data-org-choice="${h(option.id)}"
-            ${problem || !counts.ready ? 'disabled' : ''} ${approved ? 'checked' : ''} />
+            ${problem || !counts.ready ? 'disabled' : ''} ${active && !problem ? 'checked' : ''} />
           <strong>${h(option.value)}</strong>
         </label>
         <span class="org-options">
           ${approved ? tag('已采纳', 'org-ok') : ''}
           ${tag(option.isPublic ? '可公开' : '内部')}
-          ${source(option.docId)}
+          ${source(option.docId, '定位原文', option.partId)}
         </span>
       </div>
       <small>${h(option.name)} · ${h(option.location)} · ${h(methods[option.method] || '本地整理')}</small>
       <details ${conflict ? 'open' : ''}><summary>核对原文</summary><p class="org-quote">${h(option.text)}</p></details>
       ${problem ? `<p class="org-warning">${h(problem)}</p>` : ''}
       ${approved && option.isPublic && option.partId ?
-        `<button class="link-btn" data-org-write="${h(option.partId)}" data-org-option="${h(option.id)}" ${locked()}>仅引用此参数试写 →</button>` : ''}
+        `<button class="link-btn" data-org-write="${index}" ${locked()}>带入此项试写 →</button>` : ''}
     </div>`;
   }
 
@@ -155,28 +173,41 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     const confirmed = field.status === 'confirmed';
     const current = confirmed && field.options.find(o => o.id === field.selectedId && !o.stale && !o.warning);
     const expired = confirmed && !current;
-    return `<details class="org-field" ${!index ? 'open' : ''}>
+    const key = editKey(field);
+    const pending = edits.get(key);
+    const edit = pending && pending.revision === field.revision && (!pending.id ||
+      field.options.some(o => o.id === pending.id && !o.stale && !o.warning)) ? pending : null;
+    if (!edit) edits.delete(key);
+    const active = edit?.id || current?.id;
+    const label = field.citationId ? `<label class="org-pick">
+      <input type="checkbox" data-org-pick="${index}" aria-label="选取${h(field.field)}用于试写" ${edit || !counts.ready ? 'disabled' : ''} />试写</label>` : '';
+    return `<div class="org-item">
+      ${label}
+      <details class="org-field" ${!index || edit ? 'open' : ''}>
       <summary>
         <span class="org-line">
           <strong>${h(field.field)}</strong>
           ${current ? `<span class="org-value">${h(current.value)}</span>` : `<small>${field.options.length} 条来源</small>`}
+          <span data-org-dirty class="org-tag org-alert" ${edit ? '' : 'hidden'}>未保存</span>
+          ${current && !current.isPublic ? tag('内部') : ''}
           ${expired ? tag('来源失效', 'org-alert') : tag(statuses[field.status], confirmed ? 'org-ok' : field.status === 'conflict' ? 'org-alert' : '')}
         </span>
       </summary>
       ${field.status === 'conflict' ? '<p class="org-warning">同一参数存在不同说法。请先核对原文，无法判断时可暂不确认。</p>' : ''}
-      <div class="org-candidates">${collect(field.options, o => candidate(o, index, o.id === current?.id, field.status === 'conflict'))}</div>
+      <div class="org-candidates">${collect(field.options, o => candidate(o, index, o.id === current?.id, field.status === 'conflict', o.id === active))}</div>
       <div class="org-decision">
-        <input type="text" maxlength="300" class="input" placeholder="填写核对理由（可选）" aria-label="核对理由" data-org-note value="${h(field.note || '')}" />
+        <input type="text" maxlength="300" class="input" placeholder="填写核对理由（可选）" aria-label="核对理由" data-org-note value="${h(edit?.note ?? field.note ?? '')}" />
         <div class="org-options">
+          <button class="link-btn" data-org-reset-edit="${index}" ${edit ? '' : 'hidden'}>放弃修改</button>
           ${confirmed ? `<button class="btn btn--ghost btn--sm" data-org-undo="${index}" ${locked()}>撤销确认</button>` : ''}
-          <button class="btn btn--primary btn--sm" data-org-resolve="${index}" disabled>${confirmed ? '保存核对' : '确认所选'}</button>
+          <button class="btn btn--primary btn--sm" data-org-resolve="${index}" ${edit?.id && counts.ready ? '' : 'disabled'}>${confirmed ? '保存核对' : '确认所选'}</button>
         </div>
       </div>
-    </details>`;
+    </details></div>`;
   }
 
   async function renderProduct() {
-    product = await loadPage('product', { model: state.model, filter: state.filter }, 'params');
+    product = await loadPage('product', { model: state.model, filter: state.filter, term: state.term }, 'params');
     const { items, documents: docs, total } = product;
     for (const el of all('[data-org-model]')) el.setAttribute('aria-pressed', el.dataset.orgModel === state.model);
     $('#orgFile').innerHTML = `<div class="org-line">
@@ -188,8 +219,43 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
           ${source(d.id, d.name)}<small>${h(methods[d.method] || '本地整理')} · ${d.isPublic ? '可公开' : '内部'}</small>
         </div>`)}
       </details>
-      ${items.length ? collect(items, fieldRow) : hint('暂未提取到符合条件的参数，可检查原始资料或尝试 AI 提取。')}
+      <form class="org-options" id="orgFindField" role="search">
+        <input class="input" type="search" aria-label="按参数名称筛选" maxlength="80" id="orgTerm" value="${h(state.term)}" placeholder="查找此型号的参数，如尺寸、功率" />
+        <button class="btn btn--outline btn--sm">查参数</button>
+        ${state.term ? '<button type="button" class="link-btn" id="orgClearTerm">清除</button>' : ''}
+      </form>
+      <div id="orgSelected"></div>
+      ${items.length ? collect(items, fieldRow) : hint(state.term ? '当前范围内未找到这个参数。可清除关键词或切换到全部参数。' : '暂未提取到符合条件的参数，可检查原始资料或尝试 AI 提取。')}
       ${pageButtons('params', total)}`;
+    renderSelected();
+    renderPending();
+  }
+
+  function renderSelected() {
+    const fields = product.items;
+    for (const [id, picked] of selected()) {
+      if (fields.some(f => f.field === picked.field && f.citationId !== id)) picks.delete(id);
+    }
+    const chosen = selected();
+    const hidden = chosen.filter(([id]) => !fields.some(f => f.citationId === id)).length;
+    for (const box of all('[data-org-pick]')) box.checked = picks.has(fields[box.dataset.orgPick].citationId);
+    const area = $('#orgSelected');
+    if (!chosen.length && !fields.some(f => f.citationId)) return area.replaceChildren();
+    area.innerHTML = `<div class="org-line">
+      <small>${chosen.length ? '本型号已选 ' + chosen.length + ' / 12 项' + (hidden ? ' · ' + hidden + ' 项不在本页' : '') : '勾选已确认且可公开的参数，可跨页选择。'}</small>
+      <div class="org-options">
+        ${chosen.length ? '<button class="link-btn" id="orgClearPicks">清空</button>' : ''}
+        <button class="btn btn--primary btn--sm" id="orgWritePicked" ${chosen.length && counts.ready ? '' : 'disabled'}>带入试写</button>
+      </div></div>
+      ${chosen.length ? `<div class="org-options">${collect(chosen, ([id,p]) =>
+        `<button class="org-tag" data-org-drop="${h(id)}" aria-label="移除${h(p.field)}">${h(p.field)} ×</button>`)}</div>` : ''}`;
+  }
+
+  async function writeSelected(ids) {
+    const data = await post('citations', { model: product.model, sourceIds: ids });
+    await openWriting(data.items);
+    for (const id of ids) picks.delete(id);
+    renderSelected();
   }
 
   async function resolve(button, undo) {
@@ -201,7 +267,12 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     const body = { model: product.model, field: field.field, revision: field.revision,
       optionId, note: undo ? '' : row.querySelector('[data-org-note]').value.trim() };
     await post('resolve', body);
+    edits.delete(editKey(field));
+    picks.delete(field.citationId);
     await refresh();
+    if (['conflict','pending'].includes(state.filter)) {
+      ($('#orgFile') || $('#orgContent')).scrollIntoView({block:'start'});
+    }
     showToast(undo ? '已撤销，等待重新核对。' : '已保存参数和原文出处。', 'ok');
   }
 
@@ -376,14 +447,26 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     else await renderRules();
   }
 
-  async function refresh(library) {
+  function reset() {
+    edits.clear();
+    picks.clear();
+    kbDir = undefined;
+    state = defaults();
+    product = proposal = counts = null;
+    rules = documents = [];
+    $('#orgQuery').value = '';
+    $('#orgContent').replaceChildren();
+    $('#orgOverview').replaceChildren();
+    $('#orgWorkspace').hidden = true;
+  }
+
+  async function refresh(library, section) {
     if (library && library.kbDir !== kbDir) {
+      reset();
       kbDir = library.kbDir;
-      state = defaults();
-      product = proposal = counts = null;
-      rules = documents = [];
-      $('#orgQuery').value = '';
     }
+    if (section) state = { ...defaults(), view: section === 'documents' ? 'documents' : 'products',
+      filter: section === 'conflicts' ? 'conflict' : 'all' };
     $('#orgWorkspace').hidden = true;
     $('#orgOverview').replaceChildren();
     $('#orgContent').replaceChildren();
@@ -403,11 +486,32 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     const save = row.querySelector('[data-org-resolve]');
     const field = product.items[save.dataset.orgResolve];
     const id = row.querySelector('[data-org-choice]:checked')?.dataset.orgChoice;
-    const unchanged = id === field.selectedId && row.querySelector('[data-org-note]').value.trim() === field.note;
+    const note = row.querySelector('[data-org-note]').value;
+    const unchanged = (id || '') === field.selectedId && note.trim() === field.note;
     save.disabled = !counts.ready || !id || unchanged;
+    if (unchanged) edits.delete(editKey(field));
+    else edits.set(editKey(field), { id, note, revision: field.revision, model: product.model });
+    renderPending();
+    row.querySelector('[data-org-dirty]').hidden = row.querySelector('[data-org-reset-edit]').hidden = unchanged;
+    const pick = row.closest('.org-item').querySelector('[data-org-pick]');
+    if (pick) {
+      pick.disabled = !counts.ready || !unchanged;
+      if (!unchanged && picks.delete(field.citationId)) renderSelected();
+    }
   });
   root.addEventListener('change', ({ target }) => {
     if (target.id === 'orgRuleType') changeRuleType();
+    if (target.hasAttribute('data-org-pick')) {
+      const row = product.items[target.dataset.orgPick];
+      if (target.checked) {
+        if (selected().length >= 12) {
+          target.checked = false;
+          return showToast('单次最多带入 12 项，请先减少勾选。', 'err');
+        }
+        picks.set(row.citationId, { model: product.model, field: row.field });
+      } else picks.delete(row.citationId);
+      renderSelected();
+    }
   });
   root.addEventListener('submit', event => {
     event.preventDefault();
@@ -415,6 +519,10 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     if (form.id === 'orgSearch') {
       state = { ...defaults(), view: state.view, filter: state.filter, q: $('#orgQuery').value.trim() };
       run(renderView);
+    } else if (form.id === 'orgFindField') {
+      state.term = $('#orgTerm').value.trim();
+      state.params = 0;
+      run(renderProduct);
     } else if (form.id === 'orgRuleForm') {
       run(saveRule, '正在重新整理受影响的资料…');
     } else if (form.hasAttribute('data-org-assign-form')) {
@@ -428,8 +536,32 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     const button = event.target.closest('button');
     if (!button || button.disabled) return;
     const data = button.dataset;
-    if (data.orgDocument) return run(() => openDocument(data.orgDocument));
-    if (data.orgWrite) return run(() => openWriting(data.orgWrite, data.orgOption));
+    if (data.orgDocument) return run(() => openDocument(data.orgDocument, data.orgPart, button.closest('[data-org-entry]')?.dataset.orgEntry));
+    if (data.orgWrite) return run(() => writeSelected([product.items[data.orgWrite].citationId]));
+    if (button.id === 'orgWritePicked') return run(() => writeSelected(selected().map(([id]) => id)));
+    if (button.id === 'orgClearPicks' || data.orgDrop) {
+      for (const [id] of selected()) if (!data.orgDrop || id === data.orgDrop) picks.delete(id);
+      return renderSelected();
+    }
+    if (button.id === 'orgClearTerm') {
+      state.params = 0;
+      state.term = '';
+      return run(renderProduct);
+    }
+    if (data.orgResetEdit) {
+      const index = Number(data.orgResetEdit);
+      const row = product.items[index];
+      edits.delete(editKey(row));
+      button.closest('.org-item').outerHTML = fieldRow(row, index);
+      renderSelected();
+      renderPending();
+      return;
+    }
+    if (button.id === 'orgDropPending') {
+      if (!window.confirm(`放弃全部 ${edits.size} 项未保存的核对和理由？已保存的记录会保留。`)) return;
+      edits.clear();
+      return run(renderView);
+    }
     if (data.orgResolve) return run(() => resolve(button, false));
     if (data.orgUndo) return run(() => resolve(button, true));
     if (data.orgSuggest) return run(() => suggest(button), '正在准备模型提取预览…');
@@ -445,6 +577,7 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     if (data.orgModel) {
       state.model = data.orgModel;
       state.params = 0;
+      state.term = '';
       return run(async () => {
         await renderProduct();
         $('#orgFile').scrollIntoView({ block: 'start' });
@@ -457,8 +590,12 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     else if (data.orgPage) {
       state[data.orgPage] = Number(button.value);
       if (state.view === 'rules') return renderRuleList();
-      if (data.orgPage === 'params') return run(renderProduct);
+      if (data.orgPage === 'params') return run(async () => {
+        await renderProduct();
+        $('#orgFile').scrollIntoView({block:'start'});
+      });
       state.model = '';
+      state.term = '';
       state.params = 0;
     } else return;
     run(async () => {
@@ -473,5 +610,10 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     });
   });
 
-  return { refresh };
+  function returnToSource(entry) {
+    const match = entry && [...all('[data-org-entry]')].find(el => el.dataset.orgEntry === entry);
+    if (match) match.closest('.org-field').open = true;
+    (match || $('#orgFile') || root).scrollIntoView({block:'center'});
+  }
+  return { refresh, reset, returnToSource, hasEdits: () => edits.size > 0 || picks.size > 0 };
 }

@@ -47,6 +47,23 @@ export function loadTableFile(filePath, { sheet } = {}) {
   return { ...res, ext: ext || '.csv', sheetName: '', sheets: [] };
 }
 
+// The editor, preflight and renderer must agree on the exact source columns.
+// An arbitrary first/second column can easily be a model or a private price.
+export function specColumns({ headers, records }) {
+  const matching = names => headers.filter(h => names.includes(String(h).trim().toLowerCase()));
+  const labels = matching(['参数项', '参数名称', '参数名', '参数', 'label']);
+  const values = matching(['参数值', '数值', '值', 'value']);
+  const groups = matching(['分组', 'group']);
+  if (labels.length !== 1 || values.length !== 1 || groups.length > 1) {
+    return { error: '完整规格表需要唯一的「参数项」和「参数值」两列，「分组」可选。请核对工作表及重复表头。' };
+  }
+  const label = labels[0], value = values[0], group = groups[0];
+  const filled = (row, key) => String(row[key] ?? '').trim().length > 0;
+  const incomplete = records.filter(row => !filled(row, label) || !filled(row, value)).length;
+  if (incomplete === records.length) return { error: '规格表没有同时填写参数名称和数值的数据行。' };
+  return { label, value, group, incomplete };
+}
+
 export function extractTablePlainText(filePath, { sheet } = {}) {
   if (!filePath || !fs.existsSync(filePath)) return '';
   const { headers, records } = loadTableFile(filePath, { sheet });

@@ -54,6 +54,14 @@ try {
   await assert.rejects(post('copy', { ...external, columns: [price] }), /公开/);
   await assert.rejects(post('copy', { ...external, levels: [price], showLevels: true }), /公开/);
   await assert.rejects(post('copy', { ...external, levels: [price], summary: true }), /公开/);
+  const wfPath = path.join(rootDir, 'workflows/product-table/workflow.yaml');
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  fs.writeFileSync(wfPath, wf.replace('sensitiveKeywords: [', 'sensitiveKeywords: [备注, '));
+  await assert.rejects(post('copy', external), /新增的敏感列/);
+  await assert.rejects(post('ai', { ...external, action: 'prompt' }), /新增的敏感列/);
+  fs.writeFileSync(wfPath, wf);
+  const confusable = await load('型号\t成\u2060本\nZ1\t10');
+  assert.equal(confusable.columns[1].sensitive, true);
   await assert.rejects(post('copy', { ...base, columns: [title, title] }), /重复/);
   const promptOptions = { ...external, action: 'prompt' };
   await assert.rejects(post('ai', { ...promptOptions, columns: [price] }), /公开/);

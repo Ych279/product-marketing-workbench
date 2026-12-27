@@ -109,6 +109,25 @@
 
 /* Product hierarchy, fields and assembled sheet */
 #tableRoot .ts-tools { margin-bottom: 12px; }
+#tableRoot .ts-changes { gap: 10px; padding-inline: 4px; }
+#tableRoot #tableKnowledge:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
+#tableRoot .ts-scope {
+  font-size: 12px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--ts-soft);
+  color: var(--ts-ink);
+}
+#tableRoot .ts-scope > div { flex: 1; min-width: 0; }
+#tableRoot #tableReviewHint:not(:empty) { display: block; color: var(--warn-text); margin-top: 2px; }
+#tableRoot #tsReviewSearch { flex: 1; min-width: 125px; }
+#tableRoot #tsReviewList .ts-item { display: flex; justify-content: flex-start; }
+#tableRoot #tsReviewList .ts-item > span:first-of-type { flex: 1; min-width: 0; }
+#tableRoot #tsReviewList small { display: block; margin-top: 3px; }
+#tableRoot #tsReviewList .ts-item:has(input:not(:checked)) { color: var(--text-muted); background: #f4f6f9; }
+#tableRoot #tsLookupResult > * + * { margin-top: 8px; }
+#tableRoot #tsLookupResult small { flex: 0 1 auto; text-align: right; }
+#tableRoot #tsAcknowledgeRow { color: var(--warn-text); }
 #tableRoot .ts-jump { display: none; }
 #tableRoot #tableAI { color: var(--accent); border-color: #b5caf8; }
 #tableRoot #tableWarnings { color: var(--warn-text); }
@@ -131,7 +150,7 @@
 #tableRoot .ts-panel .ts-line:has(#tableColSearch) { flex-wrap: nowrap; }
 #tableRoot #tableScope { padding: 0 3px; }
 #tableRoot #tableMatches { min-height: 23px; }
-#tableRoot #tableMatches:has(button) small { color: var(--warn-text); font-weight: 600; }
+#tableRoot #tableMatches:has(#tsKeep) small { color: var(--warn-text); font-weight: 600; }
 #tableRoot .ts-scroll, #tableRoot .ts-list { overflow: auto; min-height: 0; min-width: 0; scrollbar-width: thin; }
 #tableRoot .ts-panel > .ts-scroll { flex: 1; }
 #tableRoot .ts-panel > .ts-scroll:not(.ts-grid) { margin: 0 -4px; }

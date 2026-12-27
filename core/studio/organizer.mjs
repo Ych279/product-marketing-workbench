@@ -38,7 +38,7 @@ function overview(db, {kbDir,outputRoot,config}) {
 
 const listSql = `
   WITH models AS (SELECT model,count(DISTINCT docId) documents FROM org_entries
-    WHERE model!='' AND instr(model,?)>0 GROUP BY model),
+    WHERE model!='' AND (instr(model,?)>0 OR model=?) GROUP BY model),
   counts AS (SELECT model,count(*) fields, sum(status='conflict') conflicts,
     sum(status='pending') pending, sum(status='confirmed') confirmed FROM org_fields GROUP BY model)
   SELECT m.*,coalesce(fields,0) fields, coalesce(conflicts,0) conflicts,
@@ -46,9 +46,11 @@ const listSql = `
 function products(db, query) {
   if (!hasIndex(db)) return empty();
   const key = modelKey(field(query.q,128,'检索词'));
+  const exact = key && rulesFor(db).model(key);
   const filter = Object.hasOwn(filterNames,query.filter) ? ' WHERE ' + filterNames[query.filter] + '>0' : '';
   const rows = db.prepare('SELECT *,count(*) OVER() AS n FROM (' + listSql + ')' + filter +
-    ' ORDER BY conflicts DESC,pending DESC,model LIMIT ? OFFSET ?').all(key,pageSize,offset(query.offset));
+    ' ORDER BY model=? DESC,conflicts DESC,pending DESC,model LIMIT ? OFFSET ?')
+    .all(key,exact,exact,pageSize,offset(query.offset));
   return {total:rows[0]?.n || 0,items:rows.map(({n,...rest})=>rest)};
 }
 
@@ -81,7 +83,7 @@ function optionsFor(db, model, name) {
     ORDER BY e.valueKey,e.id`).all(model,name);
   const decision = db.prepare('SELECT decision FROM org_choices WHERE model=? AND field=?').get(model,name);
   const revision = hash(JSON.stringify([decision?.decision, options.map(o=>o.id)]));
-  return { revision, options };
+  return { revision, options, decision: decision?.decision };
 }
 
 function product(db, query) {
@@ -93,18 +95,26 @@ function product(db, query) {
       WHERE e.model=? GROUP BY d.id ORDER BY d.name LIMIT 50`).all(model);
   if (!docs.length) no('产品档案已变化，请刷新列表。',409);
   const filter = Object.hasOwn(filterNames,query.filter) ? query.filter : '';
+  const term = fold(field(query.term,80,'参数名称'));
   const rows = db.prepare(`
     SELECT *,count(*) OVER() n FROM org_fields WHERE model=? AND (?='' OR status=?)
+    AND instr(lower(field),lower(?))>0
     ORDER BY CASE status WHEN 'conflict' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,field LIMIT ? OFFSET ?`)
-    .all(model,filter,filter,pageSize,offset(query.offset));
+    .all(model,filter,filter,term,pageSize,offset(query.offset));
   const checked = new Map();
   const items = rows.map(({n,...row}) => {
-    const {revision,options} = optionsFor(db,model,row.field);
-    return { ...row, revision, options: options.map(o => {
+    const {revision,options,decision} = optionsFor(db,model,row.field);
+    const candidates = options.map(o => {
       if (!checked.has(o.docId)) checked.set(o.docId,stale(o));
       const {sourcePath,size,modified,assigned,...rest} = o;
       return {...rest,isPublic:!!o.isPublic,stale:checked.get(o.docId),method:assigned?'manual':o.method};
-    }) };
+    });
+    const selected = candidates.find(o=>o.id===row.selectedId);
+    // Pin the decision visible to the reviewer. Re-confirming even the same
+    // option invalidates the previous reference instead of silently rebinding it.
+    const citationId = decision && selected?.isPublic && !selected.stale && !selected.warning
+      ? 'fact:' + selected.id + ':' + decision : '';
+    return { ...row, revision, options: candidates, citationId };
   });
   return { model, documents:docs.map(d=>({...d,isPublic:!!d.isPublic})),total:rows[0]?.n || 0,items };
 }
@@ -203,6 +213,7 @@ export function createOrganizer(rootDir, fetchImpl) {
 
   async function handle(method,action,body) {
     if (method==='GET') return withLibrary(rootDir,false,(db,env)=>{
+      check(env,body);
       if (action==='overview') return overview(db,env);
       if (action==='products') return products(db,body);
       if (action==='product') return product(db,body);
@@ -217,6 +228,22 @@ export function createOrganizer(rootDir, fetchImpl) {
     });
     if (method!=='POST' || !body || Array.isArray(body) || typeof body!=='object') no('请求无效。');
     if (action==='suggest') return suggest(body);
+    if (action==='citations') return withLibrary(rootDir,false,(db,env)=>{
+      check(env,body);
+      const model = modelKey(field(body.model,160,'型号'));
+      const ids = body.sourceIds;
+      if (!model || !hasIndex(db) || !Array.isArray(ids) || !ids.length || ids.length>12) {
+        no('请勾选同一型号的 1 至 12 项已确认且可公开的参数。');
+      }
+      const selected = db.prepare('SELECT 1 FROM org_choices WHERE model=? AND optionId=? AND decision=?');
+      for (const id of ids) {
+        const [kind,option,decision] = field(id,96,'引用参数').split(':');
+        if (kind!=='fact' || !option || !decision || !selected.get(model,option,decision)) {
+          no('型号或采信记录已变更，请刷新后重新勾选。',409);
+        }
+      }
+      return {items:sourcesFor(db,ids)};
+    });
     const allowed = ['resolve','assign','build','rule','forget','apply'];
     if (!allowed.includes(action)) no('未找到整理中心操作。',404);
     return withLibrary(rootDir,true,(db,env)=>{

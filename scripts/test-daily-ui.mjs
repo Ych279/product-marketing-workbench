@@ -42,7 +42,10 @@ try {
     if (dialog.message().includes('正式提交至知乎')) {
       dismissed = true;
       await dialog.dismiss();
-    } else if (dialog.message().startsWith('确认取消「')) await dialog.accept();
+    } else if (dialog.type() === 'beforeunload' || /^(确认取消「|删除小红书的本机草稿)/.test(dialog.message())) {
+      // The separate unsaved KB editor still asks for confirmation on reload.
+      await dialog.accept();
+    }
     else await dialog.dismiss();
   });
   const ui = selector => page.locator(selector);
@@ -65,6 +68,7 @@ try {
 
   // Opening a preview without an output path must never save a job.
   await enter();
+  assert.ok(await ui('#dailyAutosave').isDisabled());
   await click('[data-daily-platform=sohu]');
   await click('#dailyDemo');
   await click('#dailyPreview');
@@ -114,7 +118,27 @@ try {
   await fill('#dailyBody', '假想品牌可以先看机身的颜色。[1]');
   await ui('#dailyAudit').getByText(/共出现 3 次/).waitFor();
   assert.ok(await ui('#dailyPreview').isDisabled());
+  // Incomplete drafts remain editable. Restoring never bypasses the review.
+  assert.ok(!await ui('#dailyAutosave').isChecked());
+  await ui('#dailyBody').press('Control+s');
+  await ui('#dailyDraftStatus[data-saved=true]').waitFor();
+  await enter();
+  assert.equal(await ui('#dailyBody').inputValue(), '');
+  await click('#dailyResume');
+  await ui('#dailyAudit').getByText(/共出现 3 次/).waitFor();
+  assert.ok(await ui('#dailyPreview').isDisabled());
+  await ui('#dailyAutosave').check();
+  await ui('#dailyAutosave:enabled').waitFor();
   await fill('#dailyTitle', '如何搭配桌面颜色');
+  await ui('#dailyDraftStatus[data-saved=true]').waitFor();
+  await enter();
+  await click('#dailyResume');
+  await ui('#dailyDraftStatus[data-saved=true]').waitFor();
+  assert.ok(!await ui('#dailyAutosave').isChecked());
+  assert.equal(await ui('#dailyTitle').inputValue(), '如何搭配桌面颜色');
+  await click('#dailyDeleteDraft');
+  await ui('#dailyDeleteDraft').waitFor({ state: 'hidden' });
+  assert.equal(await ui('#dailyTitle').inputValue(), '如何搭配桌面颜色');
   await ui('#dailyPreview:enabled').waitFor();
 
   // Scheduling doesn't publish. Revising cancels the old item first.
@@ -195,7 +219,7 @@ try {
   assert.equal(submissions, 0);
   assert.equal(outbound, 0);
   assert.deepEqual(errors, []);
-  console.log('✓ 发文界面通过本机演示、公开引文、限制词、排期改稿、结果登记和模拟授权复审，全程无外发。');
+  console.log('✓ 发文界面通过本机演示、草稿存取与续写、公开引文、限制词、排期改稿、结果登记和模拟授权复审，全程无外发。');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

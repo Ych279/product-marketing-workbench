@@ -11,10 +11,10 @@
   <link rel="stylesheet" href="/organizer.css" />
   <link rel="stylesheet" href="/table-studio.css" />
   <link rel="stylesheet" href="/update-tools.css" />
+  <link rel="stylesheet" href="/workspace.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Navigation Rail: Top-level [工作流与模板编辑 (Parent)] || [知识库 (Peer)] || [系统与AI设置] -->
     <aside class="sidebar">
       <div class="sidebar__brand">
         <div class="brand-logo">W</div>
@@ -24,56 +24,20 @@
         </div>
       </div>
 
-      <nav class="nav-list">
-        <!-- Pillar 1: Workflows (Parent) + Child Workflows -->
+      <nav class="nav-list" aria-label="工作台">
+        <button type="button" class="quick-open" id="quickOpen" aria-keyshortcuts="Control+K"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg>快速查找<kbd>Ctrl K</kbd></button>
         <div class="nav-group">
-          <button class="nav-item nav-item--primary" data-view="workflows">
-            <span class="nav-item__icon">⚙️</span>
-            <span class="nav-item__label">工作流与模板编辑</span>
-          </button>
-          <div class="nav-children">
-            <button class="nav-item nav-item--child is-active" data-view="pdp">
-              <span class="nav-item__icon">🎨</span>
-              <span class="nav-item__label">详情彩页生成</span>
-              <span class="pill pill--ok">已就绪</span>
-            </button>
-            <button class="nav-item nav-item--child" data-view="ecom">
-              <span class="nav-item__icon">🛍️</span>
-              <span class="nav-item__label">电商详情页</span>
-              <span class="pill pill--ok">已就绪</span>
-            </button>
-            <button class="nav-item nav-item--child" data-view="table">
-              <span class="nav-item__icon">📊</span>
-              <span class="nav-item__label">智能选表中心</span>
-              <span class="pill pill--ok">已就绪</span>
-            </button>
-            <button class="nav-item nav-item--child" data-view="daily">
-              <span class="nav-item__icon">📝</span>
-              <span class="nav-item__label">创作与发布中心</span>
-              <span class="pill pill--ok" id="dailyBadge">本机</span>
-            </button>
-          </div>
+          <span class="nav-caption">产品与内容</span>
+          <button type="button" class="nav-item is-active" data-view="pdp" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 13 5-5 4 4 4-5 5 6M15 7h.01"/></svg><span class="nav-item__label">详情彩页生成</span></button>
+          <button type="button" class="nav-item" data-view="ecom"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16l1 14H3L4 7Zm4 3V6a4 4 0 1 1 8 0v4"/></svg><span class="nav-item__label">电商详情页</span></button>
+          <button type="button" class="nav-item" data-view="table"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 9h18M3 14h18M10 9v11"/></svg><span class="nav-item__label">智能选表中心</span></button>
+          <button type="button" class="nav-item" data-view="kb"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5q5-2 9 1 4-3 9-1v15q-5-2-9 1-4-3-9-1zM12 6v15"/></svg><span class="nav-item__label">知识库</span></button>
+          <button type="button" class="nav-item" data-view="daily"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4H4v17h17v-9M17 3l4 4M10 10l8-8 4 4-8 8-5 1z"/></svg><span class="nav-item__label">创作与发布中心</span><span class="pill pill--ok" id="dailyBadge">本机</span></button>
         </div>
-
-        <div class="nav-divider"></div>
-
-        <!-- Pillar 2: Independent Knowledge Base (Peer to Workflow Center) -->
         <div class="nav-group">
-          <button class="nav-item nav-item--primary" data-view="kb">
-            <span class="nav-item__icon">📚</span>
-            <span class="nav-item__label">知识库</span>
-            <span class="pill pill--ok">本机</span>
-          </button>
-        </div>
-
-        <div class="nav-divider"></div>
-
-        <!-- System Settings (MCP & Optional Direct AI API) -->
-        <div class="nav-group">
-          <button class="nav-item nav-item--primary" data-view="settings">
-            <span class="nav-item__icon">🔌</span>
-            <span class="nav-item__label">MCP 与 AI 接入</span>
-          </button>
+          <span class="nav-caption">管理与设置</span>
+          <button type="button" class="nav-item" data-view="workflows"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zm6 12h4v6h-4z"/></svg><span class="nav-item__label">工作流与模板编辑</span></button>
+          <button type="button" class="nav-item" data-view="settings"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg><span class="nav-item__label">MCP 与 AI 接入</span></button>
         </div>
       </nav>
 
@@ -101,7 +65,7 @@
           <span class="path-text" id="pathDisplay">未选择输出路径时，工作流将按规则阻止运行（跨电脑不写死盘符）</span>
         </div>
         <div class="topbar__actions">
-          <button class="btn btn--primary" id="btnPickOutput">📁 选择输出目录</button>
+          <button class="btn btn--primary" id="btnPickOutput">选择输出目录</button>
           <button class="btn btn--ghost" id="btnOpenOutput" disabled>打开目录</button>
           <button class="btn btn--ghost" id="btnClearOutput" title="仅取消默认目录设置，保留已导出的文件" disabled>取消默认</button>
         </div>
@@ -237,15 +201,16 @@
               <div class="card__head">
                 <h3>1. 选择产品资料</h3>
                 <div class="card-head-btns">
-                  <button class="btn btn--xs btn--outline" id="btnOpenEditor" type="button">✏️ 素材/文案</button>
+                  <button class="btn btn--xs btn--outline" id="btnOpenEditor" title="编辑产品图片、文案与表格" type="button">素材与文案</button>
                   <button class="btn btn--xs btn--outline" id="btnNewSku" type="button">+ 新建型号</button>
                 </div>
               </div>
               <div class="field-row">
                 <select id="skuSelect" aria-label="产品型号" class="input"></select>
-                <button class="btn btn--outline" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">📂 外部目录</button>
+                <button class="btn btn--outline" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">外部目录</button>
               </div>
-              <div class="muted-hint" id="activeSkuHint">当前来源: -</div>
+              <div class="muted-hint" id="activeSkuHint">当前来源</div>
+              <div class="sku-actions"><button id="findProduct" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg> 查找型号</button><button id="openBatch" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h13v13H3zM8 21h13V8M6 10l3 3 4-5"/></svg> 批量质检与出图</button></div>
               <p id="demoHint" class="demo-hint" hidden>只读演示 · 可切换模板预览。要上传自己的图片和表格，请先新建型号。</p>
             </div>
 
@@ -290,7 +255,7 @@
                 </label>
                 <label class="field">
                   <span>目标分段高度（逻辑像素）</span>
-                  <input id="maxSliceInput" type="number" class="input" value="1500" min="800" max="4000" step="100" />
+                  <input id="maxSliceInput" type="number" class="input" value="1500" min="240" max="16000" step="1" />
                 </label>
               </div>
 
@@ -301,18 +266,19 @@
                   <button class="btn btn--outline btn--sm" id="btnPickTempOut">选择</button>
                   <button class="btn btn--ghost btn--sm" id="btnClearTempOut">清除</button>
                 </div>
-                <button class="link-btn" id="btnSaveRenderDefaults">将当前模板保存为本机默认</button>
-                <span id="savedRenderHint" class="muted-hint"></span>
+                <button class="link-btn" id="btnSaveRenderDefaults">保存模板和导出参数为默认</button>
+                <div class="sku-actions"><span id="savedRenderHint" class="muted-hint"></span><button class="link-btn" id="restoreDefaults">恢复默认</button></div>
               </div>
             </div>
 
             <div class="action-bar">
               <div class="gate-notice" id="pdpGateNotice" hidden>
-                生成图片前，请先选择输出目录。
+                <span>生成前请选输出目录</span> <button class="link-btn" id="pickOnce">仅本次选择</button>
               </div>
+              <div class="render-summary"><span id="outputSummary"></span><button id="editOutput" class="link-btn">调整导出参数</button></div>
               <div class="action-btns">
-                <button class="btn btn--outline" id="btnRunQa">🔍 仅跑质检</button>
-                <button class="btn btn--primary btn--lg" id="btnRunPdp" disabled>🚀 生成高清彩页图片</button>
+                <button class="btn btn--outline" id="btnRunQa">仅跑质检</button>
+                <button class="btn btn--primary btn--lg" id="btnRunPdp" disabled>生成高清彩页</button>
               </div>
             </div>
           </section>
@@ -322,7 +288,7 @@
             <div class="stage-bar">
               <div class="subtabs">
                 <button class="subtab is-active" data-subtab="preview">预览</button>
-                <button class="subtab" data-subtab="editor">素材与文案</button>
+                <button class="subtab" data-subtab="editor">素材与文案<span id="unsavedProduct" hidden> · 未保存</span></button>
                 <button class="subtab" data-subtab="exports">导出 <span class="count-dot" id="exportCount">0</span></button>
                 <button class="subtab" data-subtab="qa">质检 <span class="count-dot" id="qaBadge">待检</span></button>
               </div>
@@ -336,6 +302,7 @@
             </div>
 
             <div class="subpane is-active" id="subpane-preview">
+                <div id="previewDraft" hidden>预览显示的是已保存版本。<button class="link-btn" id="backToDraft">返回修改</button></div>
               <div class="preview-viewport">
                 <div class="preview-frame-shell" id="previewShell">
                   <iframe id="previewFrame" sandbox="allow-same-origin" title="成品实时预览"></iframe>
@@ -345,6 +312,7 @@
 
             <div class="subpane" id="subpane-editor">
               <div class="editor-stack">
+                <button type="button" id="reloadProduct" class="btn btn--outline btn--sm" hidden>放弃编辑并重新载入</button>
                 <div class="editor-demo-banner" id="editorDemoBanner" hidden>
                   <div>
                     <strong>当前为只读演示目录 (studio-demo)</strong>
@@ -1050,7 +1018,45 @@
   </dialog>
 
   <!-- Toast -->
-  <div class="toast" id="toast" hidden></div>
+  <dialog id="quickDialog" class="studio-dialog" aria-label="快速查找">
+    <div class="q-search"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg>
+      <input id="quickInput" role="combobox" aria-expanded="true" aria-controls="quickResults" aria-label="查找型号、工作或导出记录" placeholder="搜产品型号、工作或最近导出…" autocomplete="off" autofocus />
+      <button class="q-close" id="quickClose" aria-label="关闭查找">Esc</button>
+    </div>
+    <div class="q-tabs">
+      <button data-scope="work">常用</button><button data-scope="products">产品型号</button>
+      <button data-scope="history">最近导出</button><button data-scope="tasks">全部工具</button>
+    </div>
+    <div id="quickResults" role="listbox" aria-label="查找结果"></div>
+    <div class="q-tip"><span>↑ ↓ 选择　Enter 打开</span><span id="quickCount" role="status"></span></div>
+  </dialog>
+  <dialog id="batchDialog" class="studio-dialog" aria-labelledby="batchTitle">
+    <div class="batch-head">
+      <div class="card__head"><h2 id="batchTitle">批量质检与出图</h2><button class="btn btn--ghost btn--sm" id="batchClose">关闭</button></div>
+      <b id="batchSettings"></b>
+      <p class="batch-path">输出到 <span id="batchPath"></span> <button class="link-btn" id="batchChoose">选择临时目录</button></p>
+      <p class="batch-detail">使用上方参数和已保存的资料，按顺序逐款生成。演示、质检阻断或资料变更的型号会跳过。</p>
+      <div id="batchTools">
+        <input id="batchFilter" class="input" placeholder="搜索产品名称或型号" aria-label="搜索批量型号" autocomplete="off" />
+        <button class="btn btn--outline btn--sm" id="batchSources">从文件夹加入</button>
+        <button class="btn btn--outline btn--sm" id="batchSelect">勾选匹配项</button>
+        <button class="link-btn" id="batchClear">清空</button>
+      </div>
+      <div class="batch-detail" id="batchAdded" role="status"></div>
+    </div>
+    <div id="batchList"></div>
+    <div class="batch-bottom">
+      <progress id="batchProgress" hidden></progress>
+      <label id="batchWarning" hidden><input id="batchAck" type="checkbox" /> 我已逐项核对风险提醒，确认继续生成</label>
+      <div class="batch-actions">
+        <span id="batchCount" role="status"></span>
+        <button class="btn btn--outline btn--sm" id="batchBack">重选型号</button>
+        <button class="btn btn--outline btn--sm" id="batchStop">当前项完成后停止</button>
+        <button class="btn btn--primary" id="batchNext">开始质检</button>
+      </div>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script type="module" src="/app.js"></script>
 </body>

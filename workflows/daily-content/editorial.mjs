@@ -46,7 +46,7 @@ function demoImage() {
   return { bytes, mimeType: 'image/svg+xml' };
 }
 
-function cleanArticle(input) {
+function cleanArticle(input, unfinished = false) {
   const platform = input?.platform;
   if (!platforms.includes(platform)) no('请选择有效的发文平台。');
   const xhs = platform === 'xiaohongshu';
@@ -58,16 +58,25 @@ function cleanArticle(input) {
   if (demo && (sourceIds.length || imageId)) no('演示稿不能混用知识库资料或图片。');
   const article = {
     platform, demo, sourceIds, imageId, direction: field(input.direction, 300, '创作方向'),
-    title: field(input.title, xhs ? 40 : 200, '标题'), body: field(input.body, 20_000, '正文'),
-    extra: field(input.extra, xhs ? 100 : 1000, '话题或摘要'),
+    title: field(input.title, unfinished ? 1000 : xhs ? 40 : 200, '标题'),
+    body: field(input.body, unfinished ? 80_000 : 20_000, '正文'),
+    extra: field(input.extra, unfinished ? 4000 : xhs ? 100 : 1000, '话题或摘要'),
     keywords: list(input.keywords ?? [], 12, 50, '限制词及别名'), aiDisclosure: input.aiDisclosure === true,
   };
-  if (platform === 'zhihu') {
+  if (!unfinished && platform === 'zhihu') {
     const { comment = 'all', topics = '', toc = false } = input.zhihu || {};
     if (!comments.includes(comment) || toc !== false) no('请核对知乎评论权限并关闭自动目录。');
     article.zhihu = { comment, topics: field(topics, 1500, '知乎话题'), toc: false };
   }
   return article;
+}
+
+// Preserve work in progress even while editing an overlong title or text.
+// Loading a draft never grants an approval or bypasses publication limits.
+export function prepareDraft(rootDir, input) {
+  const article = cleanArticle(input, true);
+  const { sources, sourceHash } = evidence(rootDir, article);
+  return { article, sources, sourceHash };
 }
 
 function approvedImage(db, id) {

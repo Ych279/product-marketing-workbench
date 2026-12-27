@@ -131,6 +131,7 @@ export function rulesFor(db) {
   }
   for (const map of [aliases, fields]) for (const key of map.keys()) follow(map, key);
   return {
+    model: name => follow(aliases, modelKey(name)),
     source(name, assigned, multi) {
       const key = fold(name).toUpperCase();
       const ignored = ignores.some(word => key.includes(word));

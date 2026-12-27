@@ -30,6 +30,9 @@
 .dy-line, .dy-row { justify-content: space-between; }
 .dy-stack { display: flex; flex-direction: column; gap: 14px; }
 .dy-rule { border-top: 1px solid var(--border); }
+.dy-drafts { padding: 8px 11px; border-radius: 9px; background: #f4f7fa; }
+.dy-drafts .dy-check { font-size: 12px; color: var(--text-primary); }
+#dailyRoot #dailyDraftStatus[data-saved="true"] { color: #136850; }
 .dy-note { color: var(--text-muted); font-size: 12.5px; line-height: 1.65; }
 .dy-stack > .dy-note:not(:first-child) { margin-top: -7px; }
 .dy-nav { display: flex; gap: 24px; border-bottom: 1px solid var(--border-strong); margin: 7px 0 16px; }

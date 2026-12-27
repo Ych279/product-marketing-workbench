@@ -38,7 +38,7 @@ node scripts/new-sku.mjs --dir "<外部产品目录>" --template <模板ID>
 
 ### 第 3 步：填写 `spec.yaml` 与表格（原生支持 `.xlsx` / `.xlsm` 与 `.csv`）
 * `tables/*.xlsx` 或 `tables/series-models.csv`：带对应产品图的表格，保留 `产品图,型号,标签,...,说明,高亮` 列；同一 Excel 多工作表可通过 `sheet: 工作表名` 或 `file: tables/产品总表.xlsx#型号对比` 指定。
-* `tables/*.xlsx` 或 `tables/specs.csv`：完整规格表，固定 3 列 `分组,参数项,参数值`。
+* `tables/*.xlsx` 或 `tables/specs.csv` 的完整规格表推荐使用 `分组,参数项,参数值`。`分组`（group）可选。参数项支持「参数名称、参数名、参数、label」，参数值支持「数值、值、value」。每类只能选一个表头。缺列、列名有歧义或没有完整的数据行时先修正原表，禁止猜列。部分数据缺失时请核对质检提示。
 * `spec.yaml`：可设置 `template: <模板ID>`、8 种模块（`hero` | `highlights` | `image_table` | `io_diagram` | `acoustic_metrics` | `gallery_story` | `spec_sheet` | `notes_and_box`）；非技术用户也可直接在工作台 UI「素材与文案」标签页上传图片/Excel 并可视化编辑。
 
 ### 第 4 步：执行质检与高清出图

@@ -37,9 +37,12 @@ import {
   getSectionTableRef,
   loadTableFile,
   parseTableRef,
+  resolveSectionTablePath,
+  specColumns,
 } from '../../workflows/pdp-generator/table-loader.mjs';
 import { outputParts } from '../output.mjs';
-import { loadRulesPack, resolveRenderOptions, runFullQa } from '../../workflows/pdp-generator/steps.mjs';
+import { checkProduct, revision, writeEditedFile, checkVersion } from './review.mjs';
+import { loadRulesPack, resolveRenderOptions } from '../../workflows/pdp-generator/steps.mjs';
 
 const STUDIO_HOST = '127.0.0.1';
 const UPLOAD_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp'];
@@ -215,6 +218,7 @@ function summarizeTableFile(skuDir, fullPath, relPath, { sheet } = {}) {
       sheetName: loaded.sheetName || '',
       headers: loaded.headers,
       rowCount: loaded.records.length,
+      specColumns: specColumns(loaded),
       previewRows: loaded.records.slice(0, 8),
       imageCol,
       imageSummary: imageCol
@@ -310,6 +314,7 @@ function collectProductData(rootDir, skuDir, previewAssets) {
     isDemo: isDemoSkuDir(rootDir, skuDir),
     spec,
     rawYaml,
+    revision: revision(rawYaml),
     yamlError,
     images,
     tables,
@@ -332,6 +337,11 @@ function applySectionTableBinding(sec, skuDir, { file, sheet, columns }) {
     if (ext === '.xlsx' || ext === '.xlsm') sec.file = cleanFile;
     else sec.csv = cleanFile;
     if (cleanSheet) sec.sheet = cleanSheet;
+    if (sec.type === 'spec_sheet' && (cleanFile !== prevParsed.fileRef || cleanSheet !== prevParsed.sheet)) {
+      const binding = resolveSectionTablePath(skuDir, sec);
+      const fields = specColumns(loadTableFile(binding.fullPath, { sheet: binding.sheet }));
+      if (fields.error) throw Object.assign(new Error(fields.error), { status: 400 });
+    }
   }
 
   if (Array.isArray(columns)) {
@@ -484,17 +494,19 @@ function listProducts(rootDir) {
     .map((d) => {
       const dir = path.join(prodRoot, d.name);
       let title = d.name;
+      let model = '';
       let theme = '';
       let template = '';
       try {
         const spec = yaml.load(fs.readFileSync(path.join(dir, 'spec.yaml'), 'utf8')) || {};
-        title = spec.meta?.title || spec.meta?.model || d.name;
+        model = String(spec.meta?.model || '');
+        title = String(spec.meta?.title || model || d.name);
         theme = spec.theme || '';
         template = spec.template || '';
       } catch {
         // Keep defaults
       }
-      return { id: d.name, title, theme, template, dir };
+      return { id: d.name, model, title, theme, template, dir };
     });
 }
 
@@ -751,6 +763,7 @@ export function createStudioServer({
 
         const shapeWf = (def) => ({
           id: def.id,
+          revision: revision(fs.readFileSync(def.configFile)),
           name: def.name,
           defaultTemplate: def.defaultTemplate,
           defaultPreset: def.defaultPreset || '',
@@ -851,7 +864,18 @@ export function createStudioServer({
             (preset && !Object.hasOwn(loadWorkflowDefinition(rootDir, workflowId).presets || {}, preset))) {
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
-        const patch = { renderDefaults: { [workflowId]: { template, preset } } };
+        const settings = { template, preset, options: null };
+        if (body.options) {
+          const { width, format, maxSliceHeight, theme } = body.options;
+          if (!Number.isInteger(width) || width < 320 || width > 4096 ||
+              !Number.isInteger(maxSliceHeight) || maxSliceHeight < 240 || maxSliceHeight > 16000 ||
+              !['both', 'jpg', 'png'].includes(format) ||
+              !['', 'dark-gold', 'studio-silver', 'warm-tube'].includes(theme)) {
+            return sendJson(res, 400, { error: '请检查配色、图片宽度、格式与分段高度。' });
+          }
+          settings.options = { width, format, maxSliceHeight, theme };
+        }
+        const patch = { renderDefaults: { [workflowId]: settings } };
         if (outputRoot) {
           if (!path.isAbsolute(outputRoot) || !fs.statSync(outputRoot, { throwIfNoEntry: false })?.isDirectory()) {
             return sendJson(res, 400, { error: '请选择有效的默认输出目录。' });
@@ -1138,6 +1162,7 @@ export function createStudioServer({
         assertWritableSkuDir(rootDir, skuDir);
         const specPath = productFile(skuDir, 'spec.yaml');
 
+        checkVersion(specPath, body.revision);
         if (typeof body.rawYaml === 'string') {
           let parsed;
           try {
@@ -1148,7 +1173,7 @@ export function createStudioServer({
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.sections) || !parsed.sections.length) {
             return sendJson(res, 400, { error: 'spec.yaml 必须包含有效的 sections 模块列表' });
           }
-          fs.writeFileSync(specPath, body.rawYaml, 'utf8');
+          writeEditedFile(specPath, body.rawYaml, body.revision);
           return sendJson(res, 200, { ok: true, spec: parsed, rawYaml: body.rawYaml });
         }
 
@@ -1159,7 +1184,7 @@ export function createStudioServer({
             return sendJson(res, 400, { error: 'spec.yaml 必须至少保留一个有效模块' });
           }
           const dumped = yaml.dump(updated, { lineWidth: 120, noRefs: true });
-          fs.writeFileSync(specPath, dumped, 'utf8');
+          writeEditedFile(specPath, dumped, body.revision);
           return sendJson(res, 200, { ok: true, spec: updated, rawYaml: dumped });
         }
 
@@ -1169,21 +1194,7 @@ export function createStudioServer({
       // ---------- API: PDP QA Check & Workflow Execution ----------
       if (req.method === 'POST' && pathname === '/api/pdp/qa') {
         const body = await readJsonBody(req);
-        const skuDir = resolveSkuDir({
-          skuArg: body.sku,
-          dirArg: body.dir,
-          rootDir,
-          productsRoot: resolveProductsRoot(rootDir),
-        });
-        const qa = runFullQa(skuDir, rootDir);
-        return sendJson(res, 200, {
-          ok: qa.errors.length === 0,
-          sampleNotice: qa.sampleNotice,
-          skuDir,
-          errors: qa.errors,
-          warnings: qa.warnings,
-          passed: qa.passed,
-        });
+        return sendJson(res, 200, checkProduct(rootDir, body));
       }
 
       if (req.method === 'POST' && pathname === '/api/pdp/run') {
@@ -1191,6 +1202,13 @@ export function createStudioServer({
         const workflowId = body.workflowId || 'pdp-generator';
         if (!['pdp-generator', 'ecommerce-detail'].includes(workflowId)) {
           return sendJson(res, 400, { ok: false, error: `不支持的出图工作流: ${workflowId}` });
+        }
+        if (body.review !== undefined || body.batch) {
+          const latest = checkProduct(rootDir, { ...body, workflowId });
+          if (!latest.ok || !latest.review || latest.review !== body.review || body.force ||
+              (body.batch && latest.sampleNotice)) {
+            return sendJson(res, 409, { error: '素材、规则或导出设置已变化，或包含演示内容。请重新质检。' });
+          }
         }
         try {
           const ctx = await runWorkflow({
@@ -1284,10 +1302,8 @@ export function createStudioServer({
       if (req.method === 'GET' && pathname === '/api/config-file') {
         const { normalized, fullPath } = resolveEditableFile(rootDir, url.searchParams.get('path'));
         if (!fs.existsSync(fullPath)) return sendJson(res, 404, { error: '文件不存在' });
-        return sendJson(res, 200, {
-          path: normalized,
-          content: fs.readFileSync(fullPath, 'utf8'),
-        });
+        const content = fs.readFileSync(fullPath, 'utf8');
+        return sendJson(res, 200, { path: normalized, content, revision: revision(content) });
       }
 
       if (req.method === 'POST' && pathname === '/api/config-file') {
@@ -1306,8 +1322,8 @@ export function createStudioServer({
           JSON.parse(content);
         }
 
-        fs.writeFileSync(fullPath, content, 'utf8');
-        return sendJson(res, 200, { ok: true, path: normalized });
+        const saved = writeEditedFile(fullPath, content, body.revision);
+        return sendJson(res, 200, { ok: true, path: normalized, revision: saved });
       }
 
       if (req.method === 'POST' && pathname === '/api/workflows/pdp-steps') {
@@ -1316,7 +1332,9 @@ export function createStudioServer({
           ? body.workflowId
           : 'pdp-generator';
         const wfPath = path.join(rootDir, 'workflows', wfId, 'workflow.yaml');
+        checkVersion(wfPath, body.revision);
         const wf = yaml.load(fs.readFileSync(wfPath, 'utf8'));
+        const originalTemplate = wf.defaultTemplate;
         if (Array.isArray(body.steps)) {
           const toggleMap = new Map(body.steps.map((s) => [s.id, Boolean(s.enabled)]));
           wf.steps = (wf.steps || []).map((s) => ({
@@ -1331,8 +1349,8 @@ export function createStudioServer({
         if (typeof body.defaultTemplate === 'string' && body.defaultTemplate.trim()) {
           wf.defaultTemplate = body.defaultTemplate.trim();
         }
-        fs.writeFileSync(wfPath, yaml.dump(wf, { lineWidth: 120, noRefs: true }), 'utf8');
-        if (body.defaultTemplate && loadWorkbenchConfig(rootDir).config.renderDefaults?.[wfId]) {
+        writeEditedFile(wfPath, yaml.dump(wf, { lineWidth: 120, noRefs: true }), body.revision);
+        if (originalTemplate !== wf.defaultTemplate && loadWorkbenchConfig(rootDir).config.renderDefaults?.[wfId]) {
           saveWorkbenchConfig(rootDir, { renderDefaults: { [wfId]: null } });
         }
         return sendJson(res, 200, { ok: true, workflowId: wfId, workflow: wf });

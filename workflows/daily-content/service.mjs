@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { isAiConfigured } from '../../core/ai.mjs';
 import { loadWorkbenchConfig, requireOutputRoot } from '../../core/config.mjs';
-import { hash, no } from '../kb-manager/store.mjs';
-import { reviewArticle, generateArticle } from './editorial.mjs';
+import { hash, no, field } from '../kb-manager/store.mjs';
+import { reviewArticle, generateArticle, prepareDraft } from './editorial.mjs';
 import { renderCard } from './cards.mjs';
 import { zhihuPreview, zhihuAccount, submitZhihu } from './zhihu.mjs';
 import { publicationSettings, deliver, requireReview } from './steps.mjs';
-import { withLedger, listJobs, getJob, publicJob, conflicts, insert, save, writeReceipt } from './ledger.mjs';
+import { withLedger, listJobs, getJob, publicJob, conflicts, insert, save, writeReceipt, listDrafts, editDraft } from './ledger.mjs';
 
 const lifetime = 10 * 60_000;
 const actionable = new Set(['scheduled', 'ready']);
@@ -84,13 +84,45 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
       cardUrl: card ? '/api/daily/card?token=' + token : '',
       zhihuPreview: job.channel === 'zhihu-api' ? zhihuPreview(article) : undefined };
   }
+  function draftSpace(root, config) {
+    return hash(JSON.stringify([root, config.paths?.kbDir?.trim() || '']));
+  }
   function state() {
     const { config } = loadWorkbenchConfig(rootDir);
     const hasOutput = !!config.paths?.outputRoot?.trim();
     const { platforms } = publicationSettings(rootDir);
-    const jobs = hasOutput ? withLedger(rootDir, false, (db, root) => listJobs(db, root, now())) : [];
-    return { platforms, account: publicAccount(), jobs, aiText: isAiConfigured(config.ai?.text),
+    const local = hasOutput ? withLedger(rootDir, false, (db, root) => {
+      const space = draftSpace(root, config);
+      return { jobs: listJobs(db, root, now()), draftSpace: space,
+        drafts: listDrafts(db, space).filter(row => platforms.some(p => p.id === row.platform)) };
+    }) : { jobs: [], draftSpace: '', drafts: [] };
+    return { platforms, account: publicAccount(), ...local, aiText: isAiConfigured(config.ai?.text),
       hasOutput, hasLibrary: !!config.paths?.kbDir?.trim() };
+  }
+  function draftAction(action, body) {
+    const root = currentRoot();
+    const space = draftSpace(root, loadWorkbenchConfig(rootDir).config);
+    if (body.draftSpace !== space) no('默认输出目录或知识库已切换，请先核对当前目录。', 409);
+    const { platform, revision } = body;
+    if (typeof platform !== 'string') no('请选择草稿平台。');
+    publicationSettings(rootDir, platform);
+    const change = content => withLedger(rootDir, action !== 'load-draft',
+      db => editDraft(db, space, platform, revision, action, content, now()), root);
+    if (action === 'delete-draft') {
+      if (body.confirmed !== true) no('请确认删除本机草稿。', 403);
+      return change();
+    }
+    // Incomplete edits and unresolved review issues can be saved, but sources
+    // must be public and unchanged. Never deserialize a publishing permission.
+    const data = action === 'load-draft' ? change() : body;
+    if (data.article?.platform !== platform || data.article.demo) no('仅可保存或继续当前平台的非演示稿件。');
+    const { article, sources, sourceHash } = prepareDraft(rootDir, data.article);
+    if (action === 'load-draft' && sourceHash !== data.sourceHash) no('草稿依据或配图有变化，请先核对知识库。', 409);
+    const voice = field(data.voice, 2000, '语言习惯'), opinion = field(data.opinion, 2000, '个人观点');
+    if (!article.title && !article.body && !article.extra && !article.imageId && !article.sourceIds.length &&
+      !voice && !opinion) no('请先填写稿件或选择资料。');
+    if (action === 'load-draft') return { article, voice, opinion, sources };
+    return change({ article, voice, opinion, sourceHash });
   }
   async function preview(body) {
     const { config } = loadWorkbenchConfig(rootDir);
@@ -234,6 +266,7 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
       return { image: item.card, mime: 'image/png' };
     }
     if (method !== 'POST' || !body || typeof body !== 'object' || Array.isArray(body)) no('发文请求无效。');
+    if (['save-draft', 'load-draft', 'delete-draft'].includes(action)) return draftAction(action, body);
     if (action === 'generate') {
       publicationSettings(rootDir, body.article?.platform);
       return generateArticle({ rootDir, article: body.article, useAI: body.useAI === true, voice: body.voice, opinion: body.opinion, fetchImpl });

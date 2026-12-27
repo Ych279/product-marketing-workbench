@@ -48,11 +48,49 @@ try {
   }
   const { token } = await post('preview', { article: base, channel: 'manual' });
   await assert.rejects(post('approve', { token, confirmed: true }), { code: 'OUTPUT_PATH_REQUIRED' });
+  await assert.rejects(post('save-draft', { article: base }), { code: 'OUTPUT_PATH_REQUIRED' });
   assert.equal(fs.existsSync(path.join(rootDir, 'data')), false);
   await assert.rejects(post('preview', byApi), /申请/);
   assert.equal(spawnSync(process.execPath, ['core/runner.mjs', 'run', 'daily-content', '--demo', '--out-root', ''],
     { cwd: project, encoding: 'utf8' }).status, 2);
   saveWorkbenchConfig(rootDir, { paths: { outputRoot, kbDir } });
+  const state = () => open().handle('GET', 'state');
+  const { draftSpace } = await state();
+  const slot = { platform: 'zhihu', draftSpace, revision: '' };
+  const unfinished = { ...base, title: '', body: '尚未写完的文字'.repeat(3000), aiDisclosure: true, token: 'private-value',
+    zhihu: { topics: 'private-value', comment: 'nobody' } };
+  const changes = { ...slot, article: unfinished, channel: 'zhihu-api', voice: '短句', opinion: '从条件入手',
+    scheduledAt: '2099-12-01', confirmed: true, token: 'private-value' };
+  const { draft: saved } = await post('save-draft', changes);
+  assert.deepEqual((await state()).jobs, []);
+  assert.doesNotMatch(JSON.stringify(await state()), /尚未写完|private-value|从条件入手/);
+  const request = { ...slot, revision: saved.revision };
+  const draft = await open().handle('POST', 'load-draft', request);
+  assert.equal(draft.article.body, unfinished.body);
+  await assert.rejects(post('preview', { channel: 'manual', article: draft.article }), /20000/);
+  assert.equal(draft.article.aiDisclosure, true);
+  assert.equal(draft.voice, '短句');
+  assert.doesNotMatch(JSON.stringify(draft), /private-value|scheduledAt|confirmed|token|nobody|zhihu-api/);
+  assert.ok(!fs.readFileSync(path.join(rootDir, 'data/daily-publish.db')).includes('private-value'));
+  await assert.rejects(post('approve', { token: saved.revision, confirmed: true }), /预览/);
+  await assert.rejects(post('save-draft', changes), /变化/);
+  await assert.rejects(post('delete-draft', request), /确认/);
+  const newer = await post('save-draft', { ...changes, ...request, article: base });
+  await assert.rejects(post('delete-draft', { ...request, confirmed: true }), /变化/);
+  for (const platform of ['xiaohongshu','sohu']) {
+    await post('save-draft', { ...slot, platform, article: { ...base, platform } });
+  }
+  assert.equal((await state()).drafts.length, 3);
+  for (const paths of [{ kbDir: outputRoot }, { outputRoot: kbDir }]) {
+    saveWorkbenchConfig(rootDir, { paths });
+    assert.deepEqual((await state()).drafts, []);
+    await assert.rejects(post('load-draft', request), /切换/);
+    await assert.rejects(post('save-draft', changes), /切换/);
+    saveWorkbenchConfig(rootDir, { paths: { outputRoot, kbDir } });
+  }
+  await post('delete-draft', { ...slot, ...newer.draft, confirmed: true });
+  assert.equal((await state()).drafts.length, 2);
+  await assert.rejects(post('save-draft', { ...changes, revision: newer.draft.revision }), /变化/);
   await assert.rejects(post('approve', { token, confirmed: true }), /目录/);
   const later = new Date(clock + 3600_000).toISOString();
   const plan = await approve({ article: base, channel: 'manual', scheduledAt: later });
@@ -122,9 +160,15 @@ try {
     return db.prepare('SELECT id FROM parts').get().id;
   });
   const refs = { ...byApi, article: { ...base, sourceIds: [source], body: '选颜色前，可以先比较面板。[1]' } };
+  const bound = await post('save-draft', { ...slot, ...refs });
+  const boundRequest = { ...slot, ...bound.draft };
+  assert.equal((await post('load-draft', boundRequest)).sources[0].text, bytes.toString());
   const pub = await approve(refs);
   const withRefs = await prepare(pub);
   withLibrary(rootDir, true, db => db.exec('UPDATE docs SET isPublic=0'));
+  await assert.rejects(post('load-draft', boundRequest), /内部|公开/);
+  await assert.rejects(post('save-draft', { ...boundRequest, ...refs }), /内部|公开/);
+  await post('delete-draft', { ...boundRequest, confirmed: true });
   await assert.rejects(post('submit', withRefs), /内部|公开/);
   assert.equal(calls, 0);
   withLibrary(rootDir, true, db => db.exec('UPDATE docs SET isPublic=1'));
@@ -178,7 +222,7 @@ try {
     assert.equal((await send('submit', { id, confirmed: true })).status, 409);
     assert.equal((await send('preview', { channel: 'manual', article: { ...base, title: '样例样例样例', keywords: ['样例'] } })).status, 400);
   } finally { await new Promise(done => server.close(done)); }
-  console.log('发文队列通过目录门禁、重启排期、凭据变更、撤权、并发确认、回执丢失、隔离与手动台账测试。所有投稿均使用模拟接口。');
+  console.log('发文队列通过本机草稿隔离、并发编辑、重启排期、凭据变更、撤权、并发确认、回执丢失与手动台账测试。所有投稿均使用模拟接口。');
 } finally {
   assert.equal(path.dirname(fs.realpathSync(rootDir)), parent);
   fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 3 });
