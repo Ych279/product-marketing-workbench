@@ -1,0 +1,31 @@
+{
+  "name": "product-marketing-workbench",
+  "version": "2.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": "github:Ych279/product-marketing-workbench",
+  "description": "Windows 本地产品营销工作台，使用图片与 CSV/YAML 生成产品彩页和电商详情页，支持 MCP 与可编辑模板",
+  "engines": { "node": ">=22" },
+  "type": "module",
+  "scripts": {
+    "studio": "node core/studio/server.mjs --open",
+    "mcp": "node core/mcp/server.mjs",
+    "shortcut": "node scripts/create-shortcut.mjs",
+    "workbench": "node core/studio/server.mjs --open",
+    "cli": "node core/interactive.mjs",
+    "run": "node core/runner.mjs run",
+    "workflows": "node core/registry.mjs list",
+    "templates": "node core/registry.mjs templates pdp-generator",
+    "select-output": "node core/select-folder.mjs --save-output",
+    "doctor": "node core/doctor.mjs",
+    "build": "node scripts/build.mjs",
+    "qa": "node scripts/qa-check.mjs",
+    "new-sku": "node scripts/new-sku.mjs",
+    "test": "node scripts/test-workflow.mjs",
+    "verify": "node core/doctor.mjs && node scripts/test-workflow.mjs"
+  },
+  "dependencies": {
+    "js-yaml": "5.6.1",
+    "playwright-core": "1.66.1"
+  }
+}

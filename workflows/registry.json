@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "description": "工作台工作流注册表：可自由启用/停用、排序或新增自定义工作流目录",
+  "workflows": [
+    {
+      "id": "pdp-generator",
+      "dir": "workflows/pdp-generator",
+      "enabled": true
+    },
+    {
+      "id": "ecommerce-detail",
+      "dir": "workflows/ecommerce-detail",
+      "enabled": true
+    },
+    {
+      "id": "daily-content",
+      "dir": "workflows/daily-content",
+      "enabled": true
+    },
+    {
+      "id": "kb-manager",
+      "dir": "workflows/kb-manager",
+      "enabled": true
+    }
+  ]
+}

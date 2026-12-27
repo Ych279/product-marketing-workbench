@@ -1,0 +1,13 @@
+id: catalog-clean
+name: "商务清单彩页版"
+tagline: "清爽浅色工业网格 · 表格数据与参数对比强化（适合发客户/打印/浅色电商）"
+description: "采用硬朗小圆角、左侧色条标题和清晰的网格线表格，版面紧凑利落，重点突出带产品图的参数对比表与完整技术规格。"
+defaults:
+  theme: studio-silver
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

@@ -1,0 +1,33 @@
+/* Theme: dark-gold — 深空黑金专业发烧风（默认） */
+:root {
+  --bg-canvas: #090b0f;
+  --bg-section: #0c0f15;
+  --bg-section-alt: #10141c;
+  --hero-bg: radial-gradient(circle at 50% 18%, #221d14 0%, #0d1016 58%, #090b0f 100%);
+  --bg-card: #151a24;
+  --bg-subtle-strip: rgba(255, 255, 255, 0.03);
+  --media-bg: #080a0e;
+
+  --text-strong: #f6f7f9;
+  --text-primary: #dbe0ea;
+  --text-secondary: #a2adbf;
+  --text-muted: #768298;
+
+  --accent: #dfb76c;
+  --accent-dim: #9e7b3a;
+  --accent-contrast: #120f08;
+  --accent-soft: rgba(223, 183, 108, 0.11);
+  --accent-glow: rgba(223, 183, 108, 0.55);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-card: rgba(255, 255, 255, 0.11);
+  --border-accent: rgba(223, 183, 108, 0.34);
+
+  --table-head-bg: #1b212e;
+  --table-head-text: #f3d79d;
+  --row-highlight-bg: rgba(223, 183, 108, 0.11);
+  --bar-track: rgba(255, 255, 255, 0.09);
+
+  --shadow-soft: 0 12px 30px rgba(0, 0, 0, 0.32);
+  --shadow-elevated: 0 22px 48px rgba(0, 0, 0, 0.55);
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "defaultTemplate": "hifi-flagship",
+  "description": "产品详情彩页可选模板库：可自由新增模板目录或修改各模板的 template.yaml 与 override.css",
+  "templates": [
+    { "id": "hifi-flagship", "dir": "hifi-flagship", "enabled": true },
+    { "id": "catalog-clean", "dir": "catalog-clean", "enabled": true },
+    { "id": "compact-cards", "dir": "compact-cards", "enabled": true },
+    { "id": "retro-acoustic", "dir": "retro-acoustic", "enabled": true }
+  ]
+}

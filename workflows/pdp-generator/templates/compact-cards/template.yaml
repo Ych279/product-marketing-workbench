@@ -1,0 +1,13 @@
+id: compact-cards
+name: "紧凑大字卖点彩页版"
+tagline: "大标题 + 2×2 超大卖点卡 · 高密度快速阅读（适合手机微信转发/重点速览）"
+description: "放大首屏主标题与 2×2 大字号核心参数卡，收紧版面留白，方便客户在手机端 3 秒抓住核心参数与型号对比。"
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

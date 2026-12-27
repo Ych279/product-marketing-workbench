@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>个人产品营销工作台 · Studio</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%2311161f'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-weight='900' font-size='36' fill='%23dfb76c'>W</text></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Rail: Top-level [工作流与模板编辑 (Parent)] || [知识库 (Peer)] || [系统与AI设置] -->
+    <aside class="sidebar">
+      <div class="sidebar__brand">
+        <div class="brand-logo">W</div>
+        <div>
+          <div class="brand-title">产品营销工作台</div>
+          <div class="brand-sub">Local Studio · v2.1</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <!-- Pillar 1: Workflows (Parent) + Child Workflows -->
+        <div class="nav-group">
+          <button class="nav-item nav-item--primary" data-view="workflows">
+            <span class="nav-item__icon">⚙️</span>
+            <span class="nav-item__label">工作流与模板编辑</span>
+          </button>
+          <div class="nav-children">
+            <button class="nav-item nav-item--child is-active" data-view="pdp">
+              <span class="nav-item__icon">🎨</span>
+              <span class="nav-item__label">详情彩页生成</span>
+              <span class="pill pill--ok">已就绪</span>
+            </button>
+            <button class="nav-item nav-item--child" data-view="ecom">
+              <span class="nav-item__icon">🛍️</span>
+              <span class="nav-item__label">电商详情页</span>
+              <span class="pill pill--ok">已就绪</span>
+            </button>
+            <button class="nav-item nav-item--child" data-view="daily">
+              <span class="nav-item__icon">📝</span>
+              <span class="nav-item__label">每日多平台发文</span>
+              <span class="pill pill--plan">待开发</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="nav-divider"></div>
+
+        <!-- Pillar 2: Independent Knowledge Base (Peer to Workflow Center) -->
+        <div class="nav-group">
+          <button class="nav-item nav-item--primary" data-view="kb">
+            <span class="nav-item__icon">📚</span>
+            <span class="nav-item__label">知识库</span>
+            <span class="pill pill--plan">待开发</span>
+          </button>
+        </div>
+
+        <div class="nav-divider"></div>
+
+        <!-- System Settings (MCP & Optional Direct AI API) -->
+        <div class="nav-group">
+          <button class="nav-item nav-item--primary" data-view="settings">
+            <span class="nav-item__icon">🔌</span>
+            <span class="nav-item__label">MCP 与 AI 接入</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar__footer" id="doctorCard">
+        <div class="doc-title">本机环境与开源安全</div>
+        <div class="doc-line" id="docNode">Node: 检测中...</div>
+        <div class="doc-line" id="docBrowser">浏览器: 检测中...</div>
+        <div class="doc-line" id="docSafety">防泄密: 检测中...</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="main-col">
+      <!-- Persistent Top Output-Path Gate Bar -->
+      <header class="topbar">
+        <div class="path-status" id="pathStatusBox">
+          <span class="path-badge path-badge--warn" id="pathBadge">未选择输出路径</span>
+          <span class="path-text" id="pathDisplay">未选择输出路径时，工作流将按规则阻止运行（跨电脑不写死盘符）</span>
+        </div>
+        <div class="topbar__actions">
+          <button class="btn btn--primary" id="btnPickOutput">📁 选择输出目录</button>
+          <button class="btn btn--ghost" id="btnOpenOutput" disabled>打开目录</button>
+          <button class="btn btn--ghost" id="btnClearOutput" title="仅取消默认目录设置，保留已导出的文件" disabled>取消默认</button>
+        </div>
+      </header>
+
+      <!-- VIEW 1 (Top-Level Pillar 1 Parent): Workflow & Template Center -->
+      <main class="view-pane" id="view-workflows">
+        <div class="page-scroll">
+          <div class="page-header">
+            <h2>⚙️ 工作流与模板编辑中心</h2>
+            <p>统一管理所有营销工作流、启停步骤、修改输出子目录规则、维护行业敏感词库，以及编辑或新增详情彩页版式模板。</p>
+          </div>
+
+          <!-- Child Workflows Launcher Cards -->
+          <div class="wf-overview-grid wf-overview-grid--3">
+            <div class="card wf-card">
+              <div class="card__head">
+                <h3>🎨 详情彩页生成</h3>
+                <span class="pill pill--ok-light">已就绪</span>
+              </div>
+              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">面向客户发图与产品画册：产品图 + 带图参数表 + 文字说明 → 4 套彩页模板导出高清长图。</p>
+              <button class="btn btn--primary btn--sm" id="btnEnterPdp">进入详情彩页 →</button>
+            </div>
+            <div class="card wf-card">
+              <div class="card__head">
+                <h3>🛍️ 电商详情页</h3>
+                <span class="pill pill--ok-light">已就绪</span>
+              </div>
+              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">面向淘宝/天猫/京东/抖音上架：含平台预设、4 套高转化详情页模板、广告法体检与防截断切片。</p>
+              <button class="btn btn--primary btn--sm" id="btnEnterEcom">进入电商详情页 →</button>
+            </div>
+            <div class="card wf-card">
+              <div class="card__head">
+                <h3>📝 每日多平台发文</h3>
+                <span class="pill pill--plan-light">规划占位</span>
+              </div>
+              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">一源三出适配知乎、搜狐号、小红书（含 3:4 卡片图渲染）与防撞题台账，可提前编辑配置。</p>
+              <button class="btn btn--outline btn--sm" id="btnEnterDaily">查看每日发文规划 →</button>
+            </div>
+          </div>
+
+          <div class="wf-grid-2" style="margin-top:16px;">
+            <!-- Visual Step Toggles -->
+            <div class="card">
+              <div class="card__head">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h3>工作流步骤开关与输出规则</h3>
+                  <select id="stepWfSelect" class="input" style="height:30px;width:auto;min-width:190px;font-size:12.5px;">
+                    <option value="pdp-generator">详情彩页 (pdp-generator)</option>
+                    <option value="ecommerce-detail">电商详情页 (ecommerce-detail)</option>
+                  </select>
+                </div>
+                <button class="btn btn--primary btn--sm" id="btnSaveSteps">保存步骤设置</button>
+              </div>
+              <div class="form-grid-2" style="margin-bottom:14px;">
+                <label class="field">
+                  <span>输出子目录命名格式 (subDirPattern)</span>
+                  <input id="subDirPatternInput" class="input" placeholder="详情彩页/{sku}/{date}_{template}" />
+                </label>
+                <label class="field">
+                  <span>默认选用模板</span>
+                  <select id="defaultTplSelect" class="input"></select>
+                </label>
+              </div>
+              <div class="muted-hint" style="margin-bottom:12px;">可用路径变量：<code>{sku}</code> 型号、<code>{date}</code> 日期、<code>{template}</code> 模板、<code>{theme}</code> 主题、<code>{preset}</code> 预设</div>
+              <div class="step-list" id="stepToggleList"></div>
+            </div>
+
+            <!-- Clone / Create New Template -->
+            <div class="card">
+              <div class="card__head">
+                <h3>复制新建自定义模板</h3>
+              </div>
+              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">可为「详情彩页」或「电商详情页」复制出一套新模板，创建后即可在下方编辑器自定义其 <code>override.css</code> 与默认参数。</p>
+              <div class="form-stack">
+                <label class="field">
+                  <span>所属工作流</span>
+                  <select id="cloneWfSelect" class="input">
+                    <option value="pdp-generator">详情彩页 (pdp-generator)</option>
+                    <option value="ecommerce-detail">电商详情页 (ecommerce-detail)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>基于哪套模板复制</span>
+                  <select id="cloneBaseSelect" class="input"></select>
+                </label>
+                <label class="field">
+                  <span>新模板英文 ID（如 my-hifi-white）</span>
+                  <input id="cloneNewId" class="input" placeholder="例如: my-hifi-white" />
+                </label>
+                <label class="field">
+                  <span>新模板中文名称</span>
+                  <input id="cloneNewName" class="input" placeholder="例如: 品牌极简白底版" />
+                </label>
+                <label class="field">
+                  <span>定位简介（选填）</span>
+                  <input id="cloneNewTagline" class="input" placeholder="例如: 适合企业画册与浅色电商详情页" />
+                </label>
+                <button class="btn btn--primary" id="btnCloneTemplate">+ 创建并注册新模板</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Workflow / Rules / Template YAML/CSS Editor -->
+          <div class="card" style="margin-top:18px;">
+            <div class="card__head">
+              <h3>工作流、规则与模板配置编辑器（YAML / JSON / CSS）</h3>
+              <div class="field-row" style="width:auto;">
+                <select id="fileEditorSelect" class="input" style="min-width:340px;"></select>
+                <button class="btn btn--outline btn--sm" id="btnReloadFile">重新加载</button>
+                <button class="btn btn--primary btn--sm" id="btnSaveFile">💾 校验并保存</button>
+              </div>
+            </div>
+            <textarea id="fileEditorTextarea" class="code-editor" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </main>
+
+      <!-- VIEW 2 (Child Workflow 1): Product Detail Color Page Studio -->
+      <main class="view-pane is-active" id="view-pdp">
+        <div class="pdp-layout">
+          <!-- Left Controls Panel -->
+          <section class="panel panel--controls">
+            <div class="card">
+              <div class="card__head">
+                <h3>1. 选择产品资料</h3>
+                <button class="btn btn--xs btn--outline" id="btnNewSku">+ 新建型号</button>
+              </div>
+              <div class="field-row">
+                <select id="skuSelect" aria-label="产品型号" class="input"></select>
+                <button class="btn btn--outline" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">📂 外部目录</button>
+              </div>
+              <div class="muted-hint" id="activeSkuHint">当前来源: -</div>
+              <p id="demoHint" class="demo-hint" hidden>虚构示例 · 选择下方模板即可切换预览。</p>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <h3 id="tplCardHeading">2. 选择彩页版式模板</h3>
+                <button class="link-btn" id="btnJumpTemplates">编辑模板 →</button>
+              </div>
+              <div class="template-grid" id="templateGrid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <h3 id="paramsCardHeading">3. 导出参数</h3>
+              </div>
+              <div class="preset-chips" id="presetChips" hidden></div>
+
+              <div class="form-grid-2">
+                <label class="field">
+                  <span>配色主题</span>
+                  <select id="themeSelect" class="input">
+                    <option value="">跟随模板默认</option>
+                    <option value="dark-gold">dark-gold · 深空黑金发烧风</option>
+                    <option value="studio-silver">studio-silver · 极简钛灰浅色风</option>
+                    <option value="warm-tube">warm-tube · 暖胡桃木复古胆机风</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>画布逻辑宽 (2x 超清)</span>
+                  <select id="widthSelect" class="input">
+                    <option value="750">750 → 1500 px</option>
+                    <option value="990">990 → 1980 px</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>导出图片格式</span>
+                  <select id="formatSelect" class="input">
+                    <option value="both" title="完整图导出 PNG 和 JPG，分段图导出 JPG">PNG + JPG 双格式</option>
+                    <option value="jpg">全部高清 JPG</option>
+                    <option value="png">全部无损 PNG</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>目标分段高度（逻辑像素）</span>
+                  <input id="maxSliceInput" type="number" class="input" value="1500" min="800" max="4000" step="100" />
+                </label>
+              </div>
+
+              <div class="temp-out-row">
+                <div class="temp-out-label">本次临时覆盖输出路径（可选，留空沿用顶部目录）：</div>
+                <div class="field-row">
+                  <input id="tempOutRoot" class="input" placeholder="留空则使用顶部已选输出目录" readonly />
+                  <button class="btn btn--outline btn--sm" id="btnPickTempOut">选择</button>
+                  <button class="btn btn--ghost btn--sm" id="btnClearTempOut">清除</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-bar">
+              <div class="gate-notice" id="pdpGateNotice" hidden>
+                生成图片前，请先选择输出目录。
+              </div>
+              <div class="action-btns">
+                <button class="btn btn--outline" id="btnRunQa">🔍 仅跑质检</button>
+                <button class="btn btn--primary btn--lg" id="btnRunPdp" disabled>🚀 生成高清彩页图片</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Preview & Delivery Panel -->
+          <section class="panel panel--stage">
+            <div class="stage-bar">
+              <div class="subtabs">
+                <button class="subtab is-active" data-subtab="preview">预览</button>
+                <button class="subtab" data-subtab="exports">导出 <span class="count-dot" id="exportCount">0</span></button>
+                <button class="subtab" data-subtab="qa">质检 <span class="count-dot" id="qaBadge">待检</span></button>
+              </div>
+              <div class="zoom-controls" id="zoomControls">
+                <button class="btn btn--xs btn--outline is-active" data-zoom="fit" title="适应可用宽度">适宽</button>
+                <button class="btn btn--xs btn--ghost" data-zoom="0.52">52%</button>
+                <button class="btn btn--xs btn--ghost" data-zoom="0.68">68%</button>
+                <button class="btn btn--xs btn--ghost" data-zoom="0.85">85%</button>
+                <button class="btn btn--xs btn--ghost" id="btnRefreshPreview">↻ 刷新</button>
+              </div>
+            </div>
+
+            <div class="subpane is-active" id="subpane-preview">
+              <div class="preview-viewport">
+                <div class="preview-frame-shell" id="previewShell">
+                  <iframe id="previewFrame" sandbox="allow-same-origin" title="成品实时预览"></iframe>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpane" id="subpane-exports">
+              <div class="empty-state" id="exportsEmpty">
+                <div class="empty-state__icon">🖼️</div>
+                <div class="empty-state__title">还没有本次导出结果</div>
+                <div class="empty-state__desc">先在顶部选好输出目录，选好产品与模板后点击「生成高清彩页图片」，导出的长图与模块切片将立刻展示在这里。</div>
+              </div>
+              <div id="exportsContent" hidden>
+                <label class="field export-history">本次启动以来的导出记录
+                  <select id="exportHistory" class="input"></select>
+                </label>
+                <div class="export-banner">
+                  <div>
+                    <div class="export-banner__title" id="exportSummaryTitle">导出完成</div>
+                    <div class="export-banner__path" id="exportSummaryPath"></div>
+                  </div>
+                  <button class="btn btn--primary btn--sm" id="btnOpenLastOut">📂 打开输出目录</button>
+                </div>
+                <div class="slice-gallery" id="sliceGallery"></div>
+              </div>
+            </div>
+
+            <div class="subpane" id="subpane-qa">
+              <div class="qa-container" id="qaContainer">
+                <div class="empty-state">
+                  <div class="empty-state__icon">🛡️</div>
+                  <div class="empty-state__title">点击左侧「仅跑质检」或生成彩页查看报告</div>
+                  <div class="empty-state__desc">检查文件引用、表格配图、功率标注和敏感词。请另行核对图片内容与原始规格。</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- VIEW 3 (Child Workflow 2): Daily Multi-Platform Content -->
+      <main class="view-pane" id="view-daily">
+        <div class="page-scroll">
+          <div class="page-header">
+            <h2>📝 每日多平台产品发文 <span class="pill pill--plan-light">规划占位 · 优先待开发</span></h2>
+            <p>隶属「工作流与模板编辑」下级工作流，后续接入 <code>steps.mjs</code> 与小红书 3:4 卡片渲染器后即可直接在此一键生成三端文稿与配图。</p>
+          </div>
+          <div class="card-row-3">
+            <div class="card">
+              <div class="platform-tag">知乎 · 1500–2500 字</div>
+              <h4>深度科普 / 型号选型评测长文</h4>
+              <p class="muted-hint">问题导向 + 声学原理解析 + 自动带 Markdown 参数对比表与配图清单。</p>
+            </div>
+            <div class="card">
+              <div class="platform-tag">搜狐号 · 1000–1500 字</div>
+              <h4>行业资讯与 SEO 导购长文</h4>
+              <p class="muted-hint">规范三级小标题 + 品牌/型号关键词布局 + 可直接粘贴的图文排版。</p>
+            </div>
+            <div class="card">
+              <div class="platform-tag">小红书 · 300–600 字 + 3:4 卡片</div>
+              <h4>强痛点种草文案 + 自动渲染配图</h4>
+              <p class="muted-hint">复用本工作台 Chrome 2x 引擎自动产出 1080×1440 封面图与对比干货卡图。</p>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px;">
+            <div class="card__head">
+              <h3>当前已配置的规划步骤</h3>
+              <button class="btn btn--outline btn--sm" id="btnEditDailyYaml">去上级编辑器修改 daily-content/workflow.yaml</button>
+            </div>
+            <div id="dailyStepsPreview" class="planned-steps"></div>
+          </div>
+        </div>
+      </main>
+
+      <!-- VIEW 4 (Top-Level Pillar 2, Independent from Workflows): Multimodal Knowledge Base -->
+      <main class="view-pane" id="view-kb">
+        <div class="page-scroll">
+          <div class="page-header">
+            <h2>📚 个人多模态知识库 <span class="pill pill--plan-light">独立知识底座 · 后期开发</span></h2>
+            <p>与「工作流中心」完全独立：专门负责海量 <strong>PDF（文本型 + 扫描/彩页型）、产品图片、Word、Excel</strong> 的统一归档、去重打标与单文件 SQLite FTS5 秒搜，为下游所有工作流提供可靠数据源。</p>
+          </div>
+
+          <!-- Independent KB Data Directory Selector -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card__head">
+              <h3>知识库本地数据目录（跨电脑独立自选，不上传 GitHub）</h3>
+              <div class="field-row" style="width:auto;">
+                <button class="btn btn--primary btn--sm" id="btnPickKbDir">📁 选择知识库目录</button>
+                <button class="btn btn--ghost btn--sm" id="btnOpenKbDir" disabled>打开目录</button>
+                <button class="btn btn--ghost btn--sm" id="btnClearKbDir" disabled>清空</button>
+              </div>
+            </div>
+            <div class="muted-hint" id="kbDirDisplay" style="margin-top:0;">当前知识库目录：尚未选择</div>
+          </div>
+
+          <div class="card-row-3" style="margin-bottom:16px;">
+            <div class="card">
+              <div class="platform-tag">PDF 双通道解析</div>
+              <h4>文本型 + 扫描彩页全覆盖</h4>
+              <p class="muted-hint">文本 PDF 直接提取带页码溯源文本与表格；低文本扫描页自动转高清图交视觉模型提取参数表。</p>
+            </div>
+            <div class="card">
+              <div class="platform-tag">图片资产建档</div>
+              <h4>SHA-256 去重 + AI 自动打标</h4>
+              <p class="muted-hint">彻底告别微信乱命名图片：自动识别型号、视角（正面/背面接口/拆解）、分辨率与适用场景，1 秒搜图。</p>
+            </div>
+            <div class="card">
+              <div class="platform-tag">单文件本地秒搜</div>
+              <h4>SQLite FTS5 + 零外部数据库</h4>
+              <p class="muted-hint">精确命中型号、阻抗、芯片与图片标签，零 Docker 依赖，整目录可通过 Syncthing/网盘同步到另一台电脑。</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h3>知识库入库与索引配置（独立编辑 <code>kb-manager/workflow.yaml</code>）</h3>
+              <div class="field-row" style="width:auto;">
+                <button class="btn btn--outline btn--sm" id="btnReloadKbYaml">重新加载</button>
+                <button class="btn btn--primary btn--sm" id="btnSaveKbYaml">💾 校验并保存</button>
+              </div>
+            </div>
+            <textarea id="kbYamlTextarea" class="code-editor" style="min-height:260px;" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </main>
+
+      <!-- VIEW 5 (System Settings): MCP Server & Optional Direct AI API -->
+      <main class="view-pane" id="view-settings">
+        <div class="page-scroll">
+          <div class="page-header">
+            <h2>🔌 MCP 工具接入与 AI 接口配置</h2>
+            <p><strong>推荐优先使用 MCP 方式接入</strong>：把本工作台作为标准 MCP Server 挂进 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，无需额外填 API Key，AI 直接调用本工作台全部能力。</p>
+          </div>
+
+          <!-- MCP Server One-Click Copy Card -->
+          <div class="card" style="margin-bottom:18px;">
+            <div class="card__head">
+              <h3>方式一（推荐）：标准 MCP Server 接入配置 <span class="pill pill--ok-light">零额外 Key · 已内置 7 个工具</span></h3>
+              <button class="btn btn--primary btn--sm" id="btnCopyMcp">📋 一键复制 MCP 配置 JSON</button>
+            </div>
+            <p class="muted-hint" style="margin-top:0;margin-bottom:10px;">将下方配置粘贴到支持 MCP 的 AI 客户端设置中即可直连本机工作台（每台电脑自动适配当前路径）：</p>
+            <textarea id="mcpConfigTextarea" class="code-editor" style="min-height:150px;" readonly></textarea>
+            <div class="planned-steps" style="margin-top:12px;">
+              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看本机输出路径、工作流、型号列表与环境状态</span></div>
+              <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查询详情彩页与电商详情页的全部可选模板及预设</span></div>
+              <div class="planned-step"><strong>workbench_new_sku</strong><br><span class="muted-hint">一键初始化新产品型号目录与初始模板</span></div>
+              <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>
+              <div class="planned-step"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板导出 2x 超清产品详情彩页长图与分段图</span></div>
+              <div class="planned-step"><strong>workbench_run_ecommerce</strong><br><span class="muted-hint">按淘宝/京东/抖音平台预设导出电商详情页防截断切片</span></div>
+              <div class="planned-step"><strong>workbench_set_output_root</strong><br><span class="muted-hint">按用户明确指令保存本机默认输出路径（绝不进 Git）</span></div>
+            </div>
+          </div>
+
+          <div class="page-header" style="margin-top:8px;">
+            <h2 style="font-size:17px;">方式二（可选）：工作台内置 AI 直连 API 配置</h2>
+            <p>当前出图不需要密钥。以下配置供后续功能使用，密钥以明文保存在本机 <code>workbench.config.json</code>，保存后不回显。</p>
+          </div>
+
+          <div class="wf-grid-2">
+            <div class="card">
+              <div class="card__head">
+                <h3>文字生成模型配置 (ai.text)</h3>
+              </div>
+              <div class="form-stack">
+                <label class="field">
+                  <span>协议类型</span>
+                  <select id="aiTextProvider" class="input">
+                    <option value="openai-compatible">openai-compatible (DeepSeek / 豆包 / 通义 / 网关)</option>
+                    <option value="gemini">gemini (Gemini 原生接口)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>接口地址 Base URL（Gemini 原生可留空）</span>
+                  <input id="aiTextBaseUrl" class="input" placeholder="例如: https://api.deepseek.com/v1" />
+                </label>
+                <label class="field">
+                  <span>模型名称 Model</span>
+                  <input id="aiTextModel" class="input" placeholder="例如: deepseek-chat" />
+                </label>
+                <label class="field">
+                  <span>API Key（仅保存在本机）</span>
+                  <input id="aiTextKey" type="password" class="input" autocomplete="new-password" placeholder="尚未设置" />
+                </label>
+                <label class="muted-hint"><input id="aiTextClear" type="checkbox" /> 保存时清除已存密钥</label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <h3>视觉识图模型配置 (ai.vision · 扫描PDF/图片打标)</h3>
+              </div>
+              <div class="form-stack">
+                <label class="field">
+                  <span>协议类型</span>
+                  <select id="aiVisionProvider" class="input">
+                    <option value="gemini">gemini (Gemini 原生多模态)</option>
+                    <option value="openai-compatible">openai-compatible (豆包视觉 / 通义千问 VL)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>接口地址 Base URL（Gemini 原生可留空）</span>
+                  <input id="aiVisionBaseUrl" class="input" placeholder="例如: https://ark.cn-beijing.volces.com/api/v3" />
+                </label>
+                <label class="field">
+                  <span>模型名称 Model</span>
+                  <input id="aiVisionModel" class="input" placeholder="例如: gemini-2.5-flash" />
+                </label>
+                <label class="field">
+                  <span>API Key（仅保存在本机）</span>
+                  <input id="aiVisionKey" type="password" class="input" autocomplete="new-password" placeholder="尚未设置" />
+                </label>
+                <label class="muted-hint"><input id="aiVisionClear" type="checkbox" /> 保存时清除已存密钥</label>
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:14px;display:flex;gap:12px;align-items:center;">
+            <button class="btn btn--primary" id="btnSaveAiConfig">💾 保存本机 AI 接口配置</button>
+            <span class="muted-hint" style="margin-top:0;">配置文件仅存本机 <code>workbench.config.json</code>，Git 提交已硬性屏蔽。</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Instant Built-in Visual Folder Browser -->
+  <div class="modal-backdrop" id="folderPickerModal" hidden>
+    <div class="folder-modal">
+      <div class="modal-head">
+        <h3 id="fpTitle">选择文件夹</h3>
+        <button class="icon-close" id="fpClose">✕</button>
+      </div>
+
+      <div class="fp-address-bar">
+        <button class="btn btn--outline btn--sm" id="fpUpBtn" title="返回上一级目录">⬆ 上级</button>
+        <input id="fpPathInput" class="input" placeholder="可直接粘贴或输入路径，例如 D:\产品彩页交付" />
+        <button class="btn btn--outline btn--sm" id="fpGoBtn">前往</button>
+        <button class="btn btn--outline btn--sm" id="fpMkdirBtn">+ 新建文件夹</button>
+      </div>
+
+      <div class="fp-body">
+        <div class="fp-sidebar" id="fpQuickList"></div>
+        <div class="fp-list" id="fpEntryList"></div>
+      </div>
+
+      <div class="fp-footer">
+        <div class="fp-selected-preview">
+          <span class="fp-selected-label">将选定：</span>
+          <code id="fpSelectedPath">（请先进入或点选一个文件夹）</code>
+        </div>
+        <div class="fp-footer-btns">
+          <button class="btn btn--ghost btn--sm" id="fpNativeBtn" title="若偏好 Windows 原生弹窗可点此尝试呼出">系统弹窗</button>
+          <button class="btn btn--ghost btn--sm" id="fpCancelBtn">取消</button>
+          <button class="btn btn--primary btn--sm" id="fpConfirmBtn">✔ 确认选择此文件夹</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Create New SKU -->
+  <div class="modal-backdrop" id="newSkuModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>新建产品型号目录</h3>
+        <button class="icon-close" id="closeNewSkuModal">✕</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span>新型号目录名（将建在产品目录下）</span>
+          <input id="newSkuName" class="input" placeholder="例如: AMP-K200" />
+        </label>
+        <label class="field">
+          <span>初始彩页模板</span>
+          <select id="newSkuTemplate" class="input"></select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn--ghost" id="cancelNewSku">取消</button>
+        <button class="btn btn--primary" id="confirmNewSku">创建并打开文件夹</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div class="modal-backdrop" id="lightboxModal" hidden>
+    <div class="lightbox-card">
+      <div class="modal-head">
+        <h3 id="lightboxTitle">图片预览</h3>
+        <button class="icon-close" id="closeLightbox">✕</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" alt="导出切片大图预览" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

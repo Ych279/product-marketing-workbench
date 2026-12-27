@@ -1,0 +1,33 @@
+/* Theme: warm-tube — 暖胡桃木复古胆机声学风 */
+:root {
+  --bg-canvas: #120e0c;
+  --bg-section: #17120f;
+  --bg-section-alt: #1d1713;
+  --hero-bg: radial-gradient(circle at 50% 20%, #342113 0%, #17120f 62%, #120e0c 100%);
+  --bg-card: #231c17;
+  --bg-subtle-strip: rgba(255, 240, 220, 0.035);
+  --media-bg: #0f0b09;
+
+  --text-strong: #fbf3e8;
+  --text-primary: #e4d6c5;
+  --text-secondary: #b5a390;
+  --text-muted: #8a7867;
+
+  --accent: #e8964c;
+  --accent-dim: #a95e23;
+  --accent-contrast: #191008;
+  --accent-soft: rgba(232, 150, 76, 0.13);
+  --accent-glow: rgba(232, 150, 76, 0.55);
+
+  --border-subtle: rgba(255, 232, 205, 0.09);
+  --border-card: rgba(255, 232, 205, 0.13);
+  --border-accent: rgba(232, 150, 76, 0.36);
+
+  --table-head-bg: #2c221b;
+  --table-head-text: #f7c794;
+  --row-highlight-bg: rgba(232, 150, 76, 0.12);
+  --bar-track: rgba(255, 232, 205, 0.1);
+
+  --shadow-soft: 0 12px 30px rgba(0, 0, 0, 0.38);
+  --shadow-elevated: 0 22px 48px rgba(0, 0, 0, 0.62);
+}

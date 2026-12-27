@@ -1,0 +1,68 @@
+/* Template: catalog-clean — 商务清单彩页版（结构紧凑、强化表格清晰度与左侧标尺感） */
+.pdp-section {
+  padding: 44px 36px;
+}
+
+.pdp-section--hero {
+  padding: 44px 36px 40px;
+}
+
+.hero-copy {
+  text-align: left;
+  border-left: 5px solid var(--accent);
+  padding-left: 18px;
+}
+
+.hero-desc {
+  margin: 0;
+  max-width: 100%;
+}
+
+.hero-stage {
+  border-radius: 12px;
+  border-width: 2px;
+}
+
+.sec-header {
+  border-left: 5px solid var(--accent);
+  padding-left: 16px;
+  margin-bottom: 24px;
+}
+
+.sec-eyebrow::before {
+  display: none;
+}
+
+.sec-title {
+  font-size: 34px;
+  margin-bottom: 8px;
+}
+
+.bento-card,
+.story-split,
+.img-table-wrap,
+.card-table-item,
+.io-item,
+.metric-bars,
+.spec-group,
+.notice-card,
+.hero-badge,
+.box-item,
+.service-pill {
+  border-radius: 10px;
+}
+
+/* Crisp grid lines for technical datasheet readability */
+.img-table thead th,
+.img-table tbody td {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.img-table thead th:last-child,
+.img-table tbody td:last-child {
+  border-right: none;
+}
+
+.spec-table th {
+  border-right: 1px solid var(--border-subtle);
+}

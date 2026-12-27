@@ -1,0 +1,13 @@
+id: hifi-flagship
+name: "发烧全屏专业版"
+tagline: "深空黑金高定质感 · 完整9屏发烧展示（适合旗舰功放/解码器）"
+description: "经典暗调高定版式，留白大气、金属质感边框与 4 枚核心参数徽标横排，适合淘宝/天猫/京东旗舰机型长图。"
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

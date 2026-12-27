@@ -1,0 +1,904 @@
+/* ==========================================================================
+   Audio Detail Color Page — Base Layout & Component Styles
+   Design canvas: 750px (rendered at 2x = 1500px crisp output for e-commerce)
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: var(--page-width, 750px);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  line-height: 1.55;
+  overflow-x: hidden;
+}
+
+.pdp-canvas {
+  width: var(--page-width, 750px);
+  margin: 0 auto;
+  background: var(--bg-canvas);
+}
+
+/* Each [data-slice] is an atomic visual block that exports cleanly without mid-text cuts */
+.pdp-section {
+  position: relative;
+  width: 100%;
+  padding: 56px 40px;
+  background: var(--bg-section);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.pdp-section--alt {
+  background: var(--bg-section-alt);
+}
+
+.pdp-section--hero {
+  padding: 54px 40px 48px;
+  background: var(--hero-bg);
+}
+
+/* Typography & Eyebrows */
+.sec-header {
+  margin-bottom: 32px;
+}
+
+.sec-header--center {
+  text-align: center;
+}
+
+.sec-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+
+.sec-eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.sec-header--center .sec-eyebrow::after {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.sec-title {
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+  margin-bottom: 12px;
+  text-wrap: balance;
+}
+
+.sec-subtitle {
+  font-size: 22px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 1. HERO ---------- */
+.hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 28px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--text-strong);
+}
+
+.brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+
+.hero-tag {
+  font-size: 18px;
+  font-weight: 600;
+  padding: 6px 16px;
+  border-radius: 999px;
+  color: var(--accent);
+  border: 1px solid var(--border-accent);
+  background: var(--accent-soft);
+}
+
+.hero-copy {
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.hero-model {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.hero-title {
+  font-size: 50px;
+  font-weight: 900;
+  line-height: 1.18;
+  color: var(--text-strong);
+  margin-bottom: 14px;
+}
+
+.hero-desc {
+  font-size: 22px;
+  color: var(--text-secondary);
+  max-width: 650px;
+  margin: 0 auto;
+  line-height: 1.58;
+  text-wrap: balance;
+}
+
+.hero-stage {
+  position: relative;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--border-accent);
+  background: var(--media-bg);
+  box-shadow: var(--shadow-elevated);
+  margin-bottom: 28px;
+}
+
+.hero-stage img {
+  display: block;
+  width: 100%;
+  height: calc(var(--page-width, 750px) * 0.546667);
+  object-fit: cover;
+}
+
+.hero-stage--contain img {
+  object-fit: contain;
+  padding: 18px;
+}
+
+.hero-badges {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.hero-badge {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 16px 10px;
+  text-align: center;
+}
+
+.hero-badge__value {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--accent);
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+
+.hero-badge__label {
+  font-size: 16px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+/* ---------- 2. HIGHLIGHTS BENTO ---------- */
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.bento-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 18px;
+  padding: 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bento-card--wide {
+  grid-column: span 2;
+  flex-direction: row;
+  align-items: center;
+  gap: 22px;
+}
+
+.bento-card__kicker {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bento-card__metric {
+  font-size: 32px;
+  font-weight: 900;
+  color: var(--text-strong);
+  line-height: 1.18;
+}
+
+.bento-card__title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-strong);
+  text-wrap: balance;
+}
+
+.bento-card__desc {
+  font-size: 19px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.bento-card__thumb {
+  width: 210px;
+  height: 145px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  background: var(--media-bg);
+}
+
+/* ---------- 3. GALLERY STORY (产品图 + 文字说明) ---------- */
+.story-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.story-media {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  background: var(--media-bg);
+}
+
+.story-media img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+}
+
+.story-media--contain img {
+  object-fit: contain;
+  background: var(--media-bg);
+}
+
+.story-caption {
+  padding: 14px 20px;
+  background: var(--bg-card);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 18px;
+  color: var(--text-secondary);
+}
+
+.story-split {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 24px;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+  padding: 24px;
+}
+
+.story-split--reverse {
+  grid-template-columns: 0.95fr 1.05fr;
+}
+
+.story-split__img {
+  width: 100%;
+  height: 250px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 1px solid var(--border-subtle);
+  background: var(--media-bg);
+}
+
+.story-points {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.story-points li {
+  position: relative;
+  padding-left: 22px;
+  font-size: 20px;
+  color: var(--text-primary);
+  line-height: 1.55;
+}
+
+.story-points li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 11px;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.story-points strong {
+  color: var(--text-strong);
+}
+
+.story-note-box {
+  background: var(--accent-soft);
+  border-left: 4px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  padding: 18px 22px;
+  font-size: 19px;
+  color: var(--text-primary);
+  line-height: 1.6;
+}
+
+/* ---------- 4. IMAGE TABLE (表格数据 + 对应产品图) ---------- */
+.img-table-wrap {
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.img-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.img-table thead th {
+  background: var(--table-head-bg);
+  color: var(--table-head-text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.32;
+  text-align: left;
+  padding: 14px 10px;
+  border-bottom: 1px solid var(--border-accent);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.img-table tbody tr {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.img-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.img-table tbody tr.is-highlight {
+  background: var(--row-highlight-bg);
+}
+
+.img-table tbody td {
+  padding: 13px 10px;
+  font-size: 16.5px;
+  color: var(--text-primary);
+  vertical-align: middle;
+  overflow-wrap: break-word;
+  line-height: 1.45;
+}
+
+.img-table__prod-cell {
+  width: 148px;
+}
+
+.prod-mini {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.prod-mini__img-box {
+  width: 120px;
+  height: 84px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--media-bg);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.prod-mini__img-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.prod-mini__img-box--contain img {
+  object-fit: contain;
+  padding: 4px;
+}
+
+.prod-mini__name {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+
+.prod-mini__badge {
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.img-table__note-row td {
+  padding: 10px 16px 14px;
+  font-size: 17px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle-strip);
+}
+
+/* Mode: cards-table (左产品图 + 右侧结构化参数与说明) */
+.card-table-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.card-table-item {
+  display: grid;
+  grid-template-columns: 204px 1fr;
+  gap: 20px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 18px;
+  padding: 18px;
+  align-items: center;
+}
+
+.card-table-item.is-highlight {
+  border-color: var(--accent);
+  background: var(--row-highlight-bg);
+}
+
+.card-table-item__media {
+  position: relative;
+  width: 204px;
+  height: 160px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--media-bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.card-table-item__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.card-table-item__media--contain img {
+  object-fit: contain;
+  padding: 6px;
+}
+
+.card-table-item__tag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.card-table-item__title {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--text-strong);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.card-table-item__sub {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.mini-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle-strip);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 10px;
+}
+
+.mini-kv {
+  display: flex;
+  flex-direction: column;
+}
+
+.mini-kv__k {
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+.mini-kv__v {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.card-table-item__desc {
+  font-size: 18px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.table-footnote {
+  margin-top: 16px;
+  font-size: 17px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+/* ---------- 5. IO DIAGRAM (背面接口全解析 + 坐标圆点) ---------- */
+.io-board {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  background: var(--media-bg);
+  margin-bottom: 24px;
+}
+
+.io-board img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.io-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 17px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.45);
+  border: 2px solid #fff;
+}
+
+.io-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.io-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.io-item:last-child:nth-child(odd) {
+  grid-column: span 2;
+}
+
+.io-item__num {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 16px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.io-item__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-bottom: 6px;
+}
+
+.io-item__type {
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 9px;
+  border-radius: 6px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.io-item__desc {
+  font-size: 17px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+/* ---------- 6. ACOUSTIC METRICS (声学数据可视化) ---------- */
+.metric-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 18px;
+  padding: 26px 24px;
+  margin-bottom: 20px;
+}
+
+.mbar-row__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.mbar-row__label {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.mbar-row__val {
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--accent);
+}
+
+.mbar-track {
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+
+.mbar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-dim), var(--accent));
+}
+
+.mbar-row__sub {
+  margin-top: 6px;
+  font-size: 16px;
+  color: var(--text-muted);
+}
+
+/* ---------- 7. FULL SPEC SHEET (完整规格参数表) ---------- */
+.spec-group {
+  margin-bottom: 20px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
+}
+
+.spec-group:last-of-type {
+  margin-bottom: 0;
+}
+
+.spec-group__head {
+  padding: 14px 20px;
+  background: var(--table-head-bg);
+  color: var(--table-head-text);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.spec-table tr {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.spec-table tr:last-child {
+  border-bottom: none;
+}
+
+.spec-table th {
+  width: 34%;
+  text-align: left;
+  padding: 13px 20px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle-strip);
+  vertical-align: top;
+}
+
+.spec-table td {
+  padding: 13px 20px;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text-strong);
+  vertical-align: top;
+}
+
+/* ---------- 8. NOTES & BOX (装箱清单 + 注意事项 + 售后) ---------- */
+.box-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.box-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  font-size: 18px;
+  color: var(--text-strong);
+}
+
+.box-item__qty {
+  font-weight: 800;
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.notice-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-accent);
+  border-radius: 16px;
+  padding: 22px 24px;
+  margin-bottom: 24px;
+}
+
+.notice-card__title {
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+
+.notice-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notice-list li {
+  font-size: 18px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  padding-left: 20px;
+  position: relative;
+}
+
+.notice-list li::before {
+  content: "•";
+  position: absolute;
+  left: 4px;
+  color: var(--accent);
+  font-weight: 900;
+}
+
+.service-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.service-pill {
+  text-align: center;
+  padding: 16px 10px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+}
+
+.service-pill__main {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-strong);
+  margin-bottom: 4px;
+}
+
+.service-pill__sub {
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+
+.pdp-footer {
+  padding: 28px 40px 42px;
+  text-align: center;
+  font-size: 16px;
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+}

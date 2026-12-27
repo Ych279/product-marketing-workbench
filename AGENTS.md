@@ -1,0 +1,155 @@
+# AGENTS.md — 个人产品营销与多模态知识库工作台｜AI 协同开发与交接总纲
+
+本文件面向所有在本工作区接手开发、升级或执行日常任务的 AI Agent / Harness（包括 **腾讯 WorkBuddy**、**DeepSeek + Agent Harness**、**Antigravity**、**Claude Code**、**Cursor**、**Cline**、**OpenClaw** 等）。
+
+> **接手必读原则**：请严格区分下文中 **「✅ 当前已实现」** 与 **「🚧 规划待开发」** 两部分；严禁凭空假设规划中的模块已实现，动手前先核对实际文件系统。
+
+---
+
+## 一、项目定位与演进目标
+
+本项目是一个面向 **Windows 本地使用、支持跨电脑自选路径部署、通过 GitHub 分发** 的「个人产品营销与多模态知识库工作台」，采用**声明式可修改工作流架构（`workflows/*/workflow.yaml` + `packs/*/rules.yaml`）**：
+
+1. **统一工作台框架与可修改工作流底座（✅ 已落地并验证）**：
+   * **未选择输出路径则不工作**：不硬编码任何磁盘路径；每台电脑通过 工作台目录选择器或 Windows 原生文件夹选择弹窗（`core/select-folder.mjs` / `工作台.bat`）或 `--out-root "<目录>"` 自选输出路径，本机配置写入被 `.gitignore` 屏蔽的 `workbench.config.json`。
+   * **工作流支持自由修改**：步骤开关/顺序、多平台预设、输出子目录命名格式、行业敏感词库、以及详情彩页版式模板全部外置在 YAML/CSS 中，无需改动核心执行代码即可自定义。
+2. **产品详情彩页工作流 `pdp-generator`（✅ 已完整落地，面向客户发图与资料彩页）**：
+   * 去除电商平台预设干扰，内置 **4 套彩页版式模板**（`hifi-flagship` / `catalog-clean` / `compact-cards` / `retro-acoustic`）+ **3 套配色主题**；
+   * 支持产品图片 + 带对应产品图的 CSV/YAML 表格 + 文字说明 → 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
+3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
+   * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
+4. **每日多平台产品发文工作流 `daily-content`（🚧 框架占位已注册，优先待实现）**：
+   * 配置文件 `workflows/daily-content/workflow.yaml` 已就位，后续补齐 `steps.mjs`、小红书 `3:4` 卡片渲染器与 `skills/daily-content/SKILL.md`。
+5. **重度 PDF & 图片多模态知识库 `kb-manager`（🚧 独立一级模块，排在后期）**：
+   * 在 Studio UI 中与「工作流与模板编辑」并列独立，配置文件 `workflows/kb-manager/workflow.yaml` 与独立 `paths.kbDir` 已就位。
+
+---
+
+## 二、已拍板的硬性架构约束（所有后续 AI 必须遵守）
+
+### 1. 路径安全与「未选择路径则不工作」铁律
+* **严禁写死个人盘符或绝对路径**；本仓库跨电脑使用且计划开源。
+* **硬红线**：运行任何有文件产出的工作流前，必须校验是否已选定输出根目录（`--out-root` 或 `workbench.config.json -> paths.outputRoot`）；**未选择路径时必须直接阻止运行（Exit Code 2）并引导用户选择目录**，禁止静默落盘到未知位置。
+
+### 2. 运行环境与命令规范（Windows 优先）
+* **目标操作系统**：Windows（当前电脑与另一台部署电脑均为 **Windows**）。
+* **Shell 约束**：PowerShell 经常禁用 `npm.ps1`，命令行优先直接执行 `node ...`；确需调用 `npm` 时一律使用 `npm.cmd`。
+* **零重型浏览器下载**：无头截图复用系统自带的 **Google Chrome** 或 **Microsoft Edge**（`core/browser.mjs`，支持 `BROWSER_PATH` 覆盖）。
+* **零外部数据库依赖**：后续知识库索引采用本地单文件 **SQLite（FTS5）**，禁止引入 Docker / Postgres / Elasticsearch / Milvus。
+
+### 3. 仅使用项目级 Skill（严禁污染全局目录）
+* 所有工作流技能统一放置在当前工作区 `skills/<skill-name>/SKILL.md`。
+* **硬红线**：**禁止**将技能安装或软链到用户全局目录（如 `%USERPROFILE%\.agents\skills`、`.workbuddy\skills`、`.claude\skills`、`.codex\skills`）。
+
+### 4. 开源与私密数据物理隔离（GitHub 安全红线）
+* `.gitignore` 已硬屏蔽 `workbench.config.json`、`.env`、`data/`、`inbox/`、`kb/`、`drafts/`、`workspace-out/`、`*.db`、`published-log.csv` 及 `products/*/output*/`。仅允许提交 `products/studio-demo/` 中白名单内的原创示例文件。
+* **禁止提交到 Git 的内容**：任何真实客户资料、私密 PDF/原图、API Key、本机 `workbench.config.json`。推送前必跑 `node core/doctor.mjs`。
+
+### 5. AI 模型统一接入规范（双协议适配器）
+凡需要调用外部大模型的模块，必须通过 `workbench.config.json -> ai` 支持两类协议，严禁硬编码厂商或密钥：
+1. **OpenAI 兼容接口（`openai-compatible`）**：自由接入 **豆包视觉 / DeepSeek / 通义千问 VL / 任意 OpenAI 兼容网关**；
+2. **Gemini 原生接口（`gemini`）**：原生支持 Gemini 多模态（PDF/图片理解与文本生成）。
+
+### 6. 硬件与电商内容保真红线
+* **严禁让生图模型画中文卖点字或参数表**：所有文字、表格、接口编号标注、卡片图与规格参数均由 HTML/CSS + Chrome `2x` 渲染输出。
+* **严禁编造参数与接口**：功率（`W`）必标负载阻抗（`4Ω` / `8Ω`）并区分 RMS 与峰值；广告法违禁词规则维护在 `packs/audio-hifi/rules.yaml`。
+
+---
+
+## 三、✅ 当前已实现的代码地图与运行命令
+
+```text
+product-marketing-workbench/
+├── .gitignore                                # 开源防泄密屏蔽规则
+├── AGENTS.md                                 # 本文件：项目总纲、约束与交接手册
+├── README.md                                 # 用户使用说明
+├── CHAT_AI_PROMPT.md                         # 豆包 / DeepSeek 网页版专用提示词模板
+├── workbench.config.example.json             # 本机路径与 AI 接口配置模板（开源安全）
+├── 工作台.bat                                 # Windows 双击主入口，仅监听本机 127.0.0.1 并自动打开浏览器
+├── 工作台-命令行.bat                           # 备选终端交互菜单入口
+├── 创建桌面快捷方式.bat                         # 一键在当前 Windows 桌面生成「产品营销工作台」快捷方式
+├── 一键更新工作台.bat                           # Git 克隆版快进更新、npm.cmd ci 同步依赖、自检
+├── 生成彩页.bat                               # 详情彩页快捷入口（内部同样遵守未选路径弹窗强校验）
+├── package.json                              # 依赖: js-yaml, playwright-core (ESM)
+├── core/
+│   ├── output.mjs                            # 验证子目录并为重复导出分配新版本
+│   ├── config.mjs                            # 本机配置读写 + requireOutputRoot 强校验门禁
+│   ├── select-folder.mjs                     # Windows 原生 FolderBrowserDialog 弹窗选路径
+│   ├── registry.mjs                          # 读取 workflows/registry.json、workflow.yaml 与模板库
+│   ├── runner.mjs                            # 统一工作流执行引擎（按 workflow.yaml 步骤顺序与开关运行）
+│   ├── browser.mjs                           # 本机 Chrome / Edge 自动探测
+│   ├── doctor.mjs                            # 跨电脑环境自检 + 开源防泄密检查
+│   ├── release-check.mjs                     # 产品白名单、忽略规则与 Git 索引检查
+│   ├── interactive.mjs                       # 备选终端交互菜单逻辑
+│   ├── mcp/server.mjs                        # ✅ 零依赖标准 MCP Server（stdio JSON-RPC，暴露 7 个工作台工具）
+│   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（零额外依赖，node:http）
+│       ├── server.mjs                        # 本地 API 与静态服务（预览/出图/目录浏览器/编辑配置/MCP配置）
+│       └── public/                           # index.html / styles.css / app.js（工作流中心 / 知识库 / MCP）
+├── workflows/
+│   ├── registry.json                         # 已注册工作流总表（可启停/排序/新增）
+│   ├── pdp-generator/                        # ✅ 工作流 1：产品详情彩页（客户发图/画册，无电商预设干扰）
+│   │   ├── workflow.yaml                     # 可修改步骤开关、输出子目录命名规则
+│   │   ├── steps.mjs                         # 原子步骤实现（加载/素材校验/合规体检/渲染/切片/报告）
+│   │   ├── renderer.mjs                      # 8 模块渲染引擎（支持模板 override.css + 跨盘符图片路径）
+│   │   ├── csv.mjs                           # RFC-4180 CSV 解析器
+│   │   ├── paths.mjs                         # 外部目录/平铺图/中文与 # 安全编码 + 跨盘符 URL
+│   │   └── templates/                        # ★ 4 套可选可编辑详情彩页版式模板
+│   ├── ecommerce-detail/                     # ✅ 工作流 2：电商详情页（淘宝/天猫/京东/抖音上架专用）
+│   │   ├── workflow.yaml                     # 含 4 组电商平台预设 + 可修改步骤 + 独立输出规则
+│   │   ├── steps.mjs                         # 复用共享渲染切片引擎
+│   │   └── templates/                        # ★ 4 套电商详情页转化模板 (ecom-flagship 等)
+│   ├── daily-content/workflow.yaml           # 🚧 工作流 3 占位：知乎/搜狐/小红书每日发文
+│   └── kb-manager/workflow.yaml              # 🚧 独立知识库占位：PDF/图片多模态知识库
+├── packs/audio-hifi/
+│   ├── rules.yaml                            # 可编辑行业规则（广告法敏感词库、阻抗校验、默认页脚）
+│   └── themes/                               # base.css + dark-gold / studio-silver / warm-tube
+├── skills/
+│   └── audio-detail-page/SKILL.md            # 项目级技能：详情彩页执行协议
+├── scripts/                                  # 兼容命令入口（转发至 core/runner.mjs 与 pdp-generator）
+│   ├── build.mjs / qa-check.mjs / new-sku.mjs / test-workflow.mjs
+└── products/                                 # 示范型号（studio-demo）
+```
+
+### 常用已验证命令
+```powershell
+# 0. 各电脑从 GitHub 获取代码后独立启动本机工作台（可用 --port 指定端口）
+node core/studio/server.mjs --open
+
+# 1. 弹窗选择并保存本机输出目录（或直接设置）
+node core/select-folder.mjs --save-output
+node core/select-folder.mjs --set-output "D:\我的产品交付"
+
+# 2. 查看所有可修改工作流 & 详情彩页可选模板
+node core/registry.mjs list
+node core/registry.mjs templates pdp-generator
+
+# 3. 通过统一工作台引擎运行详情彩页工作流（未选路径时需传 --out-root）
+node core/runner.mjs run pdp-generator --sku studio-demo --template catalog-clean --out-root "D:\我的产品交付"
+node core/runner.mjs run pdp-generator --sku studio-demo --template compact-cards --out-root "D:\我的产品交付"
+node core/runner.mjs run ecommerce-detail --sku studio-demo --preset jd-pc-png --out-root "D:\我的产品交付"
+node core/runner.mjs run pdp-generator --dir "D:\外部产品目录" --template retro-acoustic --out-root "D:\我的产品交付"
+
+# 4. 新建产品型号目录（可选初始模板）& 仅跑质检 & 环境自检 & 回归测试
+node scripts/new-sku.mjs AMP-K200 --template catalog-clean
+node scripts/qa-check.mjs studio-demo
+node core/doctor.mjs
+node scripts/test-workflow.mjs
+```
+
+---
+
+## 四、🚧 后续升级路线图与开发顺序
+
+1. **优先方向 A：`workflows/daily-content/`（每日多平台发文 + 小红书 3:4 卡片图）**
+   * 补齐 `workflows/daily-content/steps.mjs`、小红书 `1080×1440` 卡片渲染模板、`published-log.csv` 防撞题台账与项目级 `skills/daily-content/SKILL.md`，继续遵守 `requireOutputRoot` 自选路径机制。
+2. **后期方向 B：`workflows/kb-manager/`（PDF & 图片占比重的多模态知识库）**
+   * 补齐 PDF 双通道解析（文本 + 扫描页视觉识别）、图片 SHA-256 去重与视觉打标、Word/Excel 解析、单文件 SQLite FTS5 秒搜索引与 `skills/kb-manager/SKILL.md`，并接入 Studio UI 的知识库视图。
+
+---
+
+## 五、AI 接手开发检查清单
+
+1. 动手前先读 `AGENTS.md` 与对应 `skills/<name>/SKILL.md`。
+2. 任何写入输出文件的步骤必须调用 `core/config.mjs -> requireOutputRoot()`，不得绕过「未选择路径则不工作」的红线。
+3. 新增工作流只需在 `workflows/<id>/` 新增 `workflow.yaml` + `steps.mjs` 并在 `workflows/registry.json` 注册；新增彩页模板只需在 `workflows/pdp-generator/templates/` 新增目录并登记进 `templates/registry.json`。
+4. 修改任何代码、模板或样式后，必跑 `node scripts/test-workflow.mjs` 和 `node core/doctor.mjs`，并实跑生成样例图片且人工看图验收。

@@ -1,0 +1,108 @@
+# 产品营销工作台
+
+把一份产品资料排成客户彩页和电商详情页。在 Windows 本机选择图片、文案和参数表，切换模板预览，检查素材，再导出完整长图和分段图。
+
+**[下载 Windows 版 v2.1.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.1.0/product-marketing-workbench-2.1.0-windows.zip)** · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
+
+<p align="center">
+  <img src="products/studio-demo/images/pair.svg" width="630" alt="虚构品牌暮屿 M01 桌面音箱，琥珀色与石墨灰搭配的原创矢量示意图">
+  <br><sub>暮屿 M01 是虚构的排版示例。工作台使用 HTML 和 CSS 排版文字、标注与表格。</sub>
+</p>
+
+## 第一次使用
+
+1. 安装 [Node.js](https://nodejs.org/) 22 或更高版本，确认本机有 Chrome 或 Edge。
+2. 将 ZIP **完整解压到可写目录**，双击 `工作台.bat`。首次启动会联网安装锁定版本的依赖，随后自动打开浏览器。无需下载额外浏览器或填写 API Key。
+3. 默认打开 `studio-demo`。点选四张模板缩略图比较效果，用「适宽」查看整幅画布。点「仅跑质检」检查示例，无需选择输出目录。
+4. 点击顶部「选择输出目录」保存本机默认位置，或在导出参数底部临时选择一次。确认顶部显示的路径，点击生成按钮。
+5. 在「导出」中检查成品。关闭启动窗口或按 `Ctrl+C` 可停止服务。
+
+工作台只监听 `127.0.0.1`。每台电脑各自下载或克隆，单独选择资料和输出目录。GitHub 用于分发代码，产品资料和导出历史不会通过仓库自动同步。
+
+## 选择工作流
+
+| 工作流 | 适用场景 | 四套内置模板 |
+| --- | --- | --- |
+| 详情彩页 | 发给客户、制作资料页 | 黑金全屏、商务清单、紧凑卡片、复古画报 |
+| 电商详情页 | 按平台准备上架素材 | 黑金旗舰、快节奏转化、浅色简洁、暖色故事 |
+
+两条工作流共用同一份产品资料。仅电商详情页提供平台预设，手选模板后会切换到模板自己的默认参数。
+
+| 电商预设 | 逻辑宽度 | 默认成品宽度 | 分段图 |
+| --- | ---: | ---: | --- |
+| 淘宝 / 天猫 `taobao-mobile` | 750 px | 1500 px | JPG |
+| 抖音 `douyin-fast` | 750 px | 1500 px | JPG |
+| 京东移动 `jd-mobile` | 750 px | 1500 px | JPG |
+| 京东 PC `jd-pc-png` | 990 px | 1980 px | PNG |
+
+默认按 2 倍像素渲染。分段时优先沿模块、卡片或表格行切分，实际高度可能与目标不同。上架前请对照目标平台的尺寸、格式和文件大小要求。
+
+## 换成自己的产品
+
+在界面点「新建型号」，或在项目根目录运行 `node scripts/new-sku.mjs MY-MODEL --template catalog-clean`。新目录会带有示例内容，正式使用前请全部替换。也可点击「外部目录」直接选择已有 `spec.yaml` 的资料夹。
+
+| 文件 | 编辑内容 |
+| --- | --- |
+| [spec.yaml](products/studio-demo/spec.yaml) | 型号、标题、文案、图片文件名、页面模块与顺序 |
+| [images/](products/studio-demo/images) | 放入有权使用的产品图片，保留真实外观和接口 |
+| [tables/series-models.csv](products/studio-demo/tables/series-models.csv) | 每行对应一个型号，产品图列填写图片文件名 |
+| [tables/specs.csv](products/studio-demo/tables/specs.csv) | 依次填写分组、参数项、参数值 |
+
+保存为 UTF-8。YAML 中含 `#` 的文件名请加引号，CSV 中含英文逗号的字段请加双引号。修改后刷新预览。
+
+质检会提示缺图、敏感用词、输出功率缺少负载阻抗或 RMS / 峰值标注等问题。它无法判断图片与实物是否一致，也无法核验参数真实性。请以产品说明书、铭牌和实测资料为准，逐项复核提醒。
+
+## 导出与版本
+
+- `full/` 存放完整长图，`slices/` 存放分段图。选择双格式时，完整图包含 PNG 和 JPG，分段图为 JPG。
+- `preview.html` 引用本地素材，移动资料后可能失效。向客户交付时可直接发送图片。
+- `qa-report.md` 记录质检结果和每张图片的尺寸。重复导出会新建带 `-2`、`-3` 等后缀的目录，保留先前版本。
+- 「导出」按工作流展示本次启动期间的记录，服务最多保留最近 30 次。重启后仍可从磁盘打开已保存的文件。
+
+## 命令行与更新
+
+使用 Git 的用户可以在 PowerShell 中运行以下命令。
+
+```powershell
+git clone https://github.com/Ych279/product-marketing-workbench.git
+cd product-marketing-workbench
+npm.cmd ci --ignore-scripts --no-audit --no-fund
+node core/studio/server.mjs --open
+```
+
+在项目根目录运行 `npm.cmd run verify` 可连续执行自检和回归测试。以下命令也可单独执行。
+
+```powershell
+node core/doctor.mjs
+node scripts/test-workflow.mjs
+node scripts/qa-check.mjs studio-demo
+node core/registry.mjs templates pdp-generator
+node core/registry.mjs templates ecommerce-detail
+```
+
+下面的命令会先询问本次输出位置，无需保存默认路径。
+
+```powershell
+$dest = Read-Host '请输入本次输出目录的完整路径'
+if ($dest.Trim()) {
+  node core/runner.mjs run pdp-generator --sku studio-demo --template catalog-clean --out-root "$dest"
+  node core/runner.mjs run ecommerce-detail --sku studio-demo --preset jd-pc-png --out-root "$dest"
+}
+```
+
+如果没有指定 `--out-root`，出图命令会查找本机保存的输出目录。两者均为空时退出码为 `2`。找不到浏览器时可将环境变量 `BROWSER_PATH` 指向本机 Chrome 或 Edge 可执行文件。
+
+Git 克隆版可双击 `一键更新工作台.bat` 执行快进更新、同步依赖和自检。ZIP 用户请将 [新版本](https://github.com/Ych279/product-marketing-workbench/releases/latest) 解压到新目录，保留原资料和自定义模板，核对设置后再迁移。
+
+## 自定义与数据边界
+
+- 在「工作流与模板编辑」中复制模板，再修改 `template.yaml` 和 `override.css`。工作流步骤及输出命名见 [彩页配置](workflows/pdp-generator/workflow.yaml) 和 [电商配置](workflows/ecommerce-detail/workflow.yaml)，质检词库见 [行业规则](packs/audio-hifi/rules.yaml)。
+- 「MCP 与 AI 接入」提供本机 stdio 配置和 7 个工具。使用可信客户端，并核对客户端的数据传输设置。普通出图无需调用模型。可选的 OpenAI 兼容和 Gemini 配置保存在本机明文 `workbench.config.json`。
+- `.gitignore` 默认排除本机配置、密钥文件、私有产品、知识库和导出目录。仅 [studio-demo](products/studio-demo) 的六个指定文件可作为公开产品示例。提交前运行 `node core/doctor.mjs`，并人工检查 `git diff --cached`。请勿分享含私密路径或密钥的配置、日志和截图。
+- 需要协助整理资料时，可阅读 [提示词示例](CHAT_AI_PROMPT.md) 和 [项目技能](skills/audio-detail-page/SKILL.md)。向外部服务发送资料前请确认授权并脱敏。
+
+每日多平台发文和多模态知识库目前只有规划入口与配置文件。当前版本可运行的工作流为详情彩页和电商详情页。
+
+## 许可
+
+本项目使用 [Apache License 2.0](LICENSE)。

@@ -1,0 +1,46 @@
+# 虚构示例。图片为原创矢量示意图，所有文字由工作台排版。
+theme: dark-gold
+meta:
+  brand: "暮屿 · 概念设计"
+  model: "M01"
+  title: "暮屿 M01 桌面音箱（虚构示例）"
+  footer: "仅供展示排版。产品、型号和配色均为虚构，插图不代表实物。"
+sections:
+  - id: cover
+    type: hero
+    tag: "非在售产品"
+    model: "M01   /   DESK SERIES"
+    title: "把音乐留在手边"
+    description: "一对桌面音箱，两种配色。让琥珀色与石墨灰，在书桌上各有自己的位置。"
+    image: pair.svg
+    image_fit: cover
+    badges:
+      - { value: "M01", label: "桌面系列" }
+      - { value: "琥珀", label: "暖色款" }
+      - { value: "石墨", label: "冷色款" }
+      - { value: "双拼", label: "混搭组合" }
+  - id: detail
+    type: highlights
+    eyebrow: "DESIGN NOTES"
+    title: "从颜色开始搭配"
+    items:
+      - kicker: "AMBER"
+        title: "琥珀与木纹"
+        description: "暖橙色的圆形振膜与浅木色桌面相呼应。"
+      - kicker: "SLATE"
+        title: "石墨与金属"
+        description: "深灰色面板和银灰色振膜适合简洁的深色桌面。"
+  - id: compare
+    type: image_table
+    title: "三种桌面搭配"
+    eyebrow: "COLLECTION"
+    csv: tables/series-models.csv
+    product_col_label: "系列 / 配色"
+    columns: ["配色组合", "搭配建议"]
+    show_row_notes: false
+  - id: specs
+    type: spec_sheet
+    title: "设计资料"
+    eyebrow: "SPECIFICATION"
+    csv: tables/specs.csv
+    footnote: "此页仅展示设计概念，无实测性能参数。"

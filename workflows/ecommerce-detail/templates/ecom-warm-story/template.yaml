@@ -1,0 +1,13 @@
+id: ecom-warm-story
+name: "声学故事暖胆品质版"
+tagline: "暖胡桃木色 + 衬线展示标题 · 适合胆机/复古音箱旗舰详情页"
+description: "强化质感氛围与场景沉浸感，适合电子管功放、木质书架箱与黑胶唱放等注重情调的声学品类。"
+defaults:
+  theme: warm-tube
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

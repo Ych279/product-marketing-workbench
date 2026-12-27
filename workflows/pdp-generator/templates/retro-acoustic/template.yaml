@@ -1,0 +1,13 @@
+id: retro-acoustic
+name: "复古声学画报版"
+tagline: "暖胡桃木胆机美学 · 典雅衬线大标题与居中画报排版（适合胆机/木箱/复古音频）"
+description: "结合暖琥珀色光晕、衬线展示字体与居中杂志画报式抬头，赋予音箱、黑胶唱放与电子管功放温润高级的声学画册质感。"
+defaults:
+  theme: warm-tube
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

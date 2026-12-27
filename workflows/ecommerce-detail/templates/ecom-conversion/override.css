@@ -1,0 +1,42 @@
+/* Template: ecom-conversion — 抖音/爆款快节奏转化版 */
+.pdp-section {
+  padding: 38px 28px;
+}
+
+.pdp-section--hero {
+  padding: 40px 28px 36px;
+}
+
+.hero-title {
+  font-size: 54px;
+  letter-spacing: -0.02em;
+}
+
+.hero-stage {
+  border-radius: 22px;
+  margin-bottom: 20px;
+}
+
+.hero-badges {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.hero-badge {
+  padding: 20px 18px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-accent);
+  background: var(--accent-soft);
+  text-align: left;
+}
+
+.hero-badge__value {
+  font-size: 30px;
+  font-weight: 900;
+}
+
+.hero-badge__label {
+  font-size: 18px;
+  color: var(--text-primary);
+  font-weight: 600;
+}

@@ -1,0 +1,41 @@
+# ==============================================================================
+# 可编辑工作流配置：产品详情彩页生成 (pdp-generator)
+# 定位：产品图片 + 带对应产品图的表格数据 + 文字说明 -> 高清产品彩页长图与分段图
+# ==============================================================================
+id: pdp-generator
+name: "产品详情彩页生成"
+status: active
+description: "面向客户发图、产品画册与资料展示：产品图 + 带产品图的表格数据 + 文字说明 -> 选彩页模板导出高清长图"
+
+# 1. 默认选用的彩页版式模板（可选值见 workflows/pdp-generator/templates/registry.json）
+defaultTemplate: hifi-flagship
+
+# 2. 输出到用户自选 outputRoot 下的子目录规则
+#    可用变量: {workflow} {sku} {date} {template} {theme}
+output:
+  subDirPattern: "详情彩页/{sku}/{date}_{template}"
+
+# 3. 可开关、可调序的工作流执行步骤
+steps:
+  - id: load-spec
+    name: "加载型号配置、规则包与选定彩页模板"
+    enabled: true
+    rulesFile: "packs/audio-hifi/rules.yaml"
+  - id: qa-assets
+    name: "核对全部产品图与表格配图完整性"
+    enabled: true
+    failOnError: true
+  - id: qa-compliance
+    name: "合规敏感词与功率/阻抗口径体检"
+    enabled: true
+    failOnWarning: false
+  - id: render-html
+    name: "按选定彩页模板与配色主题渲染 HTML"
+    enabled: true
+  - id: export-images
+    name: "本机 Chrome/Edge 2x 高清长图与模块切图"
+    enabled: true
+    sliverTolerance: 180
+  - id: write-report
+    name: "生成质检与导出分辨率报告 (qa-report.md)"
+    enabled: true

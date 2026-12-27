@@ -1,0 +1,22 @@
+{
+  "activePack": "audio-hifi",
+  "paths": {
+    "productsDir": "",
+    "outputRoot": "",
+    "kbDir": ""
+  },
+  "ai": {
+    "text": {
+      "provider": "openai-compatible",
+      "baseUrl": "",
+      "apiKey": "",
+      "model": ""
+    },
+    "vision": {
+      "provider": "gemini",
+      "baseUrl": "",
+      "apiKey": "",
+      "model": ""
+    }
+  }
+}

@@ -1,0 +1,31 @@
+# ==============================================================================
+# 工作流占位配置：重度 PDF & 图片多模态知识库管理
+# 状态：planned（按用户规划排在后期开发，已按 OpenAI 兼容 + Gemini 原生双适配器预留）
+# ==============================================================================
+id: kb-manager
+name: "PDF 与图片多模态知识库入库/秒搜"
+status: planned
+description: "解析文本型与扫描型 PDF、Word、Excel，并对大量产品实拍图做 SHA-256 去重与视觉打标，写入单文件 SQLite FTS5 秒搜索引"
+
+ingest:
+  supportedExtensions: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".docx", ".xlsx", ".csv", ".md"]
+  pdfScanThresholdCharsPerPage: 30
+  imageDedupAlgorithm: "sha256"
+  indexFile: "index/workbench.db"
+
+steps:
+  - id: scan-inbox
+    name: "扫描用户自选收件箱目录的新增 PDF/图片/文档"
+    enabled: true
+  - id: parse-pdf
+    name: "PDF 双通道解析（文本提取 + 扫描页视觉模型识别）"
+    enabled: true
+  - id: catalog-images
+    name: "图片去重、宽高检测与视觉模型自动打标"
+    enabled: true
+  - id: parse-office
+    name: "Word / Excel 清洗入库为标准结构化数据"
+    enabled: true
+  - id: update-sqlite-index
+    name: "更新单文件 SQLite FTS5 全文与图片标签索引"
+    enabled: true

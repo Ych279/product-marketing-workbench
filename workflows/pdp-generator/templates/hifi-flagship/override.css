@@ -1,0 +1,12 @@
+/* Template: hifi-flagship — 发烧全屏专业版（标准参考版式） */
+.pdp-section--hero {
+  border-bottom: 1px solid var(--border-accent);
+}
+
+.hero-stage {
+  box-shadow: 0 26px 56px rgba(0, 0, 0, 0.62);
+}
+
+.hero-badge {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+}

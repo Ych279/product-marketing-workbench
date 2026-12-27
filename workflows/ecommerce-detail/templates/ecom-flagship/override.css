@@ -1,0 +1,19 @@
+/* Template: ecom-flagship — 天猫/京东旗舰黑金详情页版式 */
+.pdp-section--hero {
+  border-bottom: 2px solid var(--border-accent);
+}
+
+.hero-tag {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 800;
+}
+
+.hero-stage {
+  box-shadow: 0 26px 56px rgba(0, 0, 0, 0.62);
+}
+
+.hero-badge {
+  background: linear-gradient(180deg, rgba(223, 183, 108, 0.14) 0%, rgba(255, 255, 255, 0.02) 100%);
+  border-color: var(--border-accent);
+}

@@ -1,0 +1,33 @@
+/* Theme: studio-silver — 极简桌面 Hi-Fi 钛灰浅色风（适合浅色平台与打印彩页） */
+:root {
+  --bg-canvas: #eef1f5;
+  --bg-section: #ffffff;
+  --bg-section-alt: #f5f7fa;
+  --hero-bg: linear-gradient(180deg, #f0f3f8 0%, #ffffff 100%);
+  --bg-card: #ffffff;
+  --bg-subtle-strip: #f6f8fb;
+  --media-bg: #14171d;
+
+  --text-strong: #11161f;
+  --text-primary: #262f3f;
+  --text-secondary: #546177;
+  --text-muted: #7c899e;
+
+  --accent: #1d4ed8;
+  --accent-dim: #3b82f6;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(29, 78, 216, 0.08);
+  --accent-glow: rgba(29, 78, 216, 0.35);
+
+  --border-subtle: #e5e9f0;
+  --border-card: #dce2ec;
+  --border-accent: rgba(29, 78, 216, 0.32);
+
+  --table-head-bg: #151c28;
+  --table-head-text: #ffffff;
+  --row-highlight-bg: rgba(29, 78, 216, 0.06);
+  --bar-track: #e5eaf2;
+
+  --shadow-soft: 0 8px 24px rgba(17, 22, 31, 0.06);
+  --shadow-elevated: 0 18px 36px rgba(17, 22, 31, 0.14);
+}

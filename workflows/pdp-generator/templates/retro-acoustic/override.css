@@ -1,0 +1,47 @@
+/* Template: retro-acoustic — 复古声学画报版（典雅衬线抬头 + 居中杂志排版 + 双线画框） */
+.hero-title,
+.sec-title {
+  font-family: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+}
+
+.sec-header {
+  text-align: center;
+  padding-bottom: 20px;
+  margin-bottom: 30px;
+  border-bottom: 1px solid var(--border-accent);
+}
+
+.sec-eyebrow::after {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.hero-stage {
+  border-radius: 14px;
+  border: 2px solid var(--border-accent);
+  padding: 10px;
+  background: rgba(232, 150, 76, 0.06);
+}
+
+.hero-stage img {
+  border-radius: 8px;
+}
+
+.bento-card,
+.card-table-item,
+.notice-card {
+  border-color: var(--border-accent);
+}
+
+.story-note-box {
+  border-left-width: 3px;
+  border-top: 1px solid var(--border-accent);
+  border-bottom: 1px solid var(--border-accent);
+  border-right: 1px solid var(--border-accent);
+  border-radius: 10px;
+}

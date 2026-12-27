@@ -1,0 +1,81 @@
+# ==============================================================================
+# 可编辑工作流配置：电商详情页生成 (ecommerce-detail)
+# 定位：专为淘宝 / 天猫 / 京东 / 抖音 / 独立站等电商平台上架打造的竖屏详情页切片工作流
+# ==============================================================================
+id: ecommerce-detail
+name: "电商详情页生成"
+status: active
+description: "专为淘宝/天猫/京东/抖音等平台打造：支持多平台规格预设、电商高转化版式模板、广告法严检与按模块防截断切片"
+
+# 1. 默认选用的电商详情页模板（见 workflows/ecommerce-detail/templates/registry.json）
+defaultTemplate: ecom-flagship
+
+# 2. 输出到用户自选 outputRoot 下的子目录规则
+#    可用变量: {workflow} {sku} {date} {template} {theme} {preset}
+output:
+  subDirPattern: "电商详情页/{sku}/{date}_{preset}_{template}"
+
+# 3. 电商平台多端规格预设（可自由增删修改）
+defaultPreset: taobao-mobile
+presets:
+  taobao-mobile:
+    label: "淘宝 / 天猫 移动端详情页 (750px 2x JPG切片)"
+    template: ecom-flagship
+    theme: dark-gold
+    width: 750
+    scale: 2
+    format: both
+    quality: 92
+    maxSliceHeight: 1500
+  douyin-fast:
+    label: "抖音 / 小红书商城 快节奏转化页 (750px 2x 紧凑大字)"
+    template: ecom-conversion
+    theme: dark-gold
+    width: 750
+    scale: 2
+    format: both
+    quality: 92
+    maxSliceHeight: 1400
+  jd-mobile:
+    label: "京东 移动端清爽详情页 (750px 2x 浅色高对比)"
+    template: ecom-clean-light
+    theme: studio-silver
+    width: 750
+    scale: 2
+    format: both
+    quality: 92
+    maxSliceHeight: 1500
+  jd-pc-png:
+    label: "京东 PC 宽屏详情页 (990px 2x 无损 PNG 切片)"
+    template: ecom-warm-story
+    theme: warm-tube
+    width: 990
+    scale: 2
+    format: png
+    quality: 95
+    maxSliceHeight: 1600
+
+# 4. 可开关、可调序的电商详情页执行步骤
+steps:
+  - id: load-spec
+    name: "加载商品配置、电商平台预设与详情页模板"
+    enabled: true
+    rulesFile: "packs/audio-hifi/rules.yaml"
+  - id: qa-assets
+    name: "核对商品主图、接口图与表格配图完整性"
+    enabled: true
+    failOnError: true
+  - id: qa-compliance
+    name: "电商广告法极限词与功率/阻抗口径合规检查"
+    enabled: true
+    failOnWarning: false
+  - id: render-html
+    name: "按电商转化版式模板渲染详情页 HTML"
+    enabled: true
+  - id: export-images
+    name: "导出 2x 高清长图与平台限高防截断切片"
+    enabled: true
+    sliverTolerance: 180
+  - id: write-report
+    name: "生成电商上架质检与切片尺寸报告 (qa-report.md)"
+    enabled: true

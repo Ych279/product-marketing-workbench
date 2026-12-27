@@ -1,0 +1,28 @@
+/* Template: ecom-warm-story — 声学故事暖胆品质版 */
+.hero-title,
+.sec-title {
+  font-family: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+}
+
+.sec-header {
+  text-align: center;
+  padding-bottom: 20px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--border-accent);
+}
+
+.sec-eyebrow::after {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.hero-stage {
+  border: 2px solid var(--border-accent);
+  padding: 10px;
+  background: rgba(232, 150, 76, 0.06);
+}

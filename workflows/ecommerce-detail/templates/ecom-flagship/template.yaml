@@ -1,0 +1,13 @@
+id: ecom-flagship
+name: "天猫/京东旗舰黑金版"
+tagline: "高客单旗舰店视觉 · 强首屏压迫感与硬核参数背书"
+description: "适合客单价较高的合并功放、解码器旗舰店，暗调黑金层次感与清晰对比表助力高转化。"
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

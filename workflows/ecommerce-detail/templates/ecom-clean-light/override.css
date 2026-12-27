@@ -1,0 +1,29 @@
+/* Template: ecom-clean-light — 京东/严选极简浅色详情页版式 */
+.pdp-section {
+  padding: 46px 36px;
+}
+
+.sec-header {
+  border-left: 5px solid var(--accent);
+  padding-left: 16px;
+  margin-bottom: 26px;
+}
+
+.sec-eyebrow::before {
+  display: none;
+}
+
+.hero-tag {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.img-table thead th,
+.img-table tbody td {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.img-table thead th:last-child,
+.img-table tbody td:last-child {
+  border-right: none;
+}

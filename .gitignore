@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+
+# Local per-machine config & secrets (NEVER commit to GitHub)
+workbench.config.json
+.env
+.env.*
+
+# Personal private data, drafts, indexes & generated outputs
+data/
+inbox/
+kb/
+drafts/
+workspace-out/
+*.db
+*.db-shm
+*.db-wal
+published-log.csv
+
+# Only the explicitly listed, original demo assets may ship.
+/products/*
+!/products/studio-demo/
+/products/studio-demo/*
+!/products/studio-demo/spec.yaml
+!/products/studio-demo/images/
+!/products/studio-demo/tables/
+/products/studio-demo/images/*
+!/products/studio-demo/images/pair.svg
+!/products/studio-demo/images/amber.svg
+!/products/studio-demo/images/slate.svg
+/products/studio-demo/tables/*
+!/products/studio-demo/tables/series-models.csv
+!/products/studio-demo/tables/specs.csv
+products/*/output*/
+详情彩页/
+电商详情页/
+*.sqlite*
+*.pem
+*.key
+*.pfx
+*.pdf
+*.zip
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.avif
+*.heic
+*.xlsx
+*.docx
+.npmrc
+.vscode/
+.idea/
+.codex/
+.agents/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

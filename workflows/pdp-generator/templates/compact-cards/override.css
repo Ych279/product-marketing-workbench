@@ -1,0 +1,68 @@
+/* Template: compact-cards — 电商快节奏种草版（2x2大字号卖点卡 + 紧凑滑屏节奏） */
+.pdp-section {
+  padding: 40px 30px;
+}
+
+.pdp-section--hero {
+  padding: 42px 30px 38px;
+}
+
+.hero-title {
+  font-size: 54px;
+  letter-spacing: -0.02em;
+}
+
+.hero-stage {
+  border-radius: 24px;
+  margin-bottom: 22px;
+}
+
+.hero-stage img {
+  height: calc(var(--page-width, 750px) * 0.52);
+}
+
+/* 2x2 bold conversion tiles instead of 4 narrow pills */
+.hero-badges {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.hero-badge {
+  padding: 20px 18px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-accent);
+  background: var(--accent-soft);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hero-badge__value {
+  font-size: 30px;
+  font-weight: 900;
+}
+
+.hero-badge__label {
+  font-size: 18px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sec-header {
+  margin-bottom: 24px;
+}
+
+.sec-title {
+  font-size: 38px;
+}
+
+.bento-card {
+  padding: 20px 18px;
+  border-width: 1.5px;
+}
+
+.card-table-item {
+  border-radius: 20px;
+  padding: 16px;
+}
