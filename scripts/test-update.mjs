@@ -5,6 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { startStudioServer } from '../core/studio/server.mjs';
+import { createUpdater } from '../core/update.mjs';
+import { testArchive } from './test-update-fixture.mjs';
 import { installPackage } from '../core/update-install.mjs';
 import { makeManifest, readLocalPackage, installedVersion, manifestName, verifyPackage, sha256 } from '../core/update-package.mjs';
 
@@ -51,6 +53,21 @@ function fixture(t, ver = currentVersion) {
 
 const install = (rootDir, files = stock(version)) => installPackage({ rootDir, files, currentVersion, version });
 
+function localZip(files = stock('2.5.0')) {
+  const bytes = testArchive('2.5.0', ...[...files].map(([name, content]) => ({ name, content })));
+  const name = 'product-marketing-workbench-2.5.0-windows.zip';
+  return { body: { name, fileBase64: bytes.toString('base64') }, hash: sha256(bytes) };
+}
+
+async function waitFor(readStatus, state) {
+  for (let i = 0; i < 120; i++) {
+    const result = await readStatus();
+    if (result.state === state) return result;
+    await wait(25);
+  }
+  assert.fail('未进入状态 ' + state);
+}
+
 test('首次升级只传递清单内文件，保留个人配置、产品、模板、工作流及已改动的演示', async t => {
   const root = fixture(t);
   const source = fixture(t, version);
@@ -84,6 +101,55 @@ test('有清单的原装模板可更新，安装前已改动的模板继续沿�
   write(root, css, 'manual edit');
   await installPackage({ rootDir: root, files: stock('2.4.0'), currentVersion: version, version: '2.4.0' });
   assert.equal(read(root, css), 'manual edit');
+});
+
+test('连续两次升级保留目录设置、输出文件、数据、自定义模板和工作流，内置代码正常更新', async t => {
+  const rootDir = fixture(t, '2.4.0');
+  const paths = { outputRoot: file(rootDir, 'core/exports'), kbDir: file(rootDir, 'core/notes'),
+    productsDir: file(rootDir, 'products') };
+  const userFiles = {
+    'workbench.config.json': JSON.stringify({ paths }),
+    'core/exports/custom.txt': 'previous output', 'core/notes/index.txt': 'user notes',
+    'data/state.json': '{"local":true}', 'products/mine/spec.yaml': 'mine: true',
+    'workflows/registry.json': '{"workflows":[{"id":"my-workflow"}]}',
+    'workflows/my-workflow/steps.mjs': '// local workflow',
+    'workflows/my-workflow/workflow.yaml': 'id: my-workflow',
+    'templates/custom/override.css': '/* local */', [registry]: '{"templates":[{"id":"my-template"}]}',
+    'workflows/pdp-generator/templates/my-template/template.yaml': 'id: my-template',
+    [css]: '/* my layout */',
+  };
+  for (const [name, bytes] of Object.entries(userFiles)) write(rootDir, name, bytes);
+  for (const next of ['2.5.0', '2.6.0']) {
+    const files = stock(next);
+    files.delete(manifestName);
+    for (const name of Object.keys(userFiles)) {
+      if (/^(?:core|workflows|templates)\//.test(name)) files.set(name, Buffer.from('release ' + next));
+    }
+    files.set('workflows/pdp-generator/steps.mjs', Buffer.from('// stock ' + next));
+    files.set(manifestName, makeManifest(files, next));
+    const result = await installPackage({ rootDir, files, version: next, currentVersion: installedVersion(rootDir) });
+    assert.equal(read(rootDir, 'workflows/pdp-generator/steps.mjs'), '// stock ' + next);
+    for (const [name, bytes] of Object.entries(userFiles)) {
+      assert.equal(read(rootDir, name), bytes, name);
+      assert.ok(!fs.existsSync(file(result.backup, 'backup/' + name)));
+    }
+  }
+});
+
+test('输出选安装根目录可以正常升级，依赖目录中有用户目录时先阻止整体替换', async t => {
+  const rootDir = fixture(t);
+  write(rootDir, 'workbench.config.json', JSON.stringify({ paths: { outputRoot: rootDir } }));
+  write(rootDir, 'output/user.txt', 'keep');
+  await install(rootDir);
+  assert.equal(read(rootDir, 'output/user.txt'), 'keep');
+  const folder = file(rootDir, 'node_modules/user-exports');
+  write(rootDir, 'workbench.config.json', JSON.stringify({ paths: { outputRoot: folder } }));
+  write(rootDir, 'node_modules/user-exports/file.txt', 'keep');
+  fs.unlinkSync(file(rootDir, 'package-lock.json')); // force dependency preparation
+  await assert.rejects(installPackage({ rootDir, files: stock('2.4.0'), version: '2.4.0', currentVersion: version }),
+    /node_modules/);
+  assert.equal(read(rootDir, 'node_modules/user-exports/file.txt'), 'keep');
+  assert.equal(installedVersion(rootDir), version);
 });
 
 test('新版自检失败时回滚已替换文件并移走新文件', async t => {
@@ -149,14 +215,7 @@ test('Studio 启动只查版本，拒绝跨站与错版安装，下载时禁止�
   const post = (action, body, headers) => fetch(studio.url + '/api/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
   });
-  async function until(state) {
-    for (let i = 0; i < 80; i++) {
-      const result = await get();
-      if (result.state === state) return result;
-      await wait(25);
-    }
-    assert.fail('未进入状态 ' + state);
-  }
+  const until = state => waitFor(get, state);
   assert.equal((await until('available')).latestVersion, version);
   assert.equal((await post('update/install', { version }, { Origin: 'https://example.org' })).status, 403);
   assert.equal((await post('update/install', { version: '2.9.0' })).status, 409);
@@ -170,4 +229,123 @@ test('Studio 启动只查版本，拒绝跨站与错版安装，下载时禁止�
   assert.equal(installedVersion(rootDir), currentVersion);
   assert.equal((await post('update/check', {})).status, 200);
   await until('available');
+});
+
+test('本地更新只接受更高版本的完整发行包，Git 模式、私密文件、错版及过期预览均不可安装', async t => {
+  const rootDir = fixture(t, '2.4.0');
+  const { body, hash } = localZip();
+  write(rootDir, '.git', '');
+  const git = createUpdater(rootDir);
+  await assert.rejects(git.tools('preview', body), /Git/);
+  await assert.rejects(git.tools('install-local', {}), /Git/);
+  fs.unlinkSync(file(rootDir, '.git'));
+  const updater = createUpdater(rootDir);
+  const preview = payload => updater.tools('preview', payload);
+  for (const name of ['source.zip', '../' + body.name, body.name.replace('2.5', '2.4'),
+    body.name.replace('2.5', '2.3'), body.name.replace('2.5', '2.6')]) {
+    await assert.rejects(preview({ ...body, name }), /版本|安装包/);
+  }
+  await assert.rejects(preview({ ...body, fileBase64: 'bad%' }), /无效/);
+  await assert.rejects(preview(localZip(stock('2.6.0')).body), /目标版本/);
+  const missing = stock('2.5.0');
+  missing.delete(manifestName);
+  await assert.rejects(preview(localZip(missing).body), /清单/);
+  const tampered = stock('2.5.0');
+  tampered.set('core/doctor.mjs', Buffer.from('changed'));
+  await assert.rejects(preview(localZip(tampered).body), /校验/);
+  const extra = stock('2.5.0');
+  extra.set('workbench.config.json', Buffer.from('{}'));
+  await assert.rejects(preview(localZip(extra).body), /校验/);
+  const first = await preview(body);
+  const second = await preview(body);
+  const confirm = token => updater.tools('install-local', { token, sha256: hash, confirmed: true });
+  await assert.rejects(confirm(first.token), /已更换/);
+  const future = Date.now() + 11 * 60_000;
+  t.mock.method(Date, 'now', () => future);
+  await assert.rejects(confirm(second.token), /过期/);
+  assert.ok(!fs.existsSync(file(rootDir, '.workbench-updates')));
+});
+
+test('本机 HTTP 预览不执行不落盘，核对完整摘要并授权后备份安装，过程禁写且无外发', async t => {
+  const rootDir = fixture(t, '2.4.0');
+  const files = stock('2.5.0');
+  files.delete(manifestName);
+  files.set('core/padding.txt', Buffer.alloc(1600 * 1024)); // JSON > ordinary 2 MiB request limit
+  files.set(manifestName, makeManifest(files, '2.5.0'));
+  const { body, hash } = localZip(files);
+  let network = 0;
+  const studio = await startStudioServer({ rootDir, port: 0, autoCheck: false,
+    fetchImpl: async () => { network++; throw new Error('unexpected network'); } });
+  t.after(() => studio.server.close());
+  const post = (action, payload, headers) => fetch(studio.url + '/api/' + action, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload),
+  });
+  const status = async () => (await fetch(studio.url + '/api/update/status')).json();
+  assert.equal((await post('update/preview', {}, { Origin: 'https://example.org' })).status, 403);
+  const preview = await (await post('update/preview', body)).json();
+  assert.equal(preview.version, '2.5.0');
+  assert.equal(preview.fileCount, files.size);
+  assert.ok(!JSON.stringify(preview).includes(hash));
+  assert.ok(preview.releaseUrl.endsWith('/releases/tag/v2.5.0'));
+  assert.equal((await status()).state, 'idle');
+  const valid = { token: preview.token, sha256: 'sha256:' + hash.toUpperCase(), confirmed: true };
+  for (const patch of [{ confirmed: 'true' }, { confirmed: false }, { token: 'old' }, { sha256: hash.slice(-8) },
+    { sha256: 'f'.repeat(64) }, { sha256: undefined }]) {
+    assert.equal((await post('update/install-local', { ...valid, ...patch })).status, 400);
+  }
+  assert.ok(!fs.existsSync(file(rootDir, '.workbench-updates')));
+  assert.equal(installedVersion(rootDir), '2.4.0');
+  assert.equal((await post('update/install-local', valid)).status, 202);
+  assert.equal((await post('update/install-local', valid)).status, 409);
+  assert.equal((await post('paths/set', {})).status, 409);
+  assert.equal((await waitFor(status, 'updated')).latestVersion, '2.5.0');
+  assert.equal(installedVersion(rootDir), '2.5.0');
+  const history = file(rootDir, '.workbench-updates');
+  const [backup] = fs.readdirSync(history);
+  assert.equal(JSON.parse(read(history, backup + '/backup/package.json')).version, '2.4.0');
+  assert.equal(network, 0);
+});
+
+test('安装失败后执行原回滚逻辑，旧令牌不可重用', async t => {
+  const rootDir = fixture(t, '2.4.0');
+  const updater = createUpdater(rootDir);
+  const { body, hash } = localZip(stock('2.5.0', true));
+  const { token } = await updater.tools('preview', body);
+  const approve = () => updater.tools('install-local', { token, sha256: hash, confirmed: true });
+  await approve();
+  assert.match((await waitFor(updater.status, 'error')).message, /已回滚/);
+  assert.equal(installedVersion(rootDir), '2.4.0');
+  assert.equal(updater.locked(), false);
+  await assert.rejects(approve(), /过期/);
+});
+
+test('手动诊断区分版本和下载链路，已知官方摘要优先于本地输入，换回直连不影响其他实例', async t => {
+  const rootDir = fixture(t, '2.4.0');
+  const { body, hash } = localZip();
+  const { name } = body;
+  const url = 'https://github.com/Ych279/product-marketing-workbench/releases/download/v2.5.0/' + name;
+  const calls = [];
+  const updater = createUpdater(rootDir, { fetchImpl: async (address, options) => {
+    calls.push([address, options.dispatcher?.constructor.name, options.headers.Range]);
+    if (address === url) throw Object.assign(new Error('private'), { code: 'ECONNRESET' });
+    return Response.json({ tag_name: 'v2.5.0', draft: false, prerelease: false, assets: [{
+      name, browser_download_url: url, size: 3, digest: 'sha256:' + sha256('abc'),
+    }] });
+  } });
+  const { token } = await updater.tools('preview', body);
+  const connection = { proxy: 'local', port: 7890 };
+  const result = await updater.tools('diagnose', connection);
+  assert.deepEqual(result.connection, connection);
+  assert.match(result.message, /版本接口已连通.*下载地址检查失败.*中断/);
+  assert.ok(!JSON.stringify(result).includes('private'));
+  assert.deepEqual(calls[1], [url, 'ProxyAgent', 'bytes=0-0']);
+  const check = () => { updater.check(); return waitFor(updater.status, 'available'); };
+  await check();
+  assert.equal(calls[2][1], 'ProxyAgent');
+  await assert.rejects(updater.tools('install-local', { token, sha256: hash, confirmed: true }), /不一致/);
+  await assert.rejects(updater.tools('preview', body), /不一致/);
+  assert.deepEqual(createUpdater(rootDir).status().connection, { proxy: 'direct' });
+  await updater.tools('diagnose', { proxy: 'direct' });
+  assert.notEqual(calls.at(-1)[1], 'ProxyAgent');
+  assert.ok(!fs.existsSync(file(rootDir, '.workbench-updates')));
 });

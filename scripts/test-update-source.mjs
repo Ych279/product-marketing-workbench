@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import http from 'node:http';
 import { test } from 'node:test';
-import { compareVersions, downloadRelease, getLatestRelease } from '../core/update-source.mjs';
+import { compareVersions, downloadRelease, getLatestRelease, probeDownload } from '../core/update-source.mjs';
+import { updateConnection } from '../core/update-network.mjs';
 
 const repo = 'Ych279/product-marketing-workbench';
 const api = 'https://api.github.com/repos/' + repo + '/releases/latest';
@@ -90,4 +93,96 @@ test('超时、限流与连接失败提供中文提示，不泄漏底层错误�
   await assert.rejects(download(async () => { throw new DOMException('private', 'TimeoutError'); }), /超时/);
   await assert.rejects(download(async () => { throw new Error('private'); }),
     err => err.message.includes('检查网络') && !err.message.includes('private'));
+});
+
+test('区分 DNS、拒绝连接、超时、证书与流中断，嵌套异常不泄露凭据', async () => {
+  for (const [code, expected] of [
+    ['ENOTFOUND', /DNS/], ['EAI_AGAIN', /DNS/], ['ECONNREFUSED', /拒绝/], ['ENETUNREACH', /不可达/],
+    ['UND_ERR_CONNECT_TIMEOUT', /超时/], ['UND_ERR_BODY_TIMEOUT', /超时/], ['ETIMEDOUT', /超时/],
+    ['SELF_SIGNED_CERT_IN_CHAIN', /证书/], ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', /证书/],
+    ['ERR_TLS_CERT_ALTNAME_INVALID', /证书/], ['ECONNRESET', /中断/], ['UND_ERR_SOCKET', /中断/],
+  ]) {
+    const cause = Object.assign(new Error('private'), { code });
+    const error = new TypeError('private', { cause: new AggregateError([cause], 'private') });
+    await assert.rejects(download(async () => { throw error; }),
+      err => expected.test(err.message) && !err.message.includes('private'));
+  }
+  await assert.rejects(download(async () => new Response(new ReadableStream({
+    pull(controller) { controller.error(Object.assign(new Error('private'), { code: 'EPIPE' })); },
+  }))), /下载中断/);
+});
+
+test('下载链路诊断只请求一个字节，遇到越界跳转立即停止', async () => {
+  let cancelled = false;
+  await probeDownload(release, { fetchImpl: async (address, opts) => {
+    assert.equal(opts.headers.Range, 'bytes=0-0');
+    if (address === url) return redirect(cdn);
+    assert.equal(address, cdn);
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 206 });
+  } });
+  assert.ok(cancelled);
+  await assert.rejects(probeDownload(release, { fetchImpl: async () => redirect('https://example.org/') }), /非官方/);
+});
+
+test('代理仅作用于更新连接，凭据不进入普通请求头、更新状态或异常', async t => {
+  const old = process.env.HTTPS_PROXY;
+  t.after(() => {
+    if (old === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = old;
+  });
+  process.env.HTTPS_PROXY = 'https://user:private@127.0.0.1:7891';
+  const agents = [];
+  const fetchImpl = async (address, options) => {
+    agents.push(options.dispatcher);
+    assert.doesNotMatch(JSON.stringify(options.headers), /private|user:|authorization/i);
+    if (address === api) return Response.json(data);
+    return address === url ? redirect(cdn) : new Response(zip);
+  };
+  for (const config of [{ proxy: 'env' }, { proxy: 'local', port: 7890 }]) {
+    const connection = updateConnection(config);
+    assert.deepEqual(connection, config);
+    const result = await getLatestRelease({ fetchImpl, connection });
+    assert.deepEqual(await downloadRelease(result, { fetchImpl, connection }), zip);
+  }
+  assert.equal(agents.length, 6);
+  assert.ok(agents.every(agent => agent?.constructor.name === 'ProxyAgent' && agent.destroyed));
+  assert.equal(agents[1], agents[2]);
+  await getLatestRelease({ fetchImpl });
+  assert.notEqual(agents.at(-1)?.constructor.name, 'ProxyAgent');
+  for (const port of [0, 65536, -1, 1.5, '8080', 'remote:80']) {
+    assert.throws(() => updateConnection({ proxy: 'local', port }), /端口/);
+  }
+  assert.throws(() => updateConnection({ proxy: 'https://example.org/' }), /端口/);
+  for (const value of ['http://user:private@example.org', 'file:///private', 'private']) {
+    process.env.HTTPS_PROXY = value;
+    await assert.rejects(getLatestRelease({ fetchImpl, connection: { proxy: 'env' } }),
+      err => err.message.includes('代理') && !err.message.includes('private'));
+  }
+});
+
+test('本机代理实收 CONNECT，认证失败给出提示，禁止关闭 TLS 证书校验', async t => {
+  const proxy = http.createServer();
+  t.after(() => proxy.close());
+  let requests = 0;
+  proxy.on('connect', (_req, socket) => {
+    requests++;
+    socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n');
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const port = proxy.address().port;
+  const options = {
+    connection: { proxy: 'local', port },
+    fetchImpl: (_address, opts) => fetch('https://127.0.0.1:' + port, opts),
+  };
+  await assert.rejects(getLatestRelease(options), /代理要求身份验证/);
+  const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  try {
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    await assert.rejects(getLatestRelease(options), /证书校验/);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
+  }
+  assert.equal(requests, 1);
 });

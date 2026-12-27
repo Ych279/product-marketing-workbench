@@ -1,8 +1,8 @@
 # 产品营销工作台
 
-在 Windows 本机整理产品资料，按型号建档、核对不同文件里的参数，依据原文试写文章。也可以上传产品图片和 Excel / CSV 表格，编辑文案，生成客户彩页与电商详情页。
+在 Windows 本机整理产品资料，按型号建档，核对不同文件里的参数。可从 Excel、CSV 或知识库挑选产品，生成参数表和横向对比表，也可以依据原文试写文章、制作客户彩页与电商详情页。
 
-**[下载 Windows 版 v2.4.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.4.0/product-marketing-workbench-2.4.0-windows.zip)** · [旧版如何更新](#已下载的工作台如何更新) · [AI 整理中心](#ai-整理中心) · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
+**[下载 Windows 版 v2.5.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.5.0/product-marketing-workbench-2.5.0-windows.zip)** · [旧版如何更新](#已下载的工作台如何更新) · [智能选表中心](#智能选表中心) · [AI 整理中心](#ai-整理中心) · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
 
 <p align="center">
   <img src="products/studio-demo/images/pair.svg" width="630" alt="DEMO-001 桌面音箱示例，琥珀色与石墨灰搭配的原创矢量示意图">
@@ -26,11 +26,15 @@
 1. 保存修改，关闭工作台启动窗口、其他工作台实例和 MCP 进程。
 2. 下载上方 Windows 版 ZIP，完整解压到一个**单独的新文件夹**。不要直接覆盖原目录，也不要用 GitHub 的 Source code 压缩包。
 3. 双击新文件夹里的 `升级旧版.bat`，在弹窗中选中**原来存放 `工作台.bat` 的文件夹**。程序会校验新包、备份将被替换的文件，并在原目录安装。依赖齐全且版本相同时无需再次下载。
-4. 看到升级成功后，从**原目录**双击 `工作台.bat`。左侧应显示 `v2.4.0 · ZIP`，原有桌面快捷方式仍指向这里。
+4. 看到升级成功后，从**原目录**双击 `工作台.bat`。左侧应显示 `v2.5.0 · ZIP`，原有桌面快捷方式仍指向这里。
 
 **v2.3 及以后 ZIP 版**启动时在后台向 GitHub 查询最新正式版，无需账号。发现新版后，先保存修改并关闭其他工作台和 MCP 进程，再点左侧「更新到 v…」并确认。安装时保留当前启动窗口，完成后关闭并重新打开 `工作台.bat`。也可关闭工作台后双击 `一键更新工作台.bat`。
 
 检查更新只请求公开发布信息，不发送产品资料、配置和密钥。断网仍可使用已安装好依赖的工作台。若想跳过启动检查，可运行 `node core/studio/server.mjs --open --no-update-check`，以后手动点「检查更新」。
+
+**在线更新失败时**，v2.3 和 v2.4 也能按上面的手动升级步骤操作。v2.5 起可在左下角「网络诊断与本地更新」测试版本接口与下载地址，可选直连、环境变量代理或本机 HTTP 代理。只影响本次启动的更新请求。也可以从[正式发布页](https://github.com/Ych279/product-marketing-workbench/releases)下载更高版本的 Windows 包，保留文件原名，在工作台预览并输入发布页对应的 SHA-256 后确认。新版依赖有变化时 npm 仍可能需要联网。
+
+**重启后找不到模板或输出目录时**，先确认打开的是升级前的安装文件夹。已保存的目录在该目录下的 `workbench.config.json`，自建模板在对应工作流的 `templates` 中。请勿公开配置文件，里面可能包含密钥。旧版当次临时目录、临时选中的模板和内存导出历史无法追溯恢复。可重新选择已有文件夹和模板，在「导出参数」点「保存为本机默认」。彩页和电商分别记住模板，默认输出目录共用。选了临时目录时会先询问是否设为默认。
 
 ### 资料保护与恢复
 
@@ -89,7 +93,24 @@ CSV 需保存为 UTF-8，含英文逗号的字段请加双引号；YAML 中含 `
 - `full/` 存放完整长图，`slices/` 存放分段图。选择双格式时，完整图包含 PNG 和 JPG，分段图为 JPG。
 - `preview.html` 引用本地素材，移动资料后可能失效。向客户交付时可直接发送图片。
 - `qa-report.md` 记录质检结果和每张图片的尺寸。重复导出会新建带 `-2`、`-3` 等后缀的目录，保留先前版本。
-- 「导出」按工作流展示本次启动期间的记录，服务最多保留最近 30 次。重启后仍可从磁盘打开已保存的文件。
+- 在默认输出目录下生成的记录可跨重启查看，彩页与电商合计最多 30 条，选表最多 20 条。其他临时位置的记录仅在本次会话可见。记录存于本机 `data/`，切换默认目录后仅显示相应目录的记录。已有成品文件留在原处。
+
+## 智能选表中心
+
+1. 点侧栏「智能选表中心」→「试用演示数据」，勾选同系列两款产品，切换到「产品对比」，勾选「只看差异」。[演示表](workflows/product-table/sample/demo-catalog.csv)使用虚构产品。
+2. 正式使用时拖入 XLSX、XLSM、XLS 或 CSV，也能粘贴含表头的制表符文本。一次最多 8 个文件、合计 24 MiB。默认读取每个文件的首个可见工作表。可重新指定工作表和表头行，同名列按出现次序对齐并追加行，保留来源。核对表头和单位后再使用。旧 XLS 无法可靠识别隐藏行列、合并区域、图片和自定义格式，建议先另存为 XLSX。
+3. 「从知识库选取」只读取已人工采信、已授权公开且原件可核对的参数。撤销授权、更改原件或切换库后需重新载入。不会把选表结果写回原表或知识库。
+4. 选择标题列和最多六级分组，按产品和字段分别勾选，拖入不同来源时请核对重复型号。搜索只改变可见范围。用途预设保存在本机 `data/table-schemas/`。AI 分类按唯一标题匹配，建议选型号作为标题，缺失或重复项需核对。
+5. 可选「AI 分级与选表」。先核对整列内容，明确哪些列可公开，再勾选发送范围。复制提示词并粘回网页 AI 的 JSON，或逐次授权调用已配置的文字模型。每批最多 300 行，包含分级要求、所选列名与文本、行列编号和来源摘要。图片、公式和其他字段不会作为附件发送。AI 只能提出分类、分组和勾选建议，需预览后应用。遗漏行归入未分类。
+6. 「对外提供」仅接受公开字段。敏感列由[工作流配置](workflows/product-table/workflow.yaml)中的表头关键词识别，不能代替人工审核。导出前还要检查分类、图片、备注及隐藏的已选行。支持复制 TSV、Excel、CSV、PDF 或 PNG。横向对比最多 12 款；普通表的 PDF、PNG 最多 12 列，分别最多 1000 行和 100 行。CSV 和剪贴板只保留文字。
+
+命令行生成内部用表，默认使用首张可见工作表全部行，可用 `--sheet` 和 `--columns` 限定范围。示例中的路径需替换为本人选择的目录。
+
+```powershell
+node core/runner.mjs run product-table --file workflows/product-table/sample/demo-catalog.csv --group-by "分类,系列" --columns "型号,产品名称,颜色" --out-root "<输出目录>"
+```
+
+MCP 客户端可按顺序调用 `workbench_table_inspect`、`workbench_table_apply_schema`、`workbench_table_export`。检查默认只返回表头、编号等元数据，指定 `sampleColumns` 会向客户端返回前三行所选非敏感字段。分级和导出需携带对应 `sourceHash`，导出必须指定具体行列。详见[本项目的选表操作指南](skills/product-table/SKILL.md)。
 
 ## 个人知识库
 
@@ -163,7 +184,7 @@ if ($dest.Trim()) {
 ## 自定义与数据边界
 
 - 在「工作流与模板编辑」中复制模板，再修改 `template.yaml` 和 `override.css`。工作流步骤及输出命名见 [彩页配置](workflows/pdp-generator/workflow.yaml) 和 [电商配置](workflows/ecommerce-detail/workflow.yaml)，质检词库见 [行业规则](packs/audio-hifi/rules.yaml)。
-- 「MCP 与 AI 接入」提供本机 stdio 配置和 7 个工具。使用可信客户端，并核对客户端的数据传输设置。普通出图无需调用模型。可选的 OpenAI 兼容和 Gemini 配置保存在本机明文 `workbench.config.json`。
+- 「MCP 与 AI 接入」提供本机 stdio 配置和 10 个工具。使用可信客户端，并核对客户端的数据传输设置。普通出图无需调用模型。可选的 OpenAI 兼容和 Gemini 配置保存在本机明文 `workbench.config.json`。
 - `.gitignore` 默认排除本机配置、密钥文件、私有产品、知识库和导出目录。仅 [studio-demo](products/studio-demo) 的六个指定文件可作为公开产品示例。提交前运行 `node core/doctor.mjs`，并人工检查 `git diff --cached`。请勿分享含私密路径或密钥的配置、日志和截图。
 - 需要协助整理资料时，可阅读 [提示词示例](CHAT_AI_PROMPT.md) 和 [项目技能](skills/audio-detail-page/SKILL.md)。向外部服务发送资料前请确认授权并脱敏。
 

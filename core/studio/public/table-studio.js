@@ -1,0 +1,1147 @@
+const formats = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF', png: 'PNG' };
+const permissions = { public: '公开', internal: '内部', secret: '敏感', unknown: '待确认' };
+const sourceTypes = { file: '本机文件', demo: '虚构演示', text: '粘贴数据', knowledge: '知识库' };
+const perPage = 80;
+const collator = new Intl.Collator('zh-CN', { numeric: true });
+const list = (items, fn) => items.map(fn).join('');
+const unique = items => [...new Set(items)];
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, base64: reader.result.split(',')[1] });
+    reader.onerror = () => reject(new Error('读取文件失败，请检查文件权限后重试。'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function initTableStudio({ root, api, showToast, escapeText: h, openFolderPicker, getConfig, switchMainView }) {
+  const $ = id => root.querySelector('#' + id);
+  const all = selector => [...root.querySelectorAll(selector)];
+  const post = (action, body) => api('/api/table/' + action, { method: 'POST', body: JSON.stringify(body) });
+  const active = () => sourceDir || getConfig()?.paths?.outputRoot || '';
+  const label = id => colMap.get(id)?.name || id;
+  const val = id => $(id).value.trim();
+  const note = text => `<p class="ts-note">${h(text)}</p>`;
+  const flag = text => `<span class="ts-flag">${h(text)}</span>`;
+  const warn = messages => messages?.length ? `<ul class="ts-alert">${list(messages, text => `<li>${h(text)}</li>`)}</ul>` : '';
+  const enabled = ok => ok ? '' : 'disabled';
+  const checked = ok => ok ? 'checked' : '';
+  let table, rowMap, colMap, levels, titleColumn, access, schema;
+  let selection, columns, groups, matching, branches, visibleColumns, preview, lookup;
+  let busy = false, dirty = false, fillMerged = true, treePage = 0, previewPage = 0;
+  let history = [], collapsed, colView, sourceDir = '', lastTitle = '';
+  root.innerHTML = `
+    <header class="ts-line ts-header">
+      <div><h2>智能选表中心</h2><p id="tableCaption">选择产品和参数，生成适合不同读者的表格。</p></div>
+      <div class="ts-actions">
+        <button class="btn btn--outline btn--sm" id="tableReplace" hidden>更换数据</button>
+        <button class="btn btn--outline btn--sm" id="tableHistory">导出历史</button>
+      </div>
+    </header>
+    <div class="ts-alert" id="tableStatus" role="status" hidden></div>
+    <section class="card ts-import" id="tableSources">
+      <div class="ts-drop" id="tableDrop">
+        <svg viewBox="0 0 78 62" width="78" height="62" aria-hidden="true" fill="none">
+          <rect x="19" y="7" width="50" height="43" rx="7" fill="#c7dafe" transform="rotate(9 44 29)"/>
+          <rect x="9" y="11" width="54" height="43" rx="6" fill="white" stroke="#5785e5" stroke-width="2"/>
+          <path d="M10 23h52M10 33h52M10 43h52M29 23v30m17-30v30" stroke="#96b2ed" stroke-width="1.5"/>
+          <rect x="10" y="12" width="52" height="11" rx="4" fill="#3261c7"/>
+          <circle cx="62" cy="46" r="13" fill="#15876e"/><path d="m56 46 4 4 8-9" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        <h3>把表格拖到这里</h3>
+        <p>支持 XLSX、XLSM、XLS 和 CSV<br />一次最多 8 个文件，合计 24 MiB</p>
+        <input id="tableFile" type="file" accept=".xlsx,.xlsm,.xls,.csv" multiple hidden />
+        <button class="btn btn--primary" id="tableBrowse">选择本机表格</button>
+      </div>
+      <div class="ts-intro">
+        <button id="tablePaste"><strong>粘贴表格</strong><span>从 Excel、WPS 或其他表格复制，保留表头。</span></button>
+        <button id="tableKnowledge"><strong>从知识库选取</strong><span>只读取人工确认且可公开的产品参数。</span></button>
+        <button id="tableDemo"><strong>试用演示数据</strong><span>用虚构产品体验分类、勾选和对比。</span></button>
+      </div>
+      <p class="ts-note">文件仅在本机解析。AI 功能按次授权，原始表格不会被改写。</p>
+    </section>
+
+    <div id="tableDesk" hidden>
+      <div class="ts-line ts-tools">
+        <div class="ts-actions">
+          <button class="btn btn--outline btn--sm" id="tableSheets">工作表与表头</button>
+          <button class="btn btn--outline btn--sm" id="tableLevels">按列分级</button>
+          <button class="btn btn--outline btn--sm" id="tableAI">AI 分级与选表</button>
+          <button class="btn btn--outline btn--sm" id="tablePresets">用途预设</button>
+        </div>
+        <div class="ts-actions">
+          <button id="tableWarnings" class="link-btn" hidden></button>
+          <button class="link-btn" id="tableAccess">列权限</button>
+          <select class="input" id="tableAudience" aria-label="表格用途">
+            <option value="internal">内部使用</option>
+            <option value="external">对外提供</option>
+          </select>
+        </div>
+      </div>
+      <nav class="ts-jump" aria-label="定位选表步骤">
+        <button class="link-btn" data-ts-jump="tsProducts">选产品</button>
+        <button class="link-btn" data-ts-jump="tsColumnsPanel">选参数</button>
+        <button class="link-btn" data-ts-jump="tsPreviewPanel">预览与导出</button>
+      </nav>
+      <div class="ts-layout">
+        <section class="card ts-panel" id="tsProducts" aria-label="选择产品">
+          <div class="ts-line"><h3>选择产品</h3><span id="tableRowCount"></span></div>
+          <input class="input" type="search" id="tableSearch" aria-label="搜索产品" placeholder="搜索产品或分类" />
+          <div class="ts-line">
+            <select class="input" id="tableScope" aria-label="批量勾选范围">
+              <option value="matches">搜索结果</option><option value="all">全部产品</option>
+            </select>
+            <div class="ts-actions">
+              <button class="link-btn" id="tableSelectAll" data-ts-bulk="all">全选</button>
+              <button class="link-btn" data-ts-bulk="invert">反选</button>
+              <button class="link-btn" data-ts-bulk="none">清空</button>
+            </div>
+          </div>
+          <div class="ts-line" id="tableMatches" aria-live="polite"></div>
+          <div class="ts-scroll" id="tableTree"></div>
+          <div id="tableTreePage"></div>
+        </section>
+
+        <section class="card ts-panel" id="tsColumnsPanel" aria-label="选择参数">
+          <div class="ts-line"><h3>选择参数</h3><span id="tableColCount"></span></div>
+          <div class="ts-switch">
+            <button data-ts-cols="group" aria-pressed="true">分组勾选</button>
+            <button data-ts-cols="order" aria-pressed="false">导出顺序</button>
+          </div>
+          <div class="ts-line">
+            <input class="input" type="search" id="tableColSearch" aria-label="搜索参数" placeholder="搜索参数" />
+            <button class="link-btn" id="tableAllColumns">全选</button>
+            <button class="link-btn" id="tableClearColumns">清空</button>
+          </div>
+          <div class="ts-scroll" id="tableColumns"></div>
+          <p class="ts-note" id="tableAccessNote"></p>
+        </section>
+
+        <section class="card ts-panel ts-preview" id="tsPreviewPanel" aria-label="实时成表预览">
+          <div class="ts-line"><h3>成表预览</h3>
+            <div class="ts-switch">
+              <button id="tableNormal" data-ts-view="table" aria-pressed="true">常规表</button>
+              <button id="tableCompare" data-ts-view="compare" aria-pressed="false">产品对比</button>
+            </div>
+          </div>
+          <div class="ts-actions ts-filters">
+            <label><input type="checkbox" id="tableShowLevels" />带分类</label>
+            <label><input type="checkbox" id="tableSort" />按分类排序</label>
+            <label><input type="checkbox" id="tableDifferences" />只看差异</label>
+            <label><input type="checkbox" id="tableHideEmpty" />隐藏空列</label>
+          </div>
+          <div class="ts-line"><span class="ts-note" id="tableDimensions" aria-live="polite"></span>
+            <button class="link-btn" id="tableExpand" disabled>放大预览</button></div>
+          <div class="ts-scroll ts-grid" id="tablePreview"></div>
+          <div id="tablePreviewPage"></div>
+          <div class="ts-line ts-bottom">
+            <button class="btn btn--outline btn--sm" id="tableCopy" disabled>复制表格</button>
+            <button class="btn btn--primary" id="tableExport" disabled>导出表格</button>
+          </div>
+          <p class="ts-note" id="tableGate"></p>
+        </section>
+      </div>
+    </div>
+    <dialog class="ts-dialog" id="tableDialog" aria-labelledby="tsDialogTitle">
+      <div class="ts-line ts-titlebar"><h3 id="tsDialogTitle"></h3>
+        <button class="icon-close" data-ts-close aria-label="关闭">×</button></div>
+      <div class="ts-alert" id="tsDialogStatus" role="status" hidden></div>
+      <div class="ts-modal-body" id="tsDialogBody"></div>
+    </dialog>`;
+
+  const modal = $('tableDialog');
+  const modalBody = $('tsDialogBody');
+  for (const button of all('[data-ts-jump]')) {
+    button.onclick = () => $(button.dataset.tsJump).scrollIntoView({ block: 'start' });
+  }
+  function status(message = '', tone = 'err') {
+    const box = modal.open ? $('tsDialogStatus') : $('tableStatus');
+    box.textContent = message;
+    box.dataset.tone = tone;
+    box.hidden = !message;
+  }
+
+  function open(title, html, wide = false) {
+    $('tableStatus').hidden = true;
+    $('tsDialogTitle').textContent = title;
+    modalBody.innerHTML = html;
+    modal.classList.toggle('ts-wide', wide);
+    modalBody.scrollTop = 0;
+    $('tsDialogStatus').hidden = true;
+    if (!modal.open) modal.showModal();
+  }
+
+  function close() {
+    const expanded = !!$('tsWideGrid');
+    if (modal.open) modal.close();
+    modalBody.replaceChildren();
+    if (expanded) paintGrid();
+  }
+  modal.oncancel = event => {
+    event.preventDefault();
+    if (!busy) close();
+  };
+
+  async function run(task, message = '正在处理…') {
+    if (busy) return;
+    busy = true;
+    root.inert = modal.inert = true;
+    root.setAttribute('aria-busy', 'true');
+    status(message, 'busy');
+    try {
+      await task();
+      for (const box of [$('tsDialogStatus'), $('tableStatus')]) if (box.dataset.tone === 'busy') box.hidden = true;
+    } catch (err) {
+      status(err.message);
+      if (!modal.open) showToast(err.message, 'err');
+    } finally {
+      root.inert = modal.inert = false;
+      root.removeAttribute('aria-busy');
+      busy = false;
+    }
+  }
+
+  function canLeave(action = '离开') {
+    if (busy) {
+      showToast('请等待选表操作完成。', 'err');
+      return false;
+    }
+    return !dirty || window.confirm(action + '会丢失当前未导出的选表结果，继续吗？');
+  }
+
+  async function load(body, action = 'load') {
+    if (!canLeave('重新载入数据')) return;
+    await run(async () => {
+      const input = typeof body === 'function' ? await body() : body;
+      const data = await post(action, input);
+      close();
+      table = data;
+      history = table.history;
+      rowMap = new Map(data.rows.map(row => [row.id, row]));
+      colMap = new Map(data.columns.map(col => [col.id, col]));
+      fillMerged = input.fillMerged !== false;
+      access = Object.fromEntries(data.columns.map(col => [col.id, col.access]));
+      levels = [...data.levels];
+      titleColumn = data.titleColumn;
+      schema = null;
+      lastTitle = '';
+      if (action === 'load') sourceDir = '';
+      selection = new Set();
+      columns = data.columns.filter(c => !c.sensitive && !['internal', 'secret'].includes(c.access)).map(c => c.id);
+      dirty = false;
+      treePage = 0;
+      collapsed = new Set();
+      colView = 'group';
+      $('tableSources').hidden = true;
+      $('tableReplace').hidden = false;
+      $('tableReplace').textContent = '更换数据';
+      $('tableDesk').hidden = false;
+      $('tableSheets').hidden = data.kind === 'knowledge';
+      $('tableWarnings').hidden = !data.warnings.length;
+      $('tableWarnings').textContent = `${data.warnings.length} 条提示`;
+      $('tableAudience').value = 'internal';
+      $('tableSearch').value = $('tableColSearch').value = '';
+      $('tableScope').value = 'matches';
+      for (const input of all('.ts-filters input')) input.checked = false;
+      $('tableCompare').setAttribute('aria-pressed', 'false');
+      $('tableNormal').setAttribute('aria-pressed', 'true');
+      updateAll();
+      root.scrollTop = 0;
+    }, '正在本机解析表格…');
+  }
+
+  function importFiles(files) {
+    if (!files.length) return;
+    if (files.length > 8 || files.reduce((n, f) => n + f.size, 0) > 24 * 1024 * 1024) {
+      return showToast('请选择不超过 8 个文件，合计不超过 24 MiB。', 'err');
+    }
+    if (files.some(f => !/\.(xlsx?|xlsm|csv)$/i.test(f.name))) return showToast('仅支持 XLSX、XLSM、XLS 和 CSV。', 'err');
+    load(async () => ({ files: await Promise.all(files.map(readFile)) }));
+  }
+
+  $('tableBrowse').onclick = () => $('tableFile').click();
+  $('tableFile').onchange = event => {
+    importFiles([...event.target.files]);
+    event.target.value = '';
+  };
+  const drop = $('tableDrop');
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('is-over'); };
+  drop.ondragleave = () => drop.classList.remove('is-over');
+  drop.ondrop = e => {
+    e.preventDefault();
+    drop.classList.remove('is-over');
+    importFiles([...e.dataTransfer.files]);
+  };
+  $('tableDemo').onclick = () => load({ demo: true });
+  $('tableKnowledge').onclick = () => load({ knowledge: true });
+  $('tableReplace').onclick = () => {
+    $('tableSources').hidden = !$('tableSources').hidden;
+    $('tableReplace').textContent = $('tableSources').hidden ? '更换数据' : '收起导入';
+  };
+  $('tablePaste').onclick = () => {
+    open('粘贴表格', `<p>从表格中复制带标题行的区域，按 Ctrl+V 粘贴到下方。</p>
+      <textarea class="input" rows="10" id="tableText" aria-label="粘贴制表符分隔的内容" placeholder="每列用制表符分隔，每行一条产品记录"></textarea>
+      <div class="ts-end"><button class="btn btn--primary" id="tablePasteLoad">读取表格</button></div>`);
+    $('tableText').focus();
+    $('tablePasteLoad').onclick = () => load({ text: $('tableText').value });
+  };
+
+  $('tableSheets').onclick = () => {
+    open('工作表与表头', `<div class="ts-line"><h4>选择一张工作表，或勾选多张合并</h4>
+        <label><input type="checkbox" id="tsSheetsAll" ${checked(table.sheetNames.length === table.sheets.length)} />全选</label></div>
+      <div class="ts-scroll ts-list">${list(table.sheets, (sheet, i) => `<label class="ts-item">
+        <input type="checkbox" data-ts-sheet="${i}" ${checked(table.sheetNames.includes(sheet))} />${h(sheet)}
+        <small>${table.headerRows[sheet] ? '表头在第 ' + h(table.headerRows[sheet]) + ' 行' : ''}</small></label>`)}</div>
+      <div class="ts-line"><label>表头行号 <input class="input" type="number" min="1" placeholder="自动探测" id="tsHeaderRow" /></label>
+        <label><input type="checkbox" id="tsMerged" ${checked(fillMerged)} />分级时展开合并单元格</label></div>
+      ${note('行号留空可逐表识别，填入数字会统一指定起始行。重新读取后需重新选择产品和参数。')}
+      <div class="ts-end"><button class="btn btn--primary" id="tsReparse">重新读取</button></div>`);
+    $('tsSheetsAll').onchange = e => all('[data-ts-sheet]').forEach(el => { el.checked = e.target.checked; });
+    for (const input of all('[data-ts-sheet]')) input.onchange = () =>
+      tri($('tsSheetsAll'), all('[data-ts-sheet]:checked').length, table.sheets.length);
+    $('tsReparse').onclick = () => {
+      const sheets = all('[data-ts-sheet]:checked').map(el => table.sheets[Number(el.dataset.tsSheet)]);
+      if (!sheets.length) return status('至少选择一张工作表。');
+      if (!$('tsHeaderRow').reportValidity()) return;
+      load({ token: table.token, sheets, headerRow: Number(val('tsHeaderRow')) || undefined, fillMerged: $('tsMerged').checked }, 'reparse');
+    };
+  };
+  $('tableWarnings').onclick = () => open('导入提示', warn(table.warnings));
+  function options(id) {
+    return list(table.columns, c => `<option value="${h(c.id)}" ${id === c.id ? 'selected' : ''}>${h(c.name)}</option>`);
+  }
+  function move(array, index, to) {
+    if (to >= 0 && to < array.length) array.splice(to, 0, array.splice(index, 1)[0]);
+  }
+  function resetTree() {
+    collapsed = new Set();
+    treePage = 0;
+    searchable();
+    renderTree();
+  }
+  $('tableLevels').onclick = () => {
+    const draft = [...levels];
+    open('按列分级', `<label class="field">最里层用哪一列显示产品名称？
+        <select class="input" id="tsTitleColumn">${options(titleColumn)}</select></label>
+      <div class="ts-line"><h4>分类顺序</h4><button class="link-btn" id="tsAddLevel">＋ 新增一级</button></div>
+      <div id="tsLevelList"></div>
+      ${note('从上到下逐级分组。移除全部层级可直接按产品名称勾选。' + (schema ? '应用后会退出当前 AI 分级。' : ''))}
+      <div class="ts-end"><button class="btn btn--primary" id="tsApplyLevels">应用分级</button></div>`);
+    function render() {
+      $('tsLevelList').innerHTML = list(draft, (id, i) => `<div class="ts-level">
+        <span>第 ${i + 1} 级</span>
+        <select class="input" aria-label="第 ${i + 1} 级" data-ts-level="${i}">${options(id)}</select>
+        <button class="btn btn--ghost btn--xs" aria-label="层级上移" data-ts-shift="-1" ${enabled(i)}>↑</button>
+        <button class="btn btn--ghost btn--xs" aria-label="层级下移" data-ts-shift="1" ${enabled(i + 1 < draft.length)}>↓</button>
+        <button class="link-btn" data-ts-shift="0">移除</button></div>`) || note('当前未分级。');
+      $('tsAddLevel').disabled = draft.length >= Math.min(table.columns.length, 6);
+    }
+    $('tsLevelList').onchange = ({ target }) => { draft[Number(target.dataset.tsLevel)] = target.value; };
+    $('tsLevelList').onclick = ({ target }) => {
+      if (!target.matches('[data-ts-shift]')) return;
+      const index = Number(target.parentNode.querySelector('select').dataset.tsLevel);
+      const shift = Number(target.dataset.tsShift);
+      if (shift) move(draft, index, index + shift);
+      else draft.splice(index, 1);
+      render();
+    };
+    $('tsAddLevel').onclick = () => {
+      draft.push(table.columns.find(c => !draft.includes(c.id)).id);
+      render();
+    };
+    $('tsApplyLevels').onclick = () => {
+      if (unique(draft).length !== draft.length) return status('请为每一级选择不同的列。');
+      levels = draft;
+      titleColumn = $('tsTitleColumn').value;
+      schema = null;
+      dirty = true;
+      close();
+      updateAll();
+    };
+    render();
+  };
+
+  const comparing = () => $('tableCompare').getAttribute('aria-pressed') === 'true';
+  const external = () => $('tableAudience').value === 'external';
+  const allowed = id => colMap.has(id) && (!external() || access[id] === 'public');
+  const groupSources = () => schema?.sources || levels;
+  const canGroup = () => !!(schema || levels.length) && groupSources().every(allowed);
+  const titleOf = row => row.cells[titleColumn]?.trim() || '第 ' + row.rowNumber + ' 行';
+  const hasImage = (row, id) => row.images?.includes(id);
+  const pathOf = row => {
+    if (schema) return schema.rowPaths[row.id]?.length ? schema.rowPaths[row.id] : ['未分类'];
+    return levels.map(id => (row.groupCells?.[id] ?? row.cells[id])?.trim() || '未分类');
+  };
+  function searchable() {
+    const identity = table.columns.filter(c => c.id !== titleColumn && !c.sensitive &&
+      (c.group === '基础信息' || /^(sku|item|model|product|name|product name|品名|编号|编码)$/i.test(c.name)));
+    lookup = table.rows.map(row => {
+      const path = pathOf(row);
+      return { row, path, key: [...path, titleOf(row), ...identity.map(c => row.cells[c.id])].join(' ').toLowerCase() };
+    });
+  }
+  function tri(box, n, total) {
+    box.indeterminate = !!n && n < total;
+    box.checked = !!total && n === total;
+    box.disabled = !total;
+  }
+  function pager(id, total, page, action) {
+    $(id).innerHTML = total <= perPage ? '' : `<div class="ts-line ts-page">
+      <button class="link-btn" ${enabled(page > 0)} data-ts-page="${page - 1}">上一页</button>
+      <small>${page + 1} / ${Math.ceil(total / perPage)}</small>
+      <button class="link-btn" ${enabled((page + 1) * perPage < total)} data-ts-page="${page + 1}">下一页</button>
+    </div>`;
+    $(id).onclick = ({ target }) => { if (target.hasAttribute('data-ts-page')) action(Number(target.dataset.tsPage)); };
+  }
+  function mutateRows(ids, action) {
+    for (const id of ids) {
+      if (action === 'none' || (action === 'invert' && selection.has(id))) selection.delete(id);
+      else selection.add(id);
+    }
+    dirty = true;
+    renderTree();
+    renderPreview();
+  }
+
+  // Compute group membership across the whole search result. Limit DOM nodes to one page.
+  function renderTree() {
+    const query = val('tableSearch').toLowerCase();
+    const rows = query ? lookup.filter(item => item.key.includes(query)) : lookup;
+    matching = rows.map(item => item.row.id);
+    const rootNode = { children: new Map(), leaves: [] };
+    branches = [];
+    let selectedInView = 0;
+    for (const { row, path } of rows) {
+      const selected = selection.has(row.id);
+      if (selected) selectedInView++;
+      let node = rootNode;
+      for (const [i, name] of path.entries()) {
+        if (!node.children.has(name)) {
+          const child = {
+            name, key: JSON.stringify(path.slice(0, i + 1)), children: new Map(), leaves: [],
+            ids: [], count: 0, index: branches.length,
+          };
+          branches.push(child);
+          node.children.set(name, child);
+        }
+        node = node.children.get(name);
+        node.ids.push(row.id);
+        if (selected) node.count++;
+      }
+      node.leaves.push(row);
+    }
+    // A collapsed branch occupies one slot. It must not consume pages of invisible products.
+    function countVisible(node) {
+      let size = node.leaves.length;
+      for (const child of node.children.values()) {
+        child.span = collapsed.has(child.key) ? 1 : countVisible(child);
+        size += child.span;
+      }
+      return size;
+    }
+    const visible = countVisible(rootNode);
+    treePage = Math.min(treePage, Math.max(0, Math.ceil(visible / perPage) - 1));
+    const start = treePage * perPage;
+    const end = start + perPage;
+    let pos = 0;
+    function walk(node, depth = 0) {
+      let html = '';
+      for (const child of node.children.values()) {
+        const next = pos + child.span;
+        if (next > start && pos < end) {
+          const folded = collapsed.has(child.key);
+          html += `<div class="ts-group" data-depth="${Math.min(3, depth)}">
+            <button data-ts-fold="${child.index}" aria-expanded="${!folded}" aria-label="展开或收起 ${h(child.name)}">${folded ? '▸' : '▾'}</button>
+            <label title="${h(child.name)} · 本组跨页勾选">
+              <input type="checkbox" data-ts-branch="${child.index}" /><span>${h(child.name)}</span></label>
+            <small>${child.count}/${child.ids.length}</small></div>`;
+          if (!folded) html += walk(child, depth + 1);
+        }
+        pos = next;
+      }
+      for (const row of node.leaves) {
+        if (pos >= start && pos < end) {
+          const title = titleOf(row);
+          html += `<div class="ts-leaf" data-depth="${Math.min(3, depth)}">
+            <label title="${h(title)} · ${h(row.sheet)} 第 ${h(row.rowNumber)} 行">
+              <input type="checkbox" data-ts-row="${h(row.id)}" ${checked(selection.has(row.id))} /><span>${h(title)}</span></label>
+            <button class="link-btn" data-ts-detail="${h(row.id)}" aria-label="查看 ${h(title)} 的详情">${row.issues?.length ? '核对' : '详情'}</button></div>`;
+        }
+        pos++;
+      }
+      return html;
+    }
+    const box = $('tableTree');
+    const top = box.scrollTop;
+    box.innerHTML = walk(rootNode) || note('没有匹配的产品，请换个搜索词。');
+    box.scrollTop = top;
+    for (const input of all('[data-ts-branch]')) {
+      const branch = branches[Number(input.dataset.tsBranch)];
+      tri(input, branch.count, branch.ids.length);
+    }
+    const hidden = selection.size - selectedInView;
+    $('tableRowCount').textContent = `已选 ${selection.size} / ${table.rows.length}`;
+    $('tableMatches').innerHTML = `<small>匹配 ${matching.length} 行${hidden ? ' · 隐藏已选 ' + hidden : ''}</small>` +
+      (hidden ? '<button class="link-btn" id="tsKeep">仅保留匹配</button>' :
+        branches.length ? `<button class="link-btn" id="tsFoldAll">${collapsed.size ? '展开全部' : '收起全部'}</button>` : '');
+    if (hidden) $('tsKeep').onclick = () => {
+      const matches = new Set(matching);
+      mutateRows([...selection].filter(id => !matches.has(id)), 'none');
+    };
+    if ($('tsFoldAll')) $('tsFoldAll').onclick = () => {
+      collapsed = collapsed.size ? new Set() : new Set([...rootNode.children.values()].map(node => node.key));
+      treePage = box.scrollTop = 0;
+      renderTree();
+    };
+    pager('tableTreePage', visible, treePage, page => {
+      treePage = page;
+      box.scrollTop = 0;
+      renderTree();
+    });
+  }
+
+  $('tableSearch').oninput = () => {
+    treePage = 0;
+    $('tableTree').scrollTop = 0;
+    collapsed.clear();
+    renderTree();
+  };
+  for (const btn of all('[data-ts-bulk]')) btn.onclick = () =>
+    mutateRows(val('tableScope') === 'all' ? rowMap.keys() : matching, btn.dataset.tsBulk);
+  $('tableTree').onchange = ({ target }) => {
+    const ids = target.dataset.tsRow ? [target.dataset.tsRow] : branches[target.dataset.tsBranch].ids;
+    mutateRows(ids, target.checked ? 'all' : 'none');
+  };
+  $('tableTree').onclick = ({ target }) => {
+    if (target.hasAttribute('data-ts-detail')) detail(rowMap.get(target.dataset.tsDetail));
+    if (!target.hasAttribute('data-ts-fold')) return;
+    const { key } = branches[target.dataset.tsFold];
+    if (collapsed.has(key)) collapsed.delete(key);
+    else collapsed.add(key);
+    renderTree();
+  };
+
+  function cell(row, id) {
+    const image = hasImage(row, id) ? `<img loading="lazy" alt="${h(label(id))}" src="/api/table/image?${h(new URLSearchParams({ token: table.token, rowId: row.id, columnId: id }))}" />` : '';
+    return image + h(row.cells[id]);
+  }
+  function detail(row) {
+    open(titleOf(row), `${note('原始资料 · ' + row.sheet + ' 第 ' + row.rowNumber + ' 行，仅在本机查看。')}
+      ${warn(row.issues)}
+      <dl class="ts-fields">${list(table.columns, c => `<dt>${h(c.name)}<small>${permissions[access[c.id]]}</small></dt>
+        <dd>${cell(row, c.id) || '—'}</dd>`)}</dl>`);
+  }
+
+  function columnGroups() {
+    const grouped = new Map();
+    const seen = new Set();
+    function add(name, id) {
+      if (!colMap.has(id) || seen.has(id)) return;
+      if (!grouped.has(name)) grouped.set(name, []);
+      grouped.get(name).push(id);
+      seen.add(id);
+    }
+    for (const group of schema?.columnGroups || []) for (const id of group.columns) add(group.name, id);
+    for (const col of table.columns) add(col.group || '其他参数', col.id);
+    return grouped;
+  }
+  function changeColumns(ids, on) {
+    const remove = new Set(ids);
+    columns = on ? unique([...columns, ...ids.filter(allowed)]) : columns.filter(id => !remove.has(id));
+    dirty = true;
+    renderColumns();
+    renderPreview();
+  }
+
+  function renderColumns() {
+    const order = colView === 'order';
+    for (const el of all('[data-ts-cols]')) el.setAttribute('aria-pressed', el.dataset.tsCols === colView);
+    $('tableColSearch').parentNode.hidden = order;
+    $('tableColCount').textContent = `已选 ${columns.length} / ${colMap.size}`;
+    $('tableAccessNote').textContent = !external() ? '内部表可含未公开信息，分享前请切换用途。'
+      : !table.columns.some(c => allowed(c.id)) ? '暂无公开列，请先在“列权限”中核对。'
+      : !canGroup() && groupSources().length ? '分级依据含未公开列，对外不可带分类或汇总。'
+      : '对外只允许使用已标为公开的列。';
+    const body = $('tableColumns');
+    const top = body.scrollTop;
+    if (order) {
+      body.innerHTML = list(columns, (id, i) => `<div class="ts-move">
+        <small>${i + 1}</small><span title="${h(label(id))}">${h(label(id))}</span>
+        <button aria-label="${h(label(id))} 上移" data-ts-move="-1" value="${i}" ${enabled(i)}>↑</button>
+        <button aria-label="${h(label(id))} 下移" data-ts-move="1" value="${i}" ${enabled(i + 1 < columns.length)}>↓</button>
+      </div>`) || note('先勾选参数，再调整导出顺序。');
+      body.scrollTop = top;
+      return;
+    }
+    groups = [];
+    visibleColumns = [];
+    const query = val('tableColSearch').toLowerCase();
+    let html = '';
+    for (const [name, ids] of columnGroups()) {
+      const matches = ids.filter(id => (name + ' ' + label(id)).toLowerCase().includes(query));
+      if (!matches.length) continue;
+      const valid = matches.filter(allowed);
+      visibleColumns.push(...valid);
+      const i = groups.push(valid) - 1;
+      html += `<div class="ts-group"><label title="${h(name)}">
+        <input type="checkbox" data-ts-group="${i}" /><span>${h(name)}</span></label></div>`;
+      html += list(matches, id => `<div class="ts-column">
+        <label title="${h(label(id))} · ${permissions[access[id]]}">
+          <input type="checkbox" data-ts-column="${h(id)}" ${checked(columns.includes(id))} ${enabled(allowed(id))} />
+          <span>${h(label(id))}</span></label>
+        <small data-ts-access="${h(access[id])}">${permissions[access[id]]}</small></div>`);
+    }
+    body.innerHTML = html || note('没有匹配的参数。');
+    body.scrollTop = top;
+    for (const input of all('[data-ts-group]')) {
+      const ids = groups[input.dataset.tsGroup];
+      tri(input, ids.filter(id => columns.includes(id)).length, ids.length);
+    }
+    $('tableAllColumns').textContent = query ? '选匹配' : '全选';
+    $('tableClearColumns').textContent = query ? '清匹配' : '清空';
+  }
+  for (const btn of all('[data-ts-cols]')) btn.onclick = () => { colView = btn.dataset.tsCols; renderColumns(); };
+  $('tableColSearch').oninput = renderColumns;
+  $('tableAllColumns').onclick = () => changeColumns(visibleColumns, true);
+  $('tableClearColumns').onclick = () => changeColumns(visibleColumns, false);
+  $('tableColumns').onchange = ({ target }) => {
+    const ids = target.dataset.tsColumn ? [target.dataset.tsColumn] : groups[target.dataset.tsGroup];
+    changeColumns(ids, target.checked);
+  };
+  $('tableColumns').onclick = ({ target }) => {
+    if (!target.hasAttribute('data-ts-move')) return;
+    const index = Number(target.value);
+    move(columns, index, index + Number(target.dataset.tsMove));
+    dirty = true;
+    renderColumns();
+    renderPreview();
+  };
+
+  $('tableAccess').onclick = () => {
+    open('设置列权限', `<p>对外表格和 AI 都只能使用公开列。请先核对整列数据是否适合公开。标记为敏感的原始列禁止公开。</p>
+      <div class="ts-line"><h4>参数列</h4><button class="link-btn" id="tsMarkPublic">将待确认列标为公开</button></div>
+      <div class="ts-list">${list(table.columns, (c, i) => {
+        const locked = c.sensitive || c.access === 'secret';
+        return `<label class="ts-item">${h(c.name)}
+          <select class="input" data-ts-permission="${i}" ${enabled(!locked)}>
+            ${list(Object.entries(permissions), ([key, name]) =>
+              `<option value="${key}" ${access[c.id] === key ? 'selected' : ''}>${name}</option>`)}
+          </select>
+        </label>`;
+      })}</div>
+      <div class="ts-end"><button class="btn btn--primary" id="tsSaveAccess">应用权限</button></div>`);
+    $('tsMarkPublic').onclick = () => {
+      for (const input of all('[data-ts-permission]:enabled')) if (input.value === 'unknown') input.value = 'public';
+    };
+    $('tsSaveAccess').onclick = () => {
+      const next = {};
+      const promoted = [];
+      for (const input of all('[data-ts-permission]')) {
+        const c = table.columns[Number(input.dataset.tsPermission)];
+        next[c.id] = input.value;
+        if (input.value === 'public' && access[c.id] !== 'public') promoted.push(c.name);
+      }
+      if (promoted.length && !window.confirm('确认以下列允许公开引用？\n' + promoted.join('、'))) return;
+      access = next;
+      dirty = true;
+      close();
+      updateAll();
+    };
+  };
+
+  function setComparison(on) {
+    $('tableNormal').setAttribute('aria-pressed', !on);
+    $('tableCompare').setAttribute('aria-pressed', on);
+    if (on && allowed(titleColumn) && !columns.includes(titleColumn)) columns.unshift(titleColumn);
+  }
+
+  function updateAll() {
+    const grouping = schema ? 'AI 分级' : levels.map(label).join(' › ') || '未分级';
+    $('tableCaption').textContent = `${sourceTypes[table.kind]} · ${table.name} · ${table.rows.length} 行 × ${table.columns.length} 列 · ${grouping}`;
+    $('tableCaption').title = $('tableCaption').textContent;
+    columns = unique(columns.filter(allowed));
+    if (!canGroup()) $('tableShowLevels').checked = $('tableSort').checked = false;
+    if (comparing() && !allowed(titleColumn)) setComparison(false);
+    renderColumns();
+    resetTree();
+    renderPreview();
+  }
+
+  $('tableAudience').onchange = () => {
+    dirty = true;
+    updateAll();
+  };
+  for (const el of all('.ts-filters input')) el.onchange = () => { dirty = true; renderPreview(); };
+  for (const btn of all('[data-ts-view]')) btn.onclick = () => {
+    if (btn.dataset.tsView === 'compare' && !allowed(titleColumn)) return showToast('对比标题列未获公开授权，请调整权限或选择其他标题列。', 'err');
+    setComparison(btn.dataset.tsView === 'compare');
+    dirty = true;
+    renderColumns();
+    renderPreview();
+  };
+
+  function compose() {
+    const rows = lookup.filter(item => selection.has(item.row.id));
+    if ($('tableSort').checked) rows.sort((a, b) => collator.compare(a.path.join('\n'), b.path.join('\n')));
+    const compare = comparing();
+    const differences = compare && $('tableDifferences').checked && rows.length > 1;
+    const displayed = columns.filter(id => {
+      if (compare && id === titleColumn) return true;
+      const present = row => hasImage(row, id) || row.cells[id]?.trim();
+      if ($('tableHideEmpty').checked && !rows.some(({ row }) => present(row))) return false;
+      return !differences || rows.some(({ row }) => hasImage(row, id) || row.cells[id] !== rows[0].row.cells[id]);
+    });
+    if (compare && displayed.includes(titleColumn)) {
+      displayed.splice(displayed.indexOf(titleColumn), 1);
+      displayed.unshift(titleColumn);
+    }
+    const depth = schema ? rows.reduce((n, item) => Math.max(n, item.path.length), 0) : levels.length;
+    const headings = $('tableShowLevels').checked && canGroup()
+      ? Array.from({ length: depth }, (_, i) => '一二三四五六'[i] + '级分类') : [];
+    const issues = [];
+    if (!rows.length) issues.push('从产品树勾选产品，已选行会在这里预览。');
+    else if (compare && !displayed.includes(titleColumn)) issues.push('请勾选标题列「' + label(titleColumn) + '」。');
+    else if (compare && rows.length > 12) issues.push('对比表最多选择 12 款产品。');
+    else if (!displayed.length || (compare && displayed.length === 1 && !headings.length)) issues.push('没有可展示的参数，请调整勾选或筛选条件。');
+    const width = compare ? rows.length + 1 : headings.length + displayed.length;
+    const height = compare ? headings.length + displayed.length - 1 : rows.length;
+    return { compare, rows, displayed, headings, height, width, issues };
+  }
+
+  function renderPreview() {
+    previewPage = 0;
+    const count = selection.size;
+    $('tableSort').disabled = $('tableShowLevels').disabled = !canGroup();
+    $('tableDifferences').disabled = !comparing() || count < 2;
+    if ($('tableDifferences').disabled) $('tableDifferences').checked = false;
+    preview = compose();
+    const { issues, height, width } = preview;
+    $('tableDimensions').textContent = issues.length ? '请核对产品和参数' : `成表 ${height} 行 × ${width} 列`;
+    $('tableExpand').disabled = $('tableCopy').disabled = $('tableExport').disabled = !!issues.length;
+    $('tableGate').textContent = !active() ? '导出文件前请先选择输出目录。' :
+      sourceDir ? '本次输出到 ' + sourceDir : '';
+    $('tableGate').hidden = !$('tableGate').textContent;
+    $('tablePreview').scrollTop = 0;
+    paintGrid();
+  }
+
+  function paintGrid() {
+    const wide = !!$('tsWideGrid');
+    const grid = wide ? $('tsWideGrid') : $('tablePreview');
+    const { issues, rows, displayed, headings, compare, height } = preview;
+    const start = previewPage * perPage;
+    const page = wide ? 'tsWidePage' : 'tablePreviewPage';
+    if (issues.length) {
+      grid.innerHTML = `<div class="ts-empty">${h(issues[0])}</div>`;
+      $(page).replaceChildren();
+      return;
+    }
+    const remove = row => `<button data-ts-remove="${h(row.id)}" aria-label="移除 ${h(titleOf(row))}" title="从成表移除">×</button>`;
+    const entry = (item, i) => i < headings.length ? h(item.path[i]) : cell(item.row, displayed[i - headings.length]);
+    let head, body = '';
+    if (compare) {
+      head = `<th>${h(label(titleColumn))}</th>` + list(rows, ({ row }) => `<th>${cell(row, titleColumn)} ${remove(row)}</th>`);
+      const fields = [...headings, ...displayed.slice(1).map(label)];
+      for (let i = start; i < Math.min(start + perPage, height); i++) {
+        const at = i < headings.length ? i : i + 1;
+        body += `<tr><th>${h(fields[i])}</th>${list(rows, item => `<td>${entry(item, at)}</td>`)}</tr>`;
+      }
+    } else {
+      head = '<th aria-label="移除"></th>' + list([...headings, ...displayed.map(label)], name => `<th>${h(name)}</th>`);
+      body = list(rows.slice(start, start + perPage), item =>
+        `<tr><th>${remove(item.row)}</th>${list([...headings, ...displayed], (_, i) => `<td>${entry(item, i)}</td>`)}</tr>`);
+    }
+    grid.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    pager(page, height, previewPage, i => { previewPage = i; grid.scrollTop = 0; paintGrid(); });
+  }
+  $('tableExpand').onclick = () => {
+    open('成表预览', '<div class="ts-grid ts-scroll" id="tsWideGrid"></div><div id="tsWidePage"></div>', true);
+    paintGrid();
+  };
+
+
+  root.addEventListener('click', ({ target }) => {
+    if (target.closest('[data-ts-close]')) close();
+    if (target.dataset.tsRemove) mutateRows([target.dataset.tsRemove], 'none');
+  });
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (modal.open) status('已复制。', 'ok');
+      else showToast('已复制到剪贴板。', 'ok');
+    } catch {
+      if (!modal.open) open('复制表格', '<textarea id="tsCopyText" aria-label="表格内容" class="input" rows="10" readonly></textarea>');
+      const area = $('tsCopyText') || $('tsPrompt');
+      area.value = text;
+      area.select();
+      status('浏览器未允许写入剪贴板，请按 Ctrl+C 复制已选内容。');
+    }
+  }
+
+  $('tableAI').onclick = () => {
+    const available = table.columns.filter(c => access[c.id] === 'public');
+    const model = getConfig()?.ai?.text?.model || '已配置的文字模型';
+    open('AI 分级与选表', `
+      <label class="field">想怎样分类，或需要哪张表？
+        <textarea class="input" id="tsInstruction" rows="2" maxlength="1000" placeholder="例如，按产品系列和颜色分类，挑出两款不同颜色的产品，只保留型号、颜色和尺寸。"></textarea></label>
+      <div class="ts-line"><h4>允许 AI 读取的公开列</h4><button class="link-btn" id="tsToAccess">检查列权限</button></div>
+      <div class="ts-options ts-list">${list(available, c => `<label>
+        <input type="checkbox" data-ts-send="${h(c.id)}" />${h(c.name)}</label>`) || note('暂无公开列。请核对列权限后再使用 AI。')}</div>
+      <div class="ts-actions"><select class="input" id="tsAIScope" aria-label="AI 读取范围">
+        <option value="all">全部产品</option><option value="matches">搜索结果</option><option value="selected">已选产品</option>
+      </select><label>从第 <input class="input" id="tsAIStart" type="number" min="1" value="1" /> 行开始</label>
+        <label>每批 <input class="input" id="tsAISize" type="number" min="1" max="300" value="300" /> 行</label>
+        <span id="tsAIExtent" class="ts-note"></span></div>
+      ${schema ? '<label><input type="checkbox" id="tsAIAppend" checked />追加到当前 AI 方案，分批补全分类</label>' : ''}
+      ${note('每批最多 300 行。发送的内容包含勾选列的文本、行列标识、来源摘要和你的要求。生成提示词与导入结果只在本机处理。')}
+      <div class="ts-line">
+        <div class="ts-actions">
+          <button class="btn btn--outline btn--sm" id="tsMakePrompt">生成提示词</button>
+          <button class="btn btn--primary btn--sm" id="tsRunAI" ${enabled(table.aiText)}>发送给文字模型</button>
+        </div>
+        ${table.aiText ? note('发送前将确认本次授权') : '<button class="link-btn" id="tsToSettings">配置文字模型</button>'}
+      </div>
+      <div id="tsAIManual" hidden>
+        <label class="field">把提示词复制给你选择的 AI
+          <textarea class="input" id="tsPrompt" rows="4" readonly></textarea></label>
+        <button class="link-btn" id="tsCopyPrompt">复制提示词</button>
+        <label class="field">将 AI 返回的 JSON 粘贴到这里
+          <textarea class="input" id="tsResponse" rows="4"></textarea></label>
+        <button class="btn btn--outline btn--sm" id="tsImportAI">核对返回结果</button>
+      </div>
+      <div id="tsProposal" hidden></div>`, true);
+    $('tsToAccess').onclick = () => { close(); $('tableAccess').click(); };
+    if ($('tsToSettings')) $('tsToSettings').onclick = () => { close(); switchMainView('settings'); };
+    function batch() {
+      const source = val('tsAIScope');
+      const ids = source === 'matches' ? matching : source === 'selected' ? [...selection] : [...rowMap.keys()];
+      const start = Number(val('tsAIStart')) - 1;
+      $('tsAIStart').max = Math.max(ids.length, 1);
+      const size = Number(val('tsAISize'));
+      const rowIds = start >= 0 && size > 0 && size <= 300 ? ids.slice(start, start + size) : [];
+      const cols = all('[data-ts-send]:checked').map(el => el.dataset.tsSend);
+      $('tsAIExtent').textContent = `本批 ${rowIds.length} / ${ids.length} 行 · ${cols.length} 列`;
+      $('tsRunAI').disabled = !table.aiText || !rowIds.length || !cols.length;
+      $('tsMakePrompt').disabled = !rowIds.length || !cols.length;
+      return { rowIds, columns: cols };
+    }
+    const proposal = $('tsProposal');
+    function invalidate(event) {
+      if (proposal.contains(event.target)) return;
+      proposal.replaceChildren();
+      proposal.hidden = true;
+      status();
+      if (event.target.id === 'tsResponse') return;
+      if (event.target.id === 'tsAIScope') $('tsAIStart').value = '1';
+      $('tsAIManual').hidden = true;
+      $('tsPrompt').value = $('tsResponse').value = '';
+      batch();
+    }
+    for (const el of all('#tsDialogBody input, #tsDialogBody select, #tsDialogBody textarea')) el.oninput = invalidate;
+    batch();
+    function suggest(action) {
+      const options = batch();
+      if (!$('tsAIStart').reportValidity() || !$('tsAISize').reportValidity()) return;
+      if (!options.rowIds.length || !options.columns.length) return status('请选择可发送的列和行。');
+      const instruction = val('tsInstruction');
+      if (action === 'model' && !window.confirm(
+        '本次将向「' + model + '」发送你的要求和 ' + options.rowIds.length + ' 行数据，包括行列标识及以下列的文本。\n' +
+        options.columns.map(label).join('、') + '\n请确认内容可外发。')) return;
+      if (action === 'import' && !val('tsResponse')) return status('请先粘贴返回的 JSON。');
+      proposal.replaceChildren();
+      proposal.hidden = true;
+      run(async () => {
+        const data = await post('ai', {
+          token: table.token, action, instruction, access, ...options,
+          schemaId: $('tsAIAppend')?.checked ? schema.schemaId : undefined,
+          useAI: action === 'model' || undefined,
+          response: action === 'import' ? val('tsResponse') : undefined,
+        });
+        if (action === 'prompt') {
+          $('tsAIManual').hidden = false;
+          $('tsPrompt').value = data.prompt;
+          $('tsResponse').value = '';
+          $('tsPrompt').scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        showProposal(data);
+      }, action === 'model' ? '正在等待文字模型返回结果…' : '正在本机处理…');
+    }
+    $('tsMakePrompt').onclick = () => suggest('prompt');
+    $('tsRunAI').onclick = () => suggest('model');
+    $('tsImportAI').onclick = () => suggest('import');
+    $('tsCopyPrompt').onclick = () => copyText($('tsPrompt').value);
+
+    function showProposal(data) {
+      const paths = Object.entries(data.rowPaths).filter(([id, path]) =>
+        rowMap.has(id) && path.length && !(path.length === 1 && path[0] === '未分类'));
+      const suggestedRows = data.suggestedRows.filter(id => rowMap.has(id));
+      const suggestedCols = data.suggestedColumns.filter(allowed);
+      proposal.hidden = false;
+      proposal.innerHTML = `<h4>核对 AI 方案</h4>
+        ${warn(data.warnings)}
+        <div class="ts-list">
+          ${list(paths.slice(0, 30), ([id, path]) => `<div class="ts-item"><strong>${h(titleOf(rowMap.get(id)))}</strong>${h(path.join(' › '))}</div>`)}
+          ${list(data.columnGroups, g => `<div class="ts-item"><strong>${h(g.name)}</strong>${h(g.columns.map(label).join('、'))}</div>`)}
+        </div>
+        ${note('已分类 ' + paths.length + ' / ' + rowMap.size + ' 行，未覆盖的产品放入“未分类”。' + (paths.length > 30 ? '仅预览前 30 条分类。' : ''))}
+        ${suggestedRows.length ? `<label><input type="checkbox" id="tsUseRows" />替换已选产品（${suggestedRows.length} 款）</label>
+          ${note(suggestedRows.slice(0, 12).map(id => titleOf(rowMap.get(id))).join('、') + (suggestedRows.length > 12 ? '…' : ''))}` : ''}
+        ${suggestedCols.length ? `<label><input type="checkbox" id="tsUseCols" />替换已选参数（${suggestedCols.length} 列）</label>
+          ${note(suggestedCols.map(label).join('、'))}` : ''}
+        <div class="ts-end"><button id="tsApplyAI" class="btn btn--primary">应用分级和勾选的建议</button></div>`;
+      $('tsApplyAI').onclick = () => {
+        schema = data;
+        levels = [];
+        if ($('tsUseRows')?.checked) selection = new Set(suggestedRows);
+        if ($('tsUseCols')?.checked) columns = suggestedCols;
+        dirty = true;
+        close();
+        updateAll();
+      };
+      proposal.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+
+  function settings() {
+    return {
+      token: table.token, columns, access, levels, titleColumn, schemaId: schema?.schemaId,
+      audience: val('tableAudience'), compare: comparing(), showLevels: $('tableShowLevels').checked,
+      differences: $('tableDifferences').checked, hideEmpty: $('tableHideEmpty').checked,
+    };
+  }
+
+  // The common folder picker is outside this native dialog. Temporarily lower the dialog
+  // so the picker is accessible, keeping unfinished inputs and the default path intact.
+  function destination() {
+    return `<div class="ts-line"><h4>输出根目录</h4><div class="ts-actions">
+      <button class="link-btn" id="tsBrowseOut">临时选择目录</button>
+      <button class="link-btn" id="tsResetOut">使用默认目录</button></div></div>
+      <p class="ts-note" id="tsPath"></p>`;
+  }
+  function bindDestination(validate) {
+    const refresh = () => {
+      $('tsPath').textContent = active() || '请先选择输出目录，或在工作台顶部设置默认目录。';
+      $('tsResetOut').hidden = !sourceDir;
+      validate();
+    };
+    $('tsBrowseOut').onclick = async () => {
+      modal.close();
+      try {
+        const folder = await openFolderPicker({ title: '为本次选表选择输出目录', initialDir: active() });
+        if (folder) sourceDir = folder;
+      } finally {
+        modal.showModal();
+        refresh();
+        renderPreview();
+      }
+    };
+    $('tsResetOut').onclick = () => {
+      sourceDir = '';
+      refresh();
+      renderPreview();
+    };
+    refresh();
+  }
+
+  $('tablePresets').onclick = () => {
+    open('用途预设', `<h4>常用方案</h4>
+      <div class="ts-actions">
+        <button class="btn btn--outline btn--sm" data-ts-quick="public">仅公开参数</button>
+        <button class="btn btn--outline btn--sm" data-ts-quick="compare">内部产品对比</button>
+        <button class="btn btn--outline btn--sm" data-ts-quick="internal">内部全参数</button>
+      </div>
+      <h4>已保存的方案</h4>
+      <div id="tsPresetList" class="ts-list"></div>
+      <label class="field">保存当前方案
+        <input class="input" id="tsPresetName" maxlength="40" placeholder="例如，客户选型表" /></label>
+      ${note('本机记住分级规则、参数顺序、用途及预览选项。AI 分类可按唯一型号匹配。不会保存原表或具体勾选的产品。')}
+      ${destination()}
+      <div class="ts-end"><button class="btn btn--primary" id="tsPresetSave">保存方案</button></div>`);
+    for (const btn of all('[data-ts-quick]')) btn.onclick = () => {
+      const kind = btn.dataset.tsQuick;
+      const publicOnly = kind === 'public';
+      if (publicOnly && !table.columns.some(c => access[c.id] === 'public')) return status('还没有公开列，请先在“列权限”中核对。');
+      $('tableAudience').value = publicOnly ? 'external' : 'internal';
+      columns = table.columns.filter(c => allowed(c.id) && (kind !== 'compare' || access[c.id] !== 'secret')).map(c => c.id);
+      setComparison(kind === 'compare');
+      $('tableHideEmpty').checked = true;
+      $('tableShowLevels').checked = false;
+      $('tableDifferences').checked = false;
+      dirty = true;
+      close();
+      updateAll();
+    };
+    function renderPresets() {
+      $('tsPresetList').innerHTML = list(table.presets, (preset, i) => `<div class="ts-item"><strong>${h(preset.name)}</strong>
+        <div class="ts-actions">
+          <button class="link-btn" data-ts-apply="${i}">应用</button>
+          <button class="link-btn" data-ts-delete="${i}">删除</button>
+        </div></div>`) || note('暂未保存自定义方案。');
+    }
+    function validate() {
+      $('tsPresetSave').disabled = !active() || !val('tsPresetName') || !columns.length;
+    }
+    $('tsPresetName').oninput = validate;
+    $('tsPresetSave').onclick = () => {
+      const name = val('tsPresetName');
+      if (table.presets.some(p => p.name === name) && !window.confirm('已有同名方案，继续保存？')) return;
+      run(async () => {
+        const result = await post('preset', { ...settings(), action: 'save', name, outRoot: active() });
+        table.presets = result.presets;
+        renderPresets();
+        $('tsPresetName').value = '';
+        validate();
+        status('已保存方案。', 'ok');
+      });
+    };
+    $('tsPresetList').onclick = ({ target }) => {
+      const remove = target.hasAttribute('data-ts-delete');
+      const item = table.presets[remove ? target.dataset.tsDelete : target.dataset.tsApply];
+      if (!item) return;
+      if (remove && !window.confirm('从本机删除方案“' + item.name + '”？')) return;
+      run(async () => {
+        const data = await post('preset', { token: table.token, action: remove ? 'remove' : 'apply', id: item.id, outRoot: active() });
+        if (remove) {
+          table.presets = data.presets;
+          renderPresets();
+          return;
+        }
+        const next = { ...access };
+        const promoted = [];
+        for (const col of table.columns) {
+          const value = data.access?.[col.id];
+          if (col.sensitive || col.access === 'secret' || !Object.hasOwn(permissions, value)) continue;
+          if (value === 'public' && access[col.id] !== 'public') promoted.push(col.name);
+          next[col.id] = value;
+        }
+        if (promoted.length && !window.confirm('应用此方案将把以下列设为公开，请核对后再确认。\n' + promoted.join('、'))) return;
+        access = next;
+        $('tableAudience').value = data.audience;
+        titleColumn = data.titleColumn;
+        levels = data.levels;
+        schema = data.schemaId ? data : null;
+        columns = data.columns;
+        setComparison(data.compare);
+        $('tableShowLevels').checked = data.showLevels;
+        $('tableHideEmpty').checked = data.hideEmpty;
+        $('tableDifferences').checked = data.differences;
+        dirty = true;
+        close();
+        updateAll();
+        if (data.warnings.length) open('应用方案时请留意', warn(data.warnings));
+        else if (!columns.length) status('此方案当前没有可用列，请核对列权限和表头。');
+        else showToast('已应用方案，产品勾选保持不变。', 'ok');
+      });
+    };
+    bindDestination(validate);
+    if (!columns.length) status('保存前请先勾选参数列。');
+    renderPresets();
+  };
+
+  function outputOptions() {
+    return {
+      ...settings(), title: preview.compare ? '产品对比' : '产品选表',
+      columns: preview.displayed, rowIds: preview.rows.map(item => item.row.id),
+      sort: $('tableSort').checked, summary: false, manifest: false, formats: ['xlsx'],
+    };
+  }
+
+  function safetyNotes(summary = false) {
+    const messages = [];
+    const hidden = selection.size - matching.filter(id => selection.has(id)).length;
+    if (hidden) messages.push('当前搜索隐藏的 ' + hidden + ' 个已选产品也将包含在表中。');
+    const fields = unique([...preview.displayed, ...((summary || preview.headings.length) ? groupSources() : [])]);
+    const privateFields = fields.filter(id => access[id] !== 'public');
+    if (privateFields.length) messages.push('仅供内部使用，含未公开参数“' + privateFields.map(label).join('、') + '”。');
+    return messages;
+  }
+  $('tableCopy').onclick = () => {
+    const notes = safetyNotes();
+    if (notes.length && !window.confirm(notes.join('\n') + '\n继续复制？')) return;
+    run(async () => {
+      const result = await post('copy', outputOptions());
+      await copyText(result.text);
+    }, '正在复制文字表格…');
+  };
+
+  const fileNames = item => item.files.map(name => name.split(/[\\/]/).pop()).join('、');
+  function openDirectory(path) {
+    run(() => api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path }) }), '正在打开文件夹…');
+  }
+  $('tableHistory').onclick = () => {
+    open('本机导出历史', `<div class="ts-stack">${list(history, (item, i) => `<section class="ts-record">
+      <div class="ts-line"><h4>${h(item.title)}</h4><button class="link-btn" data-ts-history="${i}">打开文件夹</button></div>
+      ${note(new Date(item.at).toLocaleString('zh-CN') + ' · ' + fileNames(item))}
+      <p>${h(item.outDir)}</p></section>`) || note('暂无记录。成功导出后，可在这里重新打开成品文件夹。')}</div>`);
+    for (const el of all('[data-ts-history]')) el.onclick = () => openDirectory(history[el.dataset.tsHistory].outDir);
+  };
+
+  $('tableExport').onclick = () => {
+    const opts = outputOptions();
+    const { width, height, compare } = preview;
+    const wide = width > (compare ? 13 : 12);
+    const blocked = { pdf: wide || height > 1000, png: wide || height > 100 };
+    open('导出表格', `<div class="ts-line"><h4>${opts.rowIds.length} 款产品 · ${height} 行 × ${width} 列</h4>
+        ${flag(external() ? '对外提供' : '内部使用')}</div>
+      <div id="tsExportNotes"></div>
+      <label class="field">表名<input class="input" id="tsExportTitle" maxlength="60" value="${h(lastTitle || opts.title)}" /></label>
+      <h4>导出格式</h4>
+      <div class="ts-options">${list(Object.entries(formats), ([key, label]) => `<label>
+        <input type="checkbox" data-ts-format="${key}" ${enabled(!blocked[key])} ${checked(key === 'xlsx')} />${label}</label>`)}</div>
+      ${note('CSV 仅保留文字。PDF 最多 1000 行，PNG 最多 100 行，均支持 12 列数据或 12 款产品对比。')}
+      <label><input type="checkbox" id="tsSummary" />Excel 附带分类汇总</label>
+      ${!canGroup() ? note('汇总需要先设置可用的分级，对外提供时每一级均需公开。') : ''}
+      <label><input type="checkbox" id="tsManifest" />同时保存选表清单（JSON，含行列编号）</label>
+      ${destination()}
+      <div class="ts-end"><button class="btn btn--primary" id="tableExportGo">确认导出</button></div>`);
+    function chosen() {
+      return all('[data-ts-format]:checked').map(el => el.dataset.tsFormat);
+    }
+    function validate() {
+      const selected = chosen();
+      $('tsSummary').disabled = !selected.includes('xlsx') || !canGroup();
+      if ($('tsSummary').disabled) $('tsSummary').checked = false;
+      $('tsExportNotes').innerHTML = warn(safetyNotes($('tsSummary').checked));
+      $('tableExportGo').disabled = !selected.length || !val('tsExportTitle') || !active();
+    }
+    bindDestination(validate);
+    for (const el of all('#tsDialogBody input')) el.oninput = validate;
+    $('tableExportGo').onclick = () => run(async () => {
+      const title = val('tsExportTitle');
+      const result = await post('export', {
+        ...opts, title, formats: chosen(), summary: $('tsSummary').checked,
+        manifest: $('tsManifest').checked, outRoot: active(),
+      });
+      dirty = false;
+      history = result.history;
+      lastTitle = title;
+      open('导出完成', `<h4>${h(fileNames(result))}</h4>${note(result.outDir)}${warn(result.warnings)}
+        <div class="ts-end"><button class="btn btn--outline btn--sm" data-ts-close>继续选表</button>
+          <button class="btn btn--primary" id="tsOpenOutput">打开文件夹</button></div>`);
+      $('tsOpenOutput').onclick = () => openDirectory(result.outDir);
+    }, '正在生成表格，请稍候…');
+  };
+
+  async function sync() {
+    if (busy) return;
+    const current = table;
+    try {
+      const state = await api('/api/table/state');
+      if (busy || current !== table) return;
+      history = state.history;
+      if (table) {
+        table.presets = state.presets;
+        table.aiText = state.aiText;
+        renderPreview();
+      }
+    } catch (error) {
+      status(error.message);
+    }
+  }
+
+  return { sync, canLeave };
+}

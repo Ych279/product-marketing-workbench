@@ -1,4 +1,6 @@
 import { initKnowledgeBase } from './kb.js';
+import { initTableStudio } from './table-studio.js';
+import { initUpdateTools } from './update-tools.js';
 
 const appState = {
   serverState: null,
@@ -129,10 +131,14 @@ async function requestUpdate(action = 'status') {
   }
 }
 
-function confirmUpdate() {
-  if (updateStatus.state !== 'available' || updateStatus.mode !== 'zip') return;
+function canUpdate() {
   if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
+  if (!table.canLeave('更新工作台')) return;
   if (!kb.canLeave('更新工作台')) return;
+  const changes = Object.entries(appState.renderState).some(([id, cfg]) => cfg &&
+    cfg.template !== (appState.serverState?.config?.renderDefaults?.[id]?.template || getWfDef(id)?.defaultTemplate));
+  if (($('tempOutRoot').value || changes) &&
+      !window.confirm('当前模板或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先在导出参数中保存本机默认。仍要继续更新吗？')) return;
   if (editedFields.size && editorSource === productQueryString()) {
     return showToast('请先保存「素材与文案」中的修改。', 'err');
   }
@@ -140,6 +146,11 @@ function confirmUpdate() {
   if (['cloneNewId', 'cloneNewName', 'cloneNewTagline'].some(id => $(id).value.trim())) {
     return showToast('请先完成新模板的创建，或清空新模板草稿。', 'err');
   }
+  return true;
+}
+
+function confirmUpdate() {
+  if (updateStatus.state !== 'available' || updateStatus.mode !== 'zip' || !canUpdate()) return;
   if (window.confirm(
     `下载并安装 v${updateStatus.latestVersion}？\n\n更新前会自动备份程序，保留产品资料、本机配置和自定义模板。请先保存其他窗口中的修改，关闭其他工作台及 MCP 进程。更新完成后需要重新启动工作台。`
   )) requestUpdate('install');
@@ -334,10 +345,12 @@ function getProductSource() {
 
 function updatePathBanner() {
   const savedOut = (appState.serverState?.config?.paths?.outputRoot || '').trim();
-  const kbActive = $('view-kb').classList.contains('is-active');
+  const kbActive = Boolean(document.querySelector('#view-kb.is-active, #view-table.is-active'));
   const effectiveOut = kbActive ? savedOut : getEffectiveOutRoot();
   const badge = $('pathBadge');
   const display = $('pathDisplay');
+  $('btnSaveRenderDefaults').textContent = $('tempOutRoot').value
+    ? '将当前模板和临时目录保存为本机默认' : '将当前模板保存为本机默认';
 
   if (effectiveOut) {
     badge.textContent = !kbActive && $('tempOutRoot').value ? '临时输出目录' : '默认输出目录';
@@ -436,6 +449,11 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   $('widthSelect').value = cfg.width;
   $('formatSelect').value = cfg.format;
   $('maxSliceInput').value = cfg.maxSliceHeight;
+  const saved = appState.serverState.config.renderDefaults?.[appState.activeRenderWorkflow];
+  const wf = getWfDef(appState.activeRenderWorkflow);
+  const preferred = saved?.template || wf.defaultTemplate;
+  const name = getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === preferred)?.name;
+  $('savedRenderHint').textContent = name ? '默认模板 · ' + name : '已保存的模板不可用，请重新选择';
 
   if (!reuseThumbnails) renderTemplates();
   else for (const button of $('templateGrid').children) {
@@ -1339,6 +1357,7 @@ function switchMainView(viewId) {
   });
   updatePathBanner();
   if (viewId === 'kb') kb.sync();
+  if (viewId === 'table') table.sync();
 }
 
 function switchSubtab(name) {
@@ -1356,10 +1375,18 @@ function switchSubtab(name) {
 async function loadState(preservePreview = false) {
   appState.serverState = await api('/api/state');
   for (const id of ['pdp-generator', 'ecommerce-detail']) {
-    if (!appState.renderState[id]) setRenderDefaults(id, null, getWfDef(id).defaultPreset);
+    if (!appState.renderState[id]) {
+      const saved = appState.serverState.config.renderDefaults?.[id];
+      const wf = getWfDef(id);
+      const valid = saved && getWfTemplates(id).some(t => t.id === saved.template);
+      const preset = valid ? saved.preset : wf.defaultPreset;
+      const template = valid ? saved.template : wf.defaultTemplate;
+      setRenderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
+    }
   }
   updatePathBanner();
   if ($('view-kb').classList.contains('is-active')) kb.sync();
+  if ($('view-table').classList.contains('is-active')) table.sync();
   renderDoctor(appState.serverState.doctor);
   renderSkuSelect();
   syncControlsFromActiveRenderState();
@@ -1445,6 +1472,7 @@ function bindEvents() {
   $('btnEnterPdp').addEventListener('click', () => switchMainView('pdp'));
   $('btnEnterEcom').addEventListener('click', () => switchMainView('ecom'));
   $('btnEnterDaily').addEventListener('click', () => switchMainView('daily'));
+  $('btnEnterTable').addEventListener('click', () => switchMainView('table'));
 
   // Right stage subtabs
   document.querySelectorAll('.subtab').forEach((btn) => {
@@ -1488,7 +1516,7 @@ function bindEvents() {
   });
 
   $('btnOpenOutput').addEventListener('click', async () => {
-    const p = $('view-kb').classList.contains('is-active')
+    const p = document.querySelector('#view-kb.is-active, #view-table.is-active')
       ? appState.serverState?.config?.paths?.outputRoot : getEffectiveOutRoot();
     if (!p) return;
     try {
@@ -1709,6 +1737,20 @@ function bindEvents() {
 
   $('maxSliceInput').addEventListener('change', (e) => {
     currentRenderCfg().maxSliceHeight = e.target.value;
+  });
+
+  $('btnSaveRenderDefaults').addEventListener('click', async () => {
+    const { template, preset } = currentRenderCfg();
+    const outputRoot = $('tempOutRoot').value.trim();
+    if (outputRoot && !window.confirm('将临时目录保存为所有工作流的默认输出目录？\n' + outputRoot)) return;
+    try {
+      await api('/api/render-defaults', { method: 'POST', body: JSON.stringify({
+        workflowId: appState.activeRenderWorkflow, template, preset, outputRoot,
+      }) });
+      $('tempOutRoot').value = '';
+      await loadState(true);
+      showToast('已保存本机默认模板' + (outputRoot ? '和输出目录' : '') + '，重启和原地升级后继续使用。', 'ok');
+    } catch (err) { showToast(err.message, 'err'); }
   });
 
   $('btnPickTempOut').addEventListener('click', async () => {
@@ -2018,6 +2060,11 @@ const kb = initKnowledgeBase({
   api, showToast, openFolderPicker, switchMainView, escapeText,
   getConfig: () => appState.serverState?.config,
 });
+const table = initTableStudio({
+  root: $('tableRoot'), api, showToast, escapeText, openFolderPicker, switchMainView,
+  getConfig: () => appState.serverState?.config,
+});
+initUpdateTools({ api, showToast, requestUpdate, escapeText, canUpdate });
 bindEvents();
 requestUpdate();
 loadState().catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));

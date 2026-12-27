@@ -139,6 +139,7 @@ await test('工作台注册表：彩页、电商详情页、知识库已启用�
   assert.equal(map['ecommerce-detail']?.status, 'active');
   assert.equal(map['daily-content']?.status, 'planned');
   assert.equal(map['kb-manager']?.status, 'active');
+  assert.equal(map['product-table']?.status, 'active');
 });
 
 await test('彩页与电商详情页可选模板库：各自 4 套模板全部可发现且具备独立 override.css', () => {
@@ -987,7 +988,10 @@ await test('MCP Server：支持 initialize / tools/list / workbench_status / wor
     const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
     assert.equal(byId[1].result.serverInfo.name, 'product-marketing-workbench');
-    assert.ok(byId[2].result.tools.length >= 7, '应暴露至少 7 个 MCP 工具');
+    assert.ok(byId[2].result.tools.length >= 10, '应暴露至少 10 个 MCP 工具');
+    for (const name of ['inspect', 'apply_schema', 'export']) {
+      assert.ok(byId[2].result.tools.some(t => t.name === 'workbench_table_' + name));
+    }
 
     const statusPayload = JSON.parse(byId[3].result.content[0].text);
     assert.ok(statusPayload.availableSkus.includes('studio-demo'));

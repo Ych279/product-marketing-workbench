@@ -24,6 +24,9 @@
    * 独立的 Studio 页面支持按用途先规划分类、预览调整、确认入库、检索原文、按引文试写和保存本地稿件。文字规划和视觉识别需逐次启用。也可手动复制提示词并校验网页 AI 返回的方案。
    * 新资料默认内部可见，试写只使用勾选的可公开引文。文章的限制词和别名合计最多两次。自动审稿仅提供辅助检查，禁止编造实测经历。尚无平台发布功能。
    * 本地 AI 整理中心支持多目录增量扫描、产品档案、跨资料参数汇总、冲突核对和本库纠错记忆。调用 AI 辅助提取复用文字模型并须单次授权。确认事实与公开授权独立，禁止自动采纳冲突项。
+6. **智能选表中心 `product-table`（✅ v2.5.0）**
+   * 支持多文件与多工作表、粘贴表格、已采信公开知识库参数、六级分组、产品与字段勾选、对比、Excel / CSV / PDF / PNG 导出。AI 只提供建议，敏感列禁止公开，外发需逐列确认。
+   * 分级规则和历史在本机 `data/`。默认模板偏好和输出根目录保存在本机配置。升级后须从原安装目录重启，保留自建模板和业务文件。选表回归运行 `npm.cmd run test:table`。
 
 ---
 
@@ -86,7 +89,7 @@ product-marketing-workbench/
 │   ├── update.mjs                            # ZIP 更新状态和命令行入口，界面点击确认后才下载安装
 │   ├── update-{source,archive,package,install}.mjs # GitHub 获取、归档校验、发布清单、备份和回滚
 │   ├── interactive.mjs                       # 备选终端交互菜单逻辑
-│   ├── mcp/server.mjs                        # ✅ 零依赖标准 MCP Server（stdio JSON-RPC，暴露 7 个工作台工具）
+│   ├── mcp/server.mjs                        # 标准 MCP Server（stdio JSON-RPC，10 个工作台工具）
 │   ├── ai.mjs                                # 文字和视觉模型双协议适配，限制请求与响应大小
 │   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（node:http）
 │       ├── kb.mjs                            # 本机知识库 API、30 分钟预览与草稿保存
@@ -109,6 +112,7 @@ product-marketing-workbench/
 │   │   ├── workflow.yaml                     # 含 4 组电商平台预设 + 可修改步骤 + 独立输出规则
 │   │   ├── steps.mjs                         # 复用共享渲染切片引擎
 │   │   └── templates/                        # ★ 4 套电商详情页转化模板 (ecom-flagship 等)
+│   ├── product-table/                        # 智能选表，来源核对、分级方案、字段权限与成表
 │   ├── daily-content/workflow.yaml           # 🚧 工作流 3 占位：知乎/搜狐/小红书每日发文
 │   └── kb-manager/                          # ✅ 本地首版，workflow.yaml 与 steps.mjs 控制扫描、解析、规划和入库
 │       ├── extract.mjs                       # 文件解析、页码和表格行定位，可选视觉识别
@@ -121,6 +125,7 @@ product-marketing-workbench/
 │   ├── rules.yaml                            # 可编辑行业规则（广告法敏感词库、阻抗校验、默认页脚）
 │   └── themes/                               # base.css + dark-gold / studio-silver / warm-tube
 ├── skills/
+│   ├── product-table/SKILL.md                # 本机智能选表与 MCP 操作
 │   ├── kb-manager/SKILL.md                   # 项目级技能：规划、入库与试写
 │   └── audio-detail-page/SKILL.md            # 项目级技能：详情彩页执行协议
 ├── scripts/                                  # 兼容命令入口（转发至 core/runner.mjs 与 pdp-generator）

@@ -16,7 +16,13 @@ export function loadRegistry(rootDir) {
   if (!fs.existsSync(regPath)) {
     throw new Error(`找不到工作流注册表: ${regPath}`);
   }
-  return JSON.parse(fs.readFileSync(regPath, 'utf8'));
+  const registry = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+  // Older ZIP installs keep their customized registry intact during upgrades.
+  if (registry.workflows && !registry.workflows.some(w => w.id === 'product-table') &&
+      fs.existsSync(path.join(rootDir, 'workflows/product-table/workflow.yaml'))) {
+    registry.workflows.push({ id: 'product-table', dir: 'workflows/product-table', enabled: true });
+  }
+  return registry;
 }
 
 export function loadWorkflowDefinition(rootDir, workflowId) {

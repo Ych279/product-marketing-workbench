@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
+import { networkError, withUpdateConnection } from './update-network.mjs';
 
 const repo = 'Ych279/product-marketing-workbench';
 const api = 'https://api.github.com/repos/' + repo + '/releases/latest';
 const releases = 'https://github.com/' + repo + '/releases';
 const assetHosts = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
-const maxArchive = 32 * 1024 * 1024;
+export const maxArchive = 32 * 1024 * 1024;
 const maxMetadata = 1024 * 1024;
 
 function parts(version) {
@@ -21,10 +22,14 @@ export function compareVersions(left, right) {
   return Math.sign(a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
 }
 
-function packageInfo(version) {
+export function packageInfo(version) {
   parts(version);
   const name = 'product-marketing-workbench-' + version + '-windows.zip';
-  return { name, url: releases + '/download/v' + version + '/' + name };
+  return {
+    name, url: releases + '/download/v' + version + '/' + name,
+    releaseUrl: releases + '/tag/v' + version,
+    digestUrl: 'https://api.github.com/repos/' + repo + '/releases/tags/v' + version,
+  };
 }
 
 function validatePackage({ version, url, size, sha256 }) {
@@ -49,15 +54,16 @@ function redirectTarget(location) {
 
 // A single timeout covers the entire redirect chain and the streamed body.
 // Bound the bytes actually received even when Content-Length is absent or wrong.
-async function readBytes(fetchImpl, url, limit, metadata = false) {
-  const signal = AbortSignal.timeout(metadata ? 12_000 : 60_000);
+async function readBytes(fetchImpl, url, limit, kind, connection) {
+  const metadata = kind === 'metadata';
+  const probe = kind === 'probe';
+  const signal = AbortSignal.timeout(metadata || probe ? 12_000 : 60_000);
   const headers = {
     'User-Agent': 'product-marketing-workbench',
     Accept: metadata ? 'application/vnd.github+json' : 'application/octet-stream',
   };
-  const connectionError = err => new Error(signal.aborted || err?.name === 'TimeoutError'
-    ? '连接 GitHub 超时，请稍后重试。'
-    : '无法连接 GitHub 或下载中断，请检查网络后重试。');
+  if (probe) headers.Range = 'bytes=0-0';
+  const connectionError = err => networkError(err, signal, connection && connection.proxy !== 'direct');
   for (let hops = 0; ; hops++) {
     let response;
     try {
@@ -66,6 +72,10 @@ async function readBytes(fetchImpl, url, limit, metadata = false) {
       throw connectionError(err);
     }
     const { status, body } = response;
+    if (probe && (status === 206 || status === 200) && body) {
+      await body.cancel().catch(() => {});
+      return;
+    }
     if (status !== 200 || !body) {
       await body?.cancel().catch(() => {});
       if (!metadata && [301, 302, 303, 307, 308].includes(status)) {
@@ -74,6 +84,7 @@ async function readBytes(fetchImpl, url, limit, metadata = false) {
         continue;
       }
       if (status === 403 || status === 429) throw new Error('GitHub 暂时限制访问，请稍后重试。');
+      if (status === 407) throw new Error('代理要求身份验证，请检查代理设置。');
       throw new Error('GitHub 请求失败（HTTP ' + status + '），请稍后重试。');
     }
     const tooLarge = new Error('GitHub 返回的数据超出大小限制，已取消更新。');
@@ -97,8 +108,9 @@ async function readBytes(fetchImpl, url, limit, metadata = false) {
   }
 }
 
-export async function getLatestRelease({ fetchImpl = fetch } = {}) {
-  const bytes = await readBytes(fetchImpl, api, maxMetadata, true);
+export async function getLatestRelease(options = {}) {
+  const bytes = await withUpdateConnection(options, fetchImpl =>
+    readBytes(fetchImpl, api, maxMetadata, 'metadata', options.connection));
   let data;
   try { data = JSON.parse(bytes.toString('utf8')); } catch {}
   if (data?.draft !== false || data?.prerelease !== false ||
@@ -106,14 +118,14 @@ export async function getLatestRelease({ fetchImpl = fetch } = {}) {
     throw new Error('未能获取 GitHub 正式版信息，请稍后重试。');
   }
   const version = data.tag_name.slice(1);
-  const { name } = packageInfo(version);
+  const { name, releaseUrl } = packageInfo(version);
   const matches = data.assets.filter(asset => asset?.name === name);
   if (matches.length !== 1 || (matches[0].state && matches[0].state !== 'uploaded')) {
     throw new Error('正式版 Windows 更新包尚未就绪，请稍后重试。');
   }
   const asset = matches[0];
   const release = {
-    version, releaseUrl: releases + '/tag/v' + version,
+    version, releaseUrl,
     url: asset.browser_download_url, size: asset.size,
     sha256: typeof asset.digest === 'string'
       ? /^sha256:([0-9a-fA-F]{64})$/.exec(asset.digest)?.[1].toLowerCase() : undefined,
@@ -122,9 +134,16 @@ export async function getLatestRelease({ fetchImpl = fetch } = {}) {
   return release;
 }
 
-export async function downloadRelease({ version, url, size, sha256 }, { fetchImpl = fetch } = {}) {
+export async function probeDownload(release, options = {}) {
+  validatePackage(release);
+  await withUpdateConnection(options, fetchImpl =>
+    readBytes(fetchImpl, release.url, release.size, 'probe', options.connection));
+}
+
+export async function downloadRelease({ version, url, size, sha256 }, options = {}) {
   validatePackage({ version, url, size, sha256 });
-  const bytes = await readBytes(fetchImpl, url, size);
+  const bytes = await withUpdateConnection(options, fetchImpl =>
+    readBytes(fetchImpl, url, size, 'download', options.connection));
   if (bytes.length !== size) throw new Error('下载的更新包不完整，请重试。');
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
     throw new Error('更新包 SHA-256 校验失败，已取消更新。');

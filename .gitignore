@@ -38,6 +38,9 @@ published-log.csv
 products/*/output*/
 详情彩页/
 电商详情页/
+产品选表/
+selection-manifest.json
+.workbench-config-*.tmp
 *.sqlite*
 *.pem
 *.key

@@ -13,6 +13,11 @@
       "enabled": true
     },
     {
+      "id": "product-table",
+      "dir": "workflows/product-table",
+      "enabled": true
+    },
+    {
       "id": "daily-content",
       "dir": "workflows/daily-content",
       "enabled": true

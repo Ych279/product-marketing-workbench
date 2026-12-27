@@ -7,7 +7,7 @@ import { installedVersion, localPath, manifestName, sha256, verifyPackage } from
 
 const exec = promisify(execFile);
 const history = '.workbench-updates';
-const editable = /^(?:products\/|packs\/|workflows\/(?:.*\/templates\/|.*\.(?:css|ya?ml|json)$))/;
+const editable = /^(?:products\/|packs\/|templates\/|workflows\/(?:.*\/templates\/|.*\.(?:css|ya?ml|json)$))/i;
 // v2.1 had no manifest. Upgrade only the three unchanged, superseded demo texts.
 // The 2.1–2.3 archives shared this stock KB placeholder. Never replace a
 // custom workflow in a manifestless install on the strength of its name alone.
@@ -18,17 +18,35 @@ const legacyDemo = {
   'products/studio-demo/tables/specs.csv': '6e9d5956da192e2de7a46071124503821d6c29a872ac0e71074a3c33805685ab',
 };
 
-function planChanges(root, files, version) {
+// Match only configured subdirectories in this installation. Choosing the
+// installation itself or a parent as output root must not block all updates.
+function dataDirectories(root) {
+  const config = localPath(root, 'workbench.config.json');
+  if (!fs.existsSync(config)) return [];
+  const paths = JSON.parse(fs.readFileSync(config, 'utf8'))?.paths;
+  return [paths?.outputRoot, paths?.productsDir, paths?.kbDir]
+    .filter(value => typeof value === 'string' && value.trim())
+    .map(value => path.relative(root, path.resolve(root, value.trim())))
+    .filter(dir => dir && !path.isAbsolute(dir) && dir !== '..' && !dir.startsWith('..' + path.sep))
+    .map(dir => dir.replaceAll('\\', '/').toLowerCase() + '/');
+}
+
+function planChanges(root, files, version, directories) {
   const manifest = localPath(root, manifestName);
-  const original = fs.existsSync(manifest) ? JSON.parse(fs.readFileSync(manifest, 'utf8')).files : {};
+  const hasManifest = fs.existsSync(manifest);
+  const original = hasManifest ? JSON.parse(fs.readFileSync(manifest, 'utf8')).files : {};
   const changes = [];
   const preserved = [];
   for (const [name, bytes] of files) {
     const target = localPath(root, name);
     const exists = fs.existsSync(target);
+    // New official workflows can collide with an existing user workflow. Do
+    // not replace its code, or anything in a user-selected data directory.
+    const inDataDir = directories.some(dir => name.toLowerCase().startsWith(dir));
+    const localWorkflow = hasManifest && name.startsWith('workflows/');
     const previous = exists ? fs.readFileSync(target) : null;
     if (previous?.equals(bytes)) continue;
-    if (exists && editable.test(name)) {
+    if (exists && (editable.test(name) || inDataDir || localWorkflow)) {
       const stock = original[name] === sha256(previous) ||
         (name === 'workflows/kb-manager/workflow.yaml' && !original[name] &&
           ['2.1.0','2.2.0','2.3.0'].includes(version) && legacyKb === sha256(previous.toString().replaceAll('\r\n','\n'))) ||
@@ -89,8 +107,12 @@ function writeNew(file, data) {
 async function apply(root, files, version, currentVersion, dir, progress) {
   const backup = path.join(dir, 'backup');
   const stage = path.join(dir, 'stage');
-  const { changes, preserved } = planChanges(root, files, currentVersion);
+  const directories = dataDirectories(root);
+  const { changes, preserved } = planChanges(root, files, currentVersion, directories);
   const swap = needsDependencies(root, files);
+  if (swap && directories.some(dir => dir.startsWith('node_modules/'))) {
+    throw new Error('个人资料目录位于将被替换的 node_modules 内。请先移出资料并修改目录设置，原安装未改动。');
+  }
   const modules = localPath(root, 'node_modules', true);
   const journal = {
     from: currentVersion, to: version, preserved, dependenciesChanged: swap,

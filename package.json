@@ -1,10 +1,10 @@
 {
   "name": "product-marketing-workbench",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
-  "description": "Windows 本地产品营销工作台，支持多模态知识库、AI 整理中心、参数冲突核对、引文试写、产品彩页与电商详情页生成",
+  "description": "Windows 本地产品营销工作台，支持智能选表、产品对比、多模态知识库、AI 整理中心、引文试写、产品彩页与电商详情页生成",
   "engines": {
     "node": ">=22"
   },
@@ -23,15 +23,25 @@
     "build": "node scripts/build.mjs",
     "qa": "node scripts/qa-check.mjs",
     "new-sku": "node scripts/new-sku.mjs",
-    "test": "node scripts/test-workflow.mjs && node scripts/test-update-source.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs && npm.cmd run test:kb",
+    "test": "node scripts/test-workflow.mjs && node scripts/test-update-source.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs && npm.cmd run test:kb && npm.cmd run test:table",
+    "test:table": "node scripts/test-table-io.mjs && node scripts/test-product-table.mjs && node scripts/test-table-kb.mjs",
     "test:kb": "node scripts/test-kb-extract.mjs && node scripts/test-kb-ai.mjs && node scripts/test-kb.mjs && node scripts/test-product-extract.mjs && node scripts/test-incremental.mjs && node scripts/test-organizer.mjs",
     "verify": "node core/doctor.mjs && npm.cmd run test"
   },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "11.1.1"
+    }
+  },
   "dependencies": {
     "@napi-rs/canvas": "1.2.1",
+    "exceljs": "4.4.0",
     "image-size": "2.4.0",
     "js-yaml": "5.6.1",
     "pdfjs-dist": "6.5.438",
-    "playwright-core": "1.66.1"
+    "playwright-core": "1.66.1",
+    "undici": "7.30.5",
+    "xls-reader": "0.7.0"
   }
 }

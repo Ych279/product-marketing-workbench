@@ -13,7 +13,9 @@ import {
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
 import { createUpdater } from '../update.mjs';
+import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
+import { exportHistory } from './history.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
 import {
@@ -83,7 +85,7 @@ function studioConfig(config) {
     const { provider, baseUrl, model, apiKey } = config.ai?.[key] || {};
     ai[key] = { provider, baseUrl, model, keyConfigured: Boolean(apiKey) };
   }
-  return { activePack: config.activePack, paths: config.paths, ai };
+  return { activePack: config.activePack, paths: config.paths, ai, renderDefaults: config.renderDefaults || {} };
 }
 
 async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -597,6 +599,7 @@ function listEditableFiles(rootDir) {
     { path: 'workflows/pdp-generator/workflow.yaml', label: '详情彩页工作流配置 (pdp-generator/workflow.yaml)', group: '工作流配置' },
     { path: 'workflows/ecommerce-detail/workflow.yaml', label: '电商详情页工作流配置 (ecommerce-detail/workflow.yaml)', group: '工作流配置' },
     { path: 'workflows/daily-content/workflow.yaml', label: '每日多平台发文配置 (daily-content/workflow.yaml)', group: '工作流配置' },
+    { path: 'workflows/product-table/workflow.yaml', label: '智能选表与敏感列规则 (product-table/workflow.yaml)', group: '工作流配置' },
     { path: 'packs/audio-hifi/rules.yaml', label: '音响行业敏感词与校验规则 (rules.yaml)', group: '行业规则' },
     { path: 'workflows/registry.json', label: '工作流总注册表 (registry.json)', group: '工作流配置' },
     { path: 'workflows/pdp-generator/templates/registry.json', label: '详情彩页模板总表 (pdp-generator)', group: '详情彩页模板' },
@@ -662,10 +665,11 @@ export function createStudioServer({
   rootDir = path.resolve(import.meta.dirname, '..', '..'), autoCheck = false, fetchImpl,
 } = {}) {
   const publicDir = path.join(import.meta.dirname, 'public');
-  const recentExports = [];
+  const recentExports = exportHistory(rootDir, 'render');
   const previewAssets = new Map();
   const updater = createUpdater(rootDir, { fetchImpl });
   const knowledge = createKnowledgeApi(rootDir, fetchImpl);
+  const table = createTableApi(rootDir, fetchImpl);
   let activeWrites = 0;
 
   const server = http.createServer(async (req, res) => {
@@ -699,16 +703,28 @@ export function createStudioServer({
         if (activeWrites) return sendJson(res, 409, { error: '请等待保存或导出完成再更新。' });
         return sendJson(res, 202, updater.install(body?.version));
       }
+      if (req.method === 'POST' && /^\/api\/update\/(diagnose|preview|install-local)$/.test(pathname)) {
+        const action = pathname.split('/').at(-1);
+        const body = await readJsonBody(req, action === 'preview' ? 45 * 1024 * 1024 : 2048);
+        const install = action === 'install-local';
+        if (updater.locked() || (install && activeWrites)) return sendJson(res, 409, { error: '请等待当前操作完成。' });
+        try {
+          return sendJson(res, install ? 202 : 200, await updater.tools(action, body));
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
       if (req.method === 'POST') {
         if (updater.locked()) return sendJson(res, 409, { error: '工作台正在升级或需要恢复，请查看更新提示后重启。' });
         writing = true;
         activeWrites++;
       }
 
-      if (pathname.startsWith('/api/kb/')) {
-        const body = req.method === 'POST' ? await readJsonBody(req) : Object.fromEntries(url.searchParams);
+      if (pathname.startsWith('/api/kb/') || pathname.startsWith('/api/table/')) {
+        const isTable = pathname.startsWith('/api/table/');
+        const body = req.method === 'POST' ? await readJsonBody(req, isTable ? 36 * 1024 * 1024 : undefined) : Object.fromEntries(url.searchParams);
         try {
-          const result = await knowledge.handle(req.method, pathname.slice('/api/kb/'.length), body);
+          const result = isTable
+            ? await table.handle(req.method, pathname.slice('/api/table/'.length), body)
+            : await knowledge.handle(req.method, pathname.slice('/api/kb/'.length), body);
           if (result.image) {
             res.writeHead(200, { 'Content-Type': result.mime, 'Cache-Control': 'no-store' });
             return res.end(result.image);
@@ -766,7 +782,7 @@ export function createStudioServer({
           configPath,
           configExists: exists,
           config: studioConfig(config),
-          recentExports,
+          recentExports: recentExports.load(),
           productsRoot: resolveProductsRoot(rootDir),
           products,
           workflows,
@@ -823,6 +839,24 @@ export function createStudioServer({
           initialDir: body.initialDir || '',
         });
         return sendJson(res, 200, { cancelled: !chosen, path: chosen || '' });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/render-defaults') {
+        const body = await readJsonBody(req, 16384);
+        const { workflowId, template, preset = '', outputRoot } = body;
+        if (!['pdp-generator', 'ecommerce-detail'].includes(workflowId) ||
+            !listWorkflowTemplates(rootDir, workflowId).some(t => t.id === template) ||
+            (preset && !Object.hasOwn(loadWorkflowDefinition(rootDir, workflowId).presets || {}, preset))) {
+          return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
+        }
+        const patch = { renderDefaults: { [workflowId]: { template, preset } } };
+        if (outputRoot) {
+          if (!path.isAbsolute(outputRoot) || !fs.statSync(outputRoot, { throwIfNoEntry: false })?.isDirectory()) {
+            return sendJson(res, 400, { error: '请选择有效的默认输出目录。' });
+          }
+          patch.paths = { outputRoot: path.resolve(outputRoot) };
+        }
+        return sendJson(res, 200, { config: studioConfig(saveWorkbenchConfig(rootDir, patch).config) });
       }
 
       if (req.method === 'POST' && pathname === '/api/paths/set') {
@@ -1191,8 +1225,7 @@ export function createStudioServer({
             stepLogs: ctx.stepLogs,
           };
           if (delivery.outDir && delivery.sliceReport.length) {
-            recentExports.unshift(delivery);
-            if (recentExports.length > 30) recentExports.pop();
+            recentExports.add(delivery);
           }
           return sendJson(res, 200, { ...delivery, qa: ctx.state.qa });
         } catch (err) {
@@ -1208,7 +1241,7 @@ export function createStudioServer({
       if (req.method === 'GET' && pathname === '/api/output-file') {
         const base = path.resolve(url.searchParams.get('base') || '');
         const rel = url.searchParams.get('rel') || '';
-        const allowed = recentExports.some(entry =>
+        const allowed = recentExports.load().some(entry =>
           entry.outDir === base && entry.sliceReport.some(item => item.file === rel));
         if (!allowed) return sendText(res, 403, 'Forbidden output file');
         const target = path.resolve(base, rel);
@@ -1297,6 +1330,9 @@ export function createStudioServer({
           wf.defaultTemplate = body.defaultTemplate.trim();
         }
         fs.writeFileSync(wfPath, yaml.dump(wf, { lineWidth: 120, noRefs: true }), 'utf8');
+        if (body.defaultTemplate && loadWorkbenchConfig(rootDir).config.renderDefaults?.[wfId]) {
+          saveWorkbenchConfig(rootDir, { renderDefaults: { [wfId]: null } });
+        }
         return sendJson(res, 200, { ok: true, workflowId: wfId, workflow: wf });
       }
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export const CONFIG_FILENAME = 'workbench.config.json';
 export const EXAMPLE_CONFIG_FILENAME = 'workbench.config.example.json';
@@ -42,7 +43,11 @@ export function loadWorkbenchConfig(rootDir) {
 export function saveWorkbenchConfig(rootDir, patch) {
   const { config, configPath } = loadWorkbenchConfig(rootDir);
   const next = deepMerge(config, patch);
-  fs.writeFileSync(configPath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  const temp = path.join(rootDir, '.workbench-config-' + randomUUID() + '.tmp');
+  try {
+    fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temp, configPath);
+  } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
   return { config: next, configPath };
 }
 

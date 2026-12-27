@@ -14,12 +14,14 @@ import {
   loadWorkflowDefinition,
 } from '../registry.mjs';
 import { runWorkflow } from '../runner.mjs';
+import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
 import { resolveSkuDir } from '../../workflows/pdp-generator/paths.mjs';
 import { runFullQa, formatQaMarkdown } from '../../workflows/pdp-generator/steps.mjs';
 
 const rootDir = path.resolve(import.meta.dirname, '..', '..');
 
 const TOOLS = [
+  ...tableTools,
   {
     name: 'workbench_status',
     description:
@@ -143,6 +145,7 @@ function listAvailableSkus() {
 }
 
 async function handleToolCall(name, args = {}) {
+  if (tableTools.some(t => t.name === name)) return tableTool(rootDir, name, args);
   switch (name) {
     case 'workbench_status': {
       const { config, configPath } = loadWorkbenchConfig(rootDir);

@@ -1,47 +1,11 @@
 import assert from 'node:assert/strict';
-import { deflateRawSync } from 'node:zlib';
+import { testArchive } from './test-update-fixture.mjs';
 import { readReleaseArchive, validateReleasePaths } from '../core/update-archive.mjs';
 
 // 内存中构造含中文名的发行包，测试机无需安装 Git，也无需下载历史版本。
 const version = '2.3.0';
 const prefix = 'product-marketing-workbench-' + version + '/';
-function archive(...entries) {
-  const local = [];
-  const central = [];
-  let offset = 0;
-  for (const item of entries) {
-    const { name, attrs, size, method = 0, flags = 0x800 } = typeof item === 'string' ? { name: item } : item;
-    const path = Buffer.from(prefix + name);
-    const directory = name.endsWith('/') || name === '';
-    const content = Buffer.from(directory ? '' : '123456789');
-    const raw = method === 8 ? deflateRawSync(content) : content;
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50);
-    header.writeUInt16LE(10, 4);
-    header.writeUInt16LE(flags, 6);
-    header.writeUInt16LE(method, 8);
-    header.writeUInt32LE(directory ? 0 : 0xcbf43926, 14);
-    header.writeUInt32LE(raw.length, 18);
-    header.writeUInt32LE(size ?? content.length, 22);
-    header.writeUInt16LE(path.length, 26);
-    const record = Buffer.alloc(46);
-    record.writeUInt32LE(0x02014b50);
-    header.copy(record, 6, 4);
-    record.writeUInt32LE(attrs ?? (directory ? 16 : 0), 38);
-    record.writeUInt32LE(offset, 42);
-    local.push(header, path, raw);
-    central.push(record, path);
-    offset += header.length + path.length + raw.length;
-  }
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  const index = Buffer.concat(central);
-  end.writeUInt32LE(index.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, index, end]);
-}
+const archive = (...entries) => testArchive(version, ...entries);
 
 const zip = archive('', 'core/', 'core/test.mjs', { name: '工作台.bat', method: 8 });
 const files = readReleaseArchive(zip, version);

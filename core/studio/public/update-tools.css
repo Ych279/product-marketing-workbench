@@ -1,0 +1,64 @@
+#btnUpdateTools { padding: 2px 0; color: #b6c2d2; }
+#updateTools {
+  width: min(580px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  margin: auto;
+  padding: 20px 24px 24px;
+  color: var(--text-primary);
+  border: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#updateTools::backdrop { background: rgba(15, 23, 42, .56); }
+#updateTools [hidden] { display: none; }
+#updateTools header,
+#updateTools .ut-row,
+#updateTools .ut-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#updateTools header { justify-content: space-between; }
+#updateTools h2 { font-size: 18px; color: var(--text-strong); }
+#updateTools h3 { font-size: 14px; color: var(--text-strong); }
+#updateTools section {
+  border-top: 1px solid var(--border);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+#updateTools p { margin-top: 6px; color: var(--text-muted); }
+#updateTools a { color: var(--accent); }
+#updateTools .ut-row { flex-wrap: wrap; margin-top: 12px; }
+#updateProxy { flex: 1 1 190px; }
+#updatePort { flex: 0 0 90px; }
+#updateZip { width: 100%; margin-top: 12px; }
+#updateZip::file-selector-button {
+  cursor: pointer;
+  padding: 8px 14px;
+  margin-right: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-strong);
+}
+#updateTools #updateZipInfo,
+#updateTools [role="status"] {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  border-radius: 8px;
+  white-space: pre-line;
+}
+#updateTools [data-tone="error"] { background: var(--err-bg); color: var(--err-text); }
+#updateTools [data-tone="ok"] { background: var(--ok-bg); color: var(--ok-text); }
+#updatePreview label { margin-top: 12px; }
+#updateDigest { font-family: Consolas, monospace; }
+#btnInstallLocal { margin-top: 14px; }
+@media (max-width: 480px) {
+  #updateTools { padding: 16px; }
+  #updateProxy { flex-basis: 100%; }
+  #btnDiagnoseUpdate { flex-grow: 1; }
+}

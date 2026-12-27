@@ -1,0 +1,16 @@
+id: product-table
+name: 智能选表中心
+description: 从表格或已确认的知识库参数中选择产品和字段，生成产品表或对比表
+status: active
+enabled: true
+output:
+  subDirPattern: "产品选表/{date}_{title}"
+# 命中敏感词的列仅限本机内部使用。其他列默认待确认。
+sensitiveKeywords: [价, 成本, 毛利, 利润, 供应商, 采购, 客户, 电话, 手机, 邮箱, 住址, 联系人, 内部, 密码, 密钥, 折扣, 底线, 佣金, 身份证, 银行, 微信, price, cost, margin, supplier, phone, email, password, token, secret, customer]
+titleKeywords: [型号, 产品型号, 商品型号, SKU, model, 产品名称, 名称, 品名, 编号]
+groupKeywords: [分类, 品类, 类别, 系列, category, series]
+steps:
+  - { id: load, name: 读取源表, enabled: true }
+  - { id: select, name: 核对行列和分级, enabled: true }
+  - { id: export, name: 生成选表, enabled: true }
+  - { id: report, name: 输出结果摘要, enabled: true }

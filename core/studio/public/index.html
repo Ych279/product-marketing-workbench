@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/kb.css" />
   <link rel="stylesheet" href="/organizer.css" />
+  <link rel="stylesheet" href="/table-studio.css" />
+  <link rel="stylesheet" href="/update-tools.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -37,6 +39,11 @@
             <button class="nav-item nav-item--child" data-view="ecom">
               <span class="nav-item__icon">🛍️</span>
               <span class="nav-item__label">电商详情页</span>
+              <span class="pill pill--ok">已就绪</span>
+            </button>
+            <button class="nav-item nav-item--child" data-view="table">
+              <span class="nav-item__icon">📊</span>
+              <span class="nav-item__label">智能选表中心</span>
               <span class="pill pill--ok">已就绪</span>
             </button>
             <button class="nav-item nav-item--child" data-view="daily">
@@ -108,7 +115,7 @@
           </div>
 
           <!-- Child Workflows Launcher Cards -->
-          <div class="wf-overview-grid wf-overview-grid--3">
+          <div class="wf-overview-grid">
             <div class="card wf-card">
               <div class="card__head">
                 <h3>🎨 详情彩页生成</h3>
@@ -124,6 +131,14 @@
               </div>
               <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">面向淘宝/天猫/京东/抖音上架：含平台预设、4 套高转化详情页模板、广告法体检与防截断切片。</p>
               <button class="btn btn--primary btn--sm" id="btnEnterEcom">进入电商详情页 →</button>
+            </div>
+            <div class="card wf-card">
+              <div class="card__head">
+                <h3>📊 智能选表中心</h3>
+                <span class="pill pill--ok-light">已就绪</span>
+              </div>
+              <p class="muted-hint">从表格或知识库选择产品和参数，按分类筛选，预览对比表，导出 Excel、CSV、PDF 或图片。</p>
+              <button class="btn btn--primary btn--sm" id="btnEnterTable">进入智能选表中心 →</button>
             </div>
             <div class="card wf-card">
               <div class="card__head">
@@ -285,6 +300,8 @@
                   <button class="btn btn--outline btn--sm" id="btnPickTempOut">选择</button>
                   <button class="btn btn--ghost btn--sm" id="btnClearTempOut">清除</button>
                 </div>
+                <button class="link-btn" id="btnSaveRenderDefaults">将当前模板保存为本机默认</button>
+                <span id="savedRenderHint" class="muted-hint"></span>
               </div>
             </div>
 
@@ -520,11 +537,11 @@
             <div class="subpane" id="subpane-exports">
               <div class="empty-state" id="exportsEmpty">
                 <div class="empty-state__icon">🖼️</div>
-                <div class="empty-state__title">还没有本次导出结果</div>
+                <div class="empty-state__title">还没有可用的导出记录</div>
                 <div class="empty-state__desc">先在顶部选好输出目录，选好产品与模板后点击「生成高清彩页图片」，导出的长图与模块切片将立刻展示在这里。</div>
               </div>
               <div id="exportsContent" hidden>
-                <label class="field export-history">本次启动以来的导出记录
+                <label class="field export-history">最近导出记录（默认目录下的记录可在重启后查看）
                   <select id="exportHistory" class="input"></select>
                 </label>
                 <div class="export-banner">
@@ -586,6 +603,10 @@
       </main>
 
       <!-- VIEW 4 (Top-Level Pillar 2, Independent from Workflows): Multimodal Knowledge Base -->
+      <main class="view-pane" id="view-table">
+        <div class="page-scroll" id="tableRoot"></div>
+      </main>
+
       <main class="view-pane" id="view-kb">
         <div class="page-scroll">
           <header class="kb-heading">
@@ -881,13 +902,13 @@
         <div class="page-scroll">
           <div class="page-header">
             <h2>🔌 MCP 工具接入与 AI 接口配置</h2>
-            <p>把本工作台作为 MCP Server 接入 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，可直接调用下方 7 个工具。知识库在工作台内单独管理。</p>
+            <p>把本工作台作为 MCP Server 接入 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，可直接调用下方 10 个工具。知识库在工作台内单独管理。</p>
           </div>
 
           <!-- MCP Server One-Click Copy Card -->
           <div class="card" style="margin-bottom:18px;">
             <div class="card__head">
-              <h3>方式一（推荐）：标准 MCP Server 接入配置 <span class="pill pill--ok-light">零额外 Key · 已内置 7 个工具</span></h3>
+              <h3>方式一（推荐）：标准 MCP Server 接入配置 <span class="pill pill--ok-light">零额外 Key · 已内置 10 个工具</span></h3>
               <button class="btn btn--primary btn--sm" id="btnCopyMcp">📋 一键复制 MCP 配置 JSON</button>
             </div>
             <p class="muted-hint" style="margin-top:0;margin-bottom:10px;">将下方配置粘贴到支持 MCP 的 AI 客户端设置中即可直连本机工作台（每台电脑自动适配当前路径）：</p>
@@ -899,6 +920,9 @@
               <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>
               <div class="planned-step"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板导出 2x 超清产品详情彩页长图与分段图</span></div>
               <div class="planned-step"><strong>workbench_run_ecommerce</strong><br><span class="muted-hint">按淘宝/京东/抖音平台预设导出电商详情页防截断切片</span></div>
+              <div class="planned-step"><strong>workbench_table_inspect</strong><br><span class="muted-hint">查看工作表、字段、行数和来源摘要</span></div>
+              <div class="planned-step"><strong>workbench_table_apply_schema</strong><br><span class="muted-hint">按列或分级方案预览产品树</span></div>
+              <div class="planned-step"><strong>workbench_table_export</strong><br><span class="muted-hint">按指定行列生成产品表</span></div>
               <div class="planned-step"><strong>workbench_set_output_root</strong><br><span class="muted-hint">按用户明确指令保存本机默认输出路径（绝不进 Git）</span></div>
             </div>
           </div>

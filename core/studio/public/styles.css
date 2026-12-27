@@ -598,6 +598,8 @@ html, body {
   border-top: 1px dashed var(--border);
 }
 
+#btnSaveRenderDefaults { display: block; margin-top: 10px; }
+#savedRenderHint { display: block; margin: 4px 0 0; overflow-wrap: anywhere; }
 .temp-out-label {
   font-size: 12px;
   font-weight: 600;
