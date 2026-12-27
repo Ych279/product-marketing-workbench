@@ -18,11 +18,12 @@
    * 支持产品图片 + 带对应产品图的 **Excel (`.xlsx` / `.xlsm`) / CSV / YAML** 表格 + 文字说明（含 Web UI 内直接上传素材与可视化表单编辑）→ 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
    * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
-4. **每日多平台产品发文工作流 `daily-content`（🚧 框架占位已注册，待知识库稳定后推进）**：
-   * 配置文件 `workflows/daily-content/workflow.yaml` 已就位，后续补齐 `steps.mjs`、小红书 `3:4` 卡片渲染器与 `skills/daily-content/SKILL.md`。
+4. **创作与发布中心 `daily-content`（✅ v2.6.0）**
+   * 知识库引文或自主写稿 → 小红书、搜狐号或知乎定稿 → 规则检查和人工复核 → 本机队列。标题、正文、附文和封面排版文字中的限制词与别名合计最多两次。排期到点只提醒。
+   * 支持三个平台的网页辅助发布和知乎已授权账号的逐篇纯文字投稿。真实投稿必须单篇预览和二次确认。禁止代用户确认、提取 Cookie 或在结果不明时重投。测试使用模拟接口。回归运行 `npm.cmd run test:daily`。
 5. **个人知识库 `kb-manager`（✅ v2.4.0）**：
    * 独立的 Studio 页面支持按用途先规划分类、预览调整、确认入库、检索原文、按引文试写和保存本地稿件。文字规划和视觉识别需逐次启用。也可手动复制提示词并校验网页 AI 返回的方案。
-   * 新资料默认内部可见，试写只使用勾选的可公开引文。文章的限制词和别名合计最多两次。自动审稿仅提供辅助检查，禁止编造实测经历。尚无平台发布功能。
+   * 新资料默认内部可见，试写只使用勾选的可公开引文。文章的限制词和别名合计最多两次。自动审稿仅提供辅助检查，禁止编造实测经历。可由用户将引文和草稿带入发布中心。
    * 本地 AI 整理中心支持多目录增量扫描、产品档案、跨资料参数汇总、冲突核对和本库纠错记忆。调用 AI 辅助提取复用文字模型并须单次授权。确认事实与公开授权独立，禁止自动采纳冲突项。
 6. **智能选表中心 `product-table`（✅ v2.5.0）**
    * 支持多文件与多工作表、粘贴表格、已采信公开知识库参数、六级分组、产品与字段勾选、对比、Excel / CSV / PDF / PNG 导出。AI 只提供建议，敏感列禁止公开，外发需逐列确认。
@@ -113,7 +114,10 @@ product-marketing-workbench/
 │   │   ├── steps.mjs                         # 复用共享渲染切片引擎
 │   │   └── templates/                        # ★ 4 套电商详情页转化模板 (ecom-flagship 等)
 │   ├── product-table/                        # 智能选表，来源核对、分级方案、字段权限与成表
-│   ├── daily-content/workflow.yaml           # 🚧 工作流 3 占位：知乎/搜狐/小红书每日发文
+│   ├── daily-content/                       # 三平台稿件、排期、网页辅助与知乎单篇接口
+│   │   ├── editorial.mjs / cards.mjs         # 引文、关键词、规则审核与离线封面
+│   │   ├── steps.mjs / service.mjs           # CLI 仅本机导出，Studio 逐篇预览与确认
+│   │   └── ledger.mjs / zhihu.mjs            # 本机 SQLite 队列、台账、授权接口与回执
 │   └── kb-manager/                          # ✅ 本地首版，workflow.yaml 与 steps.mjs 控制扫描、解析、规划和入库
 │       ├── extract.mjs                       # 文件解析、页码和表格行定位，可选视觉识别
 │       ├── store.mjs                         # 本地 SQLite FTS5、授权、去重与原件核对
@@ -125,6 +129,7 @@ product-marketing-workbench/
 │   ├── rules.yaml                            # 可编辑行业规则（广告法敏感词库、阻抗校验、默认页脚）
 │   └── themes/                               # base.css + dark-gold / studio-silver / warm-tube
 ├── skills/
+│   ├── daily-content/SKILL.md               # 创作审核、队列操作与授权边界
 │   ├── product-table/SKILL.md                # 本机智能选表与 MCP 操作
 │   ├── kb-manager/SKILL.md                   # 项目级技能：规划、入库与试写
 │   └── audio-detail-page/SKILL.md            # 项目级技能：详情彩页执行协议
@@ -158,6 +163,7 @@ node scripts/qa-check.mjs studio-demo
 node core/doctor.mjs
 node scripts/test-workflow.mjs
 npm.cmd run test:kb
+npm.cmd run test:daily
 ```
 
 ---
@@ -166,8 +172,8 @@ npm.cmd run test:kb
 
 1. **优先完善 `workflows/kb-manager/`**
    * 跟进实际资料的分类效果、识别质量、引用核对与文风反馈。真实资料、外发模型和对外发布须遵照用户授权范围。
-2. **后续方向 `workflows/daily-content/`（每日多平台发文 + 小红书 3:4 卡片图）**
-   * 补齐 `workflows/daily-content/steps.mjs`、小红书 `1080×1440` 卡片渲染模板、`published-log.csv` 防撞题台账与项目级 `skills/daily-content/SKILL.md`，继续遵守 `requireOutputRoot` 自选路径机制。
+2. **后续方向 `workflows/daily-content/`**
+   * 小红书当前支持一张封面，可扩展为多张图文卡片。新增其他平台接口前先核实官方接入条件和用户授权，禁止用账号登录状态推定投稿权限。
 
 ---
 

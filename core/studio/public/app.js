@@ -1,4 +1,5 @@
 import { initKnowledgeBase } from './kb.js';
+import { initDaily } from './daily.js';
 import { initTableStudio } from './table-studio.js';
 import { initUpdateTools } from './update-tools.js';
 
@@ -134,6 +135,7 @@ async function requestUpdate(action = 'status') {
 function canUpdate() {
   if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
   if (!table.canLeave('更新工作台')) return;
+  if (!daily.canLeave('更新工作台')) return;
   if (!kb.canLeave('更新工作台')) return;
   const changes = Object.entries(appState.renderState).some(([id, cfg]) => cfg &&
     cfg.template !== (appState.serverState?.config?.renderDefaults?.[id]?.template || getWfDef(id)?.defaultTemplate));
@@ -345,7 +347,7 @@ function getProductSource() {
 
 function updatePathBanner() {
   const savedOut = (appState.serverState?.config?.paths?.outputRoot || '').trim();
-  const kbActive = Boolean(document.querySelector('#view-kb.is-active, #view-table.is-active'));
+  const kbActive = Boolean(document.querySelector('#view-kb.is-active, #view-table.is-active, #view-daily.is-active'));
   const effectiveOut = kbActive ? savedOut : getEffectiveOutRoot();
   const badge = $('pathBadge');
   const display = $('pathDisplay');
@@ -1288,11 +1290,6 @@ function renderWorkflowEditor() {
   loadSelectedConfigFile();
   loadKbYamlFile();
 
-  const dailyWf = (appState.serverState.workflows || []).find((w) => w.id === 'daily-content');
-  $('dailyStepsPreview').innerHTML = (dailyWf?.steps || [])
-    .map((s, i) => `<div class="planned-step"><strong>${i + 1}. ${escapeText(s.name)}</strong><br><span class="muted-hint">${escapeText(s.id)}</span></div>`)
-    .join('');
-
   const ai = appState.serverState.config?.ai || {};
   draftSettings.delete('AI 接口配置');
   $('aiTextProvider').value = ai.text?.provider || 'openai-compatible';
@@ -1358,6 +1355,7 @@ function switchMainView(viewId) {
   updatePathBanner();
   if (viewId === 'kb') kb.sync();
   if (viewId === 'table') table.sync();
+  if (viewId === 'daily') daily.sync();
 }
 
 function switchSubtab(name) {
@@ -1387,6 +1385,7 @@ async function loadState(preservePreview = false) {
   updatePathBanner();
   if ($('view-kb').classList.contains('is-active')) kb.sync();
   if ($('view-table').classList.contains('is-active')) table.sync();
+  if ($('view-daily').classList.contains('is-active')) daily.sync();
   renderDoctor(appState.serverState.doctor);
   renderSkuSelect();
   syncControlsFromActiveRenderState();
@@ -1516,7 +1515,7 @@ function bindEvents() {
   });
 
   $('btnOpenOutput').addEventListener('click', async () => {
-    const p = document.querySelector('#view-kb.is-active, #view-table.is-active')
+    const p = document.querySelector('#view-kb.is-active, #view-table.is-active, #view-daily.is-active')
       ? appState.serverState?.config?.paths?.outputRoot : getEffectiveOutRoot();
     if (!p) return;
     try {
@@ -1866,12 +1865,6 @@ function bindEvents() {
     switchMainView('workflows');
   });
 
-  $('btnEditDailyYaml').addEventListener('click', () => {
-    switchMainView('workflows');
-    $('fileEditorSelect').value = 'workflows/daily-content/workflow.yaml';
-    loadSelectedConfigFile();
-  });
-
   // Workflow Center actions
   $('stepWfSelect').addEventListener('change', (e) => {
     appState.editorWorkflowId = e.target.value;
@@ -2056,7 +2049,12 @@ function bindEvents() {
   });
 }
 
+const daily = initDaily({
+  root: $('dailyRoot'), api, showToast, escapeText, switchMainView,
+  getConfig: () => appState.serverState?.config,
+});
 const kb = initKnowledgeBase({
+  openDaily: data => daily.fromKnowledge(data),
   api, showToast, openFolderPicker, switchMainView, escapeText,
   getConfig: () => appState.serverState?.config,
 });

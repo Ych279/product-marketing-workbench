@@ -23,7 +23,7 @@ export function privateFile(file) {
   return (/^products\//i.test(file) && !demoFiles.includes(file)) ||
     /(^|\/)(workbench\.config\.json|\.env(\..*)?|\.npmrc|published-log\.csv)$/i.test(file) ||
     /(^|\/)(selection-manifest\.json|\.workbench-config-.*\.tmp)$/i.test(file) ||
-    /(^|\/)(workspace-out|\.workbench-updates|data|inbox|kb|drafts|知识库草稿|产品选表|node_modules)\//i.test(file) ||
+    /(^|\/)(workspace-out|\.workbench-updates|data|inbox|kb|drafts|知识库草稿|产品选表|每日发文|发布台账|node_modules)\//i.test(file) ||
     /\.db-(?:journal|wal|shm)$/i.test(file) ||
     /\.(?:pdf|jpg|jpeg|png|webp|heic|avif|bmp|gif|docx?|xls[xmb]?|zip|db|sqlite\d*|pem|key|pfx)$/i.test(file);
 }

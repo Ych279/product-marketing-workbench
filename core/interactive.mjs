@@ -182,7 +182,7 @@ async function manageWorkflowsFlow(rl) {
   console.log('  [2] 编辑广告法敏感词与校验规则 (packs/audio-hifi/rules.yaml)');
   console.log('  [3] 编辑工作流总注册表 (workflows/registry.json)');
   console.log('  [4] 打开彩页模板目录（可修改或复制新增自定义模板）');
-  console.log('  [5] 编辑每日发文占位工作流配置 (workflows/daily-content/workflow.yaml)');
+  console.log('  [5] 编辑发文平台与输出配置 (workflows/daily-content/workflow.yaml)');
   console.log('  [0] 返回主菜单');
 
   const ans = (await rl.question('\n请选择: ')).trim();

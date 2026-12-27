@@ -1,52 +1,31 @@
-# ==============================================================================
-# 工作流占位配置：每日多平台产品发文（知乎 / 搜狐 / 小红书）
-# 状态：planned（框架已预留标准接口，后续开发时直接补充 steps.mjs 即可启用）
-# 您现在即可提前调整下方平台列表、字数区间与输出子目录命名格式
-# ==============================================================================
+# 停用某个平台时将 enabled 改为 false。审核、来源校验和发布确认始终执行。
 id: daily-content
-name: "每日多平台产品发文（知乎/搜狐/小红书）"
-status: planned
-description: "基于同一份产品真实数据，一键产出知乎长文、搜狐 SEO 评测与小红书笔记+3:4卡片图，并自动记录防撞题台账"
-
+name: 创作与发布中心
+status: active
+enabled: true
+description: 依据公开资料撰稿，核对事实和配图，逐篇确认后安排发布并记录结果。
 output:
   subDirPattern: "每日发文/{date}/{platform}"
   publishLogPath: "发布台账/published-log.csv"
-
 platforms:
-  zhihu:
-    enabled: true
-    label: "知乎"
-    wordRange: "1500-2500"
-    style: "问题导向 + 声学原理解析 + Markdown 型号对比表 + 避坑建议"
-  sohu:
-    enabled: true
-    label: "搜狐号"
-    wordRange: "1000-1500"
-    style: "资讯评测体 + 三级小标题 + SEO 型号关键词布局 + 富文本图文"
   xiaohongshu:
     enabled: true
-    label: "小红书"
+    label: 小红书
     wordRange: "300-600"
-    style: "强痛点标题 + 短句干货清单 + 行业标签 + 3:4 (1080x1440) 封面与对比卡图"
+    style: 从一个具体选择切入，分段简短，交代场景、依据和不适用的情况。
     cardSize: "1080x1440"
-
+  zhihu:
+    enabled: true
+    label: 知乎
+    wordRange: "1500-2500"
+    style: 从读者的问题出发，先给判断，再核对依据、条件、取舍和局限。
+  sohu:
+    enabled: true
+    label: 搜狐号
+    wordRange: "1000-1500"
+    style: 标题明确，开头点出主要事实，用短段落解释信息来源和实际影响。
+# 命令行仅支持本地打包，不能向平台提交。导出步骤会再次核对来源。
 steps:
-  - id: load-topic
-    name: "检查防撞题台账并锁定今日产品与切入维度"
-    enabled: true
-  - id: gather-facts
-    name: "读取产品真实参数与可用图片资产"
-    enabled: true
-  - id: generate-articles
-    name: "按三端平台风格生成差异化文稿"
-    enabled: true
-  - id: render-xhs-cards
-    name: "复用本机 Chrome 2x 引擎导出小红书 3:4 卡片图"
-    enabled: true
-  - id: qa-compliance
-    name: "广告法敏感词与功率/阻抗口径质检"
-    enabled: true
-    rulesFile: "packs/audio-hifi/rules.yaml"
-  - id: deliver-and-log
-    name: "落盘到用户自选输出目录并登记发布台账"
-    enabled: true
+  - { id: load-draft, name: 读取已准备的本地稿件, enabled: true }
+  - { id: check-draft, name: 本地审核与引用核对, enabled: true }
+  - { id: export-package, name: 导出文稿和小红书封面, enabled: true }

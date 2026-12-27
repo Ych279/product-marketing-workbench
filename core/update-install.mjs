@@ -12,6 +12,8 @@ const editable = /^(?:products\/|packs\/|templates\/|workflows\/(?:.*\/templates
 // The 2.1–2.3 archives shared this stock KB placeholder. Never replace a
 // custom workflow in a manifestless install on the strength of its name alone.
 const legacyKb = 'd0efde58a5a4e4eba14750bbfaa69a0a078c7d12bc56902b553da6bab3439d6c';
+// Stock placeholder shipped unchanged in Windows v2.1.0 through v2.5.0.
+const legacyDaily = 'b709813cec5c1f5961d0e9de320106b54626db59e759c7efff19cd6ebae5bb65';
 const legacyDemo = {
   'products/studio-demo/spec.yaml': '087ac2254a7b7369b035eeb568e8fd3f14679dc16c7d410c5a3fb130ce3a51ba',
   'products/studio-demo/tables/series-models.csv': '4098c6a964696ed179a1f0729959d6791ab8cae5ca07d41dc96c6e1d2f9ccab3',
@@ -48,6 +50,8 @@ function planChanges(root, files, version, directories) {
     if (previous?.equals(bytes)) continue;
     if (exists && (editable.test(name) || inDataDir || localWorkflow)) {
       const stock = original[name] === sha256(previous) ||
+        (name === 'workflows/daily-content/workflow.yaml' && !inDataDir && !original[name] &&
+          /^2\.[1-5]\.0$/.test(version) && legacyDaily === sha256(previous.toString().replaceAll('\r\n', '\n'))) ||
         (name === 'workflows/kb-manager/workflow.yaml' && !original[name] &&
           ['2.1.0','2.2.0','2.3.0'].includes(version) && legacyKb === sha256(previous.toString().replaceAll('\r\n','\n'))) ||
         (version === '2.1.0' && legacyDemo[name] === sha256(previous.toString().replaceAll('\r\n', '\n')));

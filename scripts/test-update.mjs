@@ -36,6 +36,7 @@ function stock(ver, fail = false) {
     [css]: '/* v' + ver + ' */',
     [registry]: '{}',
     'workflows/kb-manager/workflow.yaml': 'id: kb-manager\nstatus: active\n',
+    'workflows/daily-content/workflow.yaml': 'id: daily-content\nstatus: active\n',
     'packs/audio-hifi/rules.yaml': 'test: true',
     'products/studio-demo/spec.yaml': 'demo: true',
   };
@@ -79,6 +80,7 @@ test('首次升级只传递清单内文件，保留个人配置、产品、模�
     'products/real/spec.yaml': 'original', '.env': 'original', 'workspace-out/report.txt': 'original',
     'products/studio-demo/spec.yaml': 'custom demo',
     'workflows/kb-manager/workflow.yaml': 'id: kb-manager\nstatus: planned\n# user settings',
+    'workflows/daily-content/workflow.yaml': 'id: daily-content\nstatus: planned\n# user settings',
     'workflows/pdp-generator/templates/my-template/template.yaml': 'name: mine',
     [registry]: '{"templates":[{"id":"my-template"}]}', [css]: '/* custom */',
     'packs/audio-hifi/rules.yaml': 'mine: true',

@@ -7,6 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%2311161f'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-weight='900' font-size='36' fill='%23dfb76c'>W</text></svg>" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/kb.css" />
+  <link rel="stylesheet" href="/daily.css" />
   <link rel="stylesheet" href="/organizer.css" />
   <link rel="stylesheet" href="/table-studio.css" />
   <link rel="stylesheet" href="/update-tools.css" />
@@ -48,8 +49,8 @@
             </button>
             <button class="nav-item nav-item--child" data-view="daily">
               <span class="nav-item__icon">📝</span>
-              <span class="nav-item__label">每日多平台发文</span>
-              <span class="pill pill--plan">待开发</span>
+              <span class="nav-item__label">创作与发布中心</span>
+              <span class="pill pill--ok" id="dailyBadge">本机</span>
             </button>
           </div>
         </div>
@@ -142,11 +143,11 @@
             </div>
             <div class="card wf-card">
               <div class="card__head">
-                <h3>📝 每日多平台发文</h3>
-                <span class="pill pill--plan-light">规划占位</span>
+                <h3>📝 创作与发布中心</h3>
+                <span class="pill pill--ok-light">已就绪</span>
               </div>
-              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">一源三出适配知乎、搜狐号、小红书（含 3:4 卡片图渲染）与防撞题台账，可提前编辑配置。</p>
-              <button class="btn btn--outline btn--sm" id="btnEnterDaily">查看每日发文规划 →</button>
+              <p class="muted-hint">把知识库试写稿带入小红书、知乎或搜狐号，逐篇审稿、排期、导出并跟踪结果。</p>
+              <button class="btn btn--primary btn--sm" id="btnEnterDaily">进入创作与发布中心 →</button>
             </div>
           </div>
 
@@ -568,38 +569,8 @@
         </div>
       </main>
 
-      <!-- VIEW 3 (Child Workflow 2): Daily Multi-Platform Content -->
       <main class="view-pane" id="view-daily">
-        <div class="page-scroll">
-          <div class="page-header">
-            <h2>📝 每日多平台产品发文 <span class="pill pill--plan-light">规划占位 · 优先待开发</span></h2>
-            <p>隶属「工作流与模板编辑」下级工作流，后续接入 <code>steps.mjs</code> 与小红书 3:4 卡片渲染器后即可直接在此一键生成三端文稿与配图。</p>
-          </div>
-          <div class="card-row-3">
-            <div class="card">
-              <div class="platform-tag">知乎 · 1500–2500 字</div>
-              <h4>深度科普 / 型号选型评测长文</h4>
-              <p class="muted-hint">问题导向 + 声学原理解析 + 自动带 Markdown 参数对比表与配图清单。</p>
-            </div>
-            <div class="card">
-              <div class="platform-tag">搜狐号 · 1000–1500 字</div>
-              <h4>行业资讯与 SEO 导购长文</h4>
-              <p class="muted-hint">规范三级小标题 + 品牌/型号关键词布局 + 可直接粘贴的图文排版。</p>
-            </div>
-            <div class="card">
-              <div class="platform-tag">小红书 · 300–600 字 + 3:4 卡片</div>
-              <h4>强痛点种草文案 + 自动渲染配图</h4>
-              <p class="muted-hint">复用本工作台 Chrome 2x 引擎自动产出 1080×1440 封面图与对比干货卡图。</p>
-            </div>
-          </div>
-          <div class="card" style="margin-top:16px;">
-            <div class="card__head">
-              <h3>当前已配置的规划步骤</h3>
-              <button class="btn btn--outline btn--sm" id="btnEditDailyYaml">去上级编辑器修改 daily-content/workflow.yaml</button>
-            </div>
-            <div id="dailyStepsPreview" class="planned-steps"></div>
-          </div>
-        </div>
+        <div class="page-scroll" id="dailyRoot"></div>
       </main>
 
       <!-- VIEW 4 (Top-Level Pillar 2, Independent from Workflows): Multimodal Knowledge Base -->
@@ -861,6 +832,7 @@
             <div class="card kb-stack">
               <div class="kb-row">
                 <h3>试写稿 <span id="kbMode"></span></h3>
+                <button class="btn btn--primary btn--sm" id="kbOpenDaily">带入发布中心</button>
                 <button class="btn btn--outline btn--sm" id="kbCopy" disabled>复制文稿</button>
               </div>
               <input id="kbTitle" class="input" aria-label="文章标题" placeholder="文章标题" />

@@ -14,6 +14,7 @@ import {
 import { missingIgnoreRules } from '../release-check.mjs';
 import { createUpdater } from '../update.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
+import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { exportHistory } from './history.mjs';
 import { findLocalBrowser } from '../browser.mjs';
@@ -670,6 +671,7 @@ export function createStudioServer({
   const updater = createUpdater(rootDir, { fetchImpl });
   const knowledge = createKnowledgeApi(rootDir, fetchImpl);
   const table = createTableApi(rootDir, fetchImpl);
+  const daily = createDailyApi(rootDir, { fetchImpl });
   let activeWrites = 0;
 
   const server = http.createServer(async (req, res) => {
@@ -718,13 +720,13 @@ export function createStudioServer({
         activeWrites++;
       }
 
-      if (pathname.startsWith('/api/kb/') || pathname.startsWith('/api/table/')) {
-        const isTable = pathname.startsWith('/api/table/');
-        const body = req.method === 'POST' ? await readJsonBody(req, isTable ? 36 * 1024 * 1024 : undefined) : Object.fromEntries(url.searchParams);
+      const moduleRoute = /^\/api\/(kb|table|daily)\/(.+)$/.exec(pathname);
+      if (moduleRoute) {
+        const [, feature, action] = moduleRoute;
+        const handler = { kb: knowledge, table, daily }[feature];
+        const body = req.method === 'POST' ? await readJsonBody(req, feature === 'table' ? 36 * 1024 * 1024 : undefined) : Object.fromEntries(url.searchParams);
         try {
-          const result = isTable
-            ? await table.handle(req.method, pathname.slice('/api/table/'.length), body)
-            : await knowledge.handle(req.method, pathname.slice('/api/kb/'.length), body);
+          const result = await handler.handle(req.method, action, body);
           if (result.image) {
             res.writeHead(200, { 'Content-Type': result.mime, 'Cache-Control': 'no-store' });
             return res.end(result.image);

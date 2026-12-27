@@ -5,7 +5,7 @@ const val = id => $(id).value.trim();
 const split = raw => [...new Set(raw.split(/[,，、\n]/).map(s => s.trim()).filter(Boolean))];
 const each = (selector, fn) => document.querySelectorAll('#view-kb ' + selector).forEach(fn);
 
-export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMainView, escapeText: h, getConfig }) {
+export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMainView, escapeText: h, getConfig, openDaily }) {
   const view = $('view-kb');
   const post = (action, body) => api('/api/kb/' + action, { method: 'POST', body: JSON.stringify(body) });
   const get = (action, params) => api('/api/kb/' + action + '?' + new URLSearchParams(params));
@@ -759,6 +759,13 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
   function draftRequest() {
     return { ...writingRequest(), title: val('kbTitle'), body: val('kbBody') };
   }
+
+  $('kbOpenDaily').onclick = () => {
+    if (!refs.size) return showToast('请先选择可公开的引文或已采信参数。', 'err');
+    resetConsent();
+    openDaily({ ...draftRequest(), aiGenerated: $('kbMode').textContent === 'AI 初稿',
+      refs: [...refs.values()].map(({ id, name, location, text }) => ({ id, name, location, text })) });
+  };
 
   function displayAudit(audit) {
     $('kbCount').textContent = `正文 ${val('kbBody').length} 字 · 限制词 ${audit.count} / 2 次`;

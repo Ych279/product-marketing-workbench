@@ -132,12 +132,12 @@ await test('复制演示目录后质检可发现残留文案，真实资料不�
 });
 
 // 2. Workbench registry & selectable templates
-await test('工作台注册表：彩页、电商详情页、知识库已启用，每日发文仍待开发', () => {
+await test('工作台注册表包含彩页、电商详情页、知识库、智能选表与每日发文', () => {
   const wfs = listWorkflows(rootDir);
   const map = Object.fromEntries(wfs.map((w) => [w.id, w]));
   assert.equal(map['pdp-generator']?.status, 'active');
   assert.equal(map['ecommerce-detail']?.status, 'active');
-  assert.equal(map['daily-content']?.status, 'planned');
+  assert.equal(map['daily-content']?.status, 'active');
   assert.equal(map['kb-manager']?.status, 'active');
   assert.equal(map['product-table']?.status, 'active');
 });
