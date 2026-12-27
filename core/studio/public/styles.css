@@ -198,6 +198,51 @@ html, body {
   border: 1px solid #cbd5e1;
 }
 
+.update-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 4px 10px;
+  font-size: 12px;
+  color: #b6c2d2;
+}
+
+.update-panel button {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  color: var(--gold);
+}
+
+.update-panel button:disabled { color: #94a3b8; cursor: default; }
+.update-panel button:hover:enabled { text-decoration: underline; }
+#updateMessage { flex-basis: 100%; overflow-wrap: anywhere; }
+[data-state="error"] #updateMessage { color: #fdba74; }
+#btnInstallUpdate {
+  flex-basis: 100%;
+  padding: 7px 12px;
+  background: var(--gold);
+  color: var(--bg-sidebar);
+  font-weight: 700;
+}
+
+#updateProgress {
+  margin: auto;
+  max-width: calc(100vw - 32px);
+  border: none;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+#updateProgress::backdrop { background: rgba(15, 23, 42, 0.56); }
+#updateMeter { width: 100%; height: 8px; margin-top: 14px; accent-color: var(--accent); }
+#updateDetail, #btnRetryStatus { margin-top: 10px; }
+#btnRetryStatus[hidden] { display: none; }
+
 .sidebar__footer {
   margin-top: auto;
   padding: 12px;
@@ -1700,6 +1745,9 @@ html, body {
   .app-shell { display: flex; flex-direction: column; }
   .sidebar { flex: none; padding: 6px 10px; overflow-x: auto; }
   .sidebar__brand, .sidebar__footer, .nav-divider { display: none; }
+  .update-panel { margin: 4px 6px 0; justify-content: flex-start; gap: 6px 12px; }
+  #updateMessage, #btnInstallUpdate { flex-basis: auto; }
+  #btnInstallUpdate { padding: 4px 10px; }
   .nav-list, .nav-group, .nav-children {
     display: flex; flex-direction: row; gap: 5px; margin: 0; padding: 0; border: 0; width: max-content;
   }

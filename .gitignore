@@ -12,6 +12,8 @@ inbox/
 kb/
 drafts/
 workspace-out/
+.workbench-updates/
+/.release-files.json
 *.db
 *.db-shm
 *.db-wal

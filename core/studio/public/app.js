@@ -49,10 +49,97 @@ async function api(url, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `请求失败 (${res.status})`);
+    err.httpStatus = res.status;
     err.code = data.code;
     throw err;
   }
   return data;
+}
+
+/* Studio checks GitHub in the background. Only a confirmed click starts an install. */
+let updateStatus = {};
+let updatePoll;
+const draftSettings = new Set();
+
+function renderUpdate(status) {
+  updateStatus = status;
+  const { state, currentVersion, latestVersion, mode, message } = status;
+  const git = mode === 'git';
+  const ready = state === 'available' && latestVersion;
+  const installing = state === 'updating';
+  const done = state === 'updated';
+  const progress = $('updateProgress');
+  $('updatePanel').dataset.state = state;
+  if (currentVersion) $('updateVersion').textContent = `v${currentVersion} · ${git ? 'Git' : 'ZIP'}`;
+  $('btnCheckUpdate').disabled = state === 'checking' || installing || done;
+  $('btnCheckUpdate').textContent = state === 'checking' ? '检查中…' : '检查更新';
+  $('btnInstallUpdate').hidden = !ready || git;
+  if (ready) $('btnInstallUpdate').textContent = `更新到 v${latestVersion}`;
+  let note = '';
+  if (state === 'current') note = message || '已是最新版本。';
+  if (state === 'error') note = message || '暂时无法检查更新，请稍后重试。';
+  if (ready && git) note = `发现 v${latestVersion}。请关闭工作台，双击「一键更新工作台.bat」。`;
+  $('updateMessage').textContent = note;
+  $('updateMessage').hidden = !note;
+  if (installing || done) {
+    $('updateTitle').textContent = done ? `已更新到 v${latestVersion || currentVersion}` : '正在更新工作台';
+    $('updateDetail').textContent = done
+      ? '请关闭原来的工作台启动窗口，然后双击「工作台.bat」使用新版。'
+      : `${message || '正在准备更新。'} 请保持工作台和启动窗口打开。`;
+    $('updateMeter').hidden = done;
+    $('btnRetryStatus').hidden = true;
+    if (!progress.open) progress.showModal();
+  } else if (progress.open) {
+    progress.close();
+    if (state === 'error') showToast(note, 'err');
+  }
+}
+
+async function requestUpdate(action = 'status') {
+  clearTimeout(updatePoll);
+  const version = updateStatus.latestVersion;
+  if (action === 'install') renderUpdate({ ...updateStatus, state: 'updating', message: '' });
+  $('btnCheckUpdate').disabled = true;
+  $('btnRetryStatus').disabled = true;
+  $('btnInstallUpdate').disabled = true;
+  try {
+    const options = action === 'status' ? {} : {
+      method: 'POST', body: JSON.stringify(action === 'install' ? { version } : {}),
+    };
+    const status = await api('/api/update/' + action, options);
+    renderUpdate(status);
+    if (status.state === 'checking' || status.state === 'updating') {
+      updatePoll = setTimeout(() => requestUpdate(), 1000);
+    }
+  } catch (err) {
+    // A lost response does not mean the installer stopped. Never re-send the install.
+    if ($('updateProgress').open && !(action === 'install' && err.httpStatus)) {
+      $('updateTitle').textContent = '暂时无法确认更新进度';
+      $('updateDetail').textContent = '请保持启动窗口打开，稍后重新查询。';
+      $('updateMeter').hidden = true;
+      $('btnRetryStatus').hidden = false;
+    } else {
+      renderUpdate({ ...updateStatus, state: 'error', message: err.message });
+    }
+  } finally {
+    $('btnRetryStatus').disabled = false;
+    $('btnInstallUpdate').disabled = false;
+  }
+}
+
+function confirmUpdate() {
+  if (updateStatus.state !== 'available' || updateStatus.mode !== 'zip') return;
+  if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
+  if (editedFields.size && editorSource === productQueryString()) {
+    return showToast('请先保存「素材与文案」中的修改。', 'err');
+  }
+  if (draftSettings.size) return showToast(`请先保存修改的${[...draftSettings].join('、')}。`, 'err');
+  if (['cloneNewId', 'cloneNewName', 'cloneNewTagline'].some(id => $(id).value.trim())) {
+    return showToast('请先完成新模板的创建，或清空新模板草稿。', 'err');
+  }
+  if (window.confirm(
+    `下载并安装 v${updateStatus.latestVersion}？\n\n更新前会自动备份程序，保留产品资料、本机配置和自定义模板。请先保存其他窗口中的修改，关闭其他工作台及 MCP 进程。更新完成后需要重新启动工作台。`
+  )) requestUpdate('install');
 }
 
 function getWfDef(wfId) {
@@ -1111,6 +1198,7 @@ function renderExportAreaFromState() {
 }
 
 function renderStepEditorPanel() {
+  draftSettings.delete('工作流步骤');
   const wfId = appState.editorWorkflowId;
   const wf = getWfDef(wfId);
   const templates = getWfTemplates(wfId);
@@ -1185,6 +1273,7 @@ function renderWorkflowEditor() {
     .join('');
 
   const ai = appState.serverState.config?.ai || {};
+  draftSettings.delete('AI 接口配置');
   $('aiTextProvider').value = ai.text?.provider || 'openai-compatible';
   $('aiTextBaseUrl').value = ai.text?.baseUrl || '';
   $('aiTextModel').value = ai.text?.model || '';
@@ -1209,6 +1298,7 @@ async function loadSelectedConfigFile() {
   try {
     const data = await api(`/api/config-file?path=${encodeURIComponent(filePath)}`);
     $('fileEditorTextarea').value = data.content;
+    draftSettings.delete('工作流或模板文件');
   } catch (err) {
     showToast(`读取失败: ${err.message}`, 'err');
   }
@@ -1218,6 +1308,7 @@ async function loadKbYamlFile() {
   try {
     const data = await api('/api/config-file?path=workflows%2Fkb-manager%2Fworkflow.yaml');
     $('kbYamlTextarea').value = data.content;
+    draftSettings.delete('知识库配置');
   } catch {
     // Ignore if missing
   }
@@ -1269,6 +1360,17 @@ async function loadState(preservePreview = false) {
 }
 
 function bindEvents() {
+  $('btnCheckUpdate').addEventListener('click', () => requestUpdate('check'));
+  $('btnInstallUpdate').addEventListener('click', confirmUpdate);
+  $('btnRetryStatus').addEventListener('click', () => requestUpdate());
+  $('updateProgress').addEventListener('cancel', event => event.preventDefault());
+  document.addEventListener('input', ({ target }) => {
+    if (target.matches('#subDirPatternInput, #defaultTplSelect, [data-step-id]')) draftSettings.add('工作流步骤');
+    if (target.id === 'fileEditorTextarea') draftSettings.add('工作流或模板文件');
+    if (target.id === 'kbYamlTextarea') draftSettings.add('知识库配置');
+    if (target.matches('#view-settings [id^="ai"]')) draftSettings.add('AI 接口配置');
+  });
+
   // Folder Picker Modal bindings
   $('fpClose').addEventListener('click', () => closeFolderPicker(null));
   $('fpCancelBtn').addEventListener('click', () => closeFolderPicker(null));
@@ -1801,6 +1903,7 @@ function bindEvents() {
           content: $('kbYamlTextarea').value,
         }),
       });
+      draftSettings.delete('知识库配置');
       showToast('已保存知识库配置文件 (kb-manager/workflow.yaml)', 'ok');
     } catch (err) {
       showToast(`保存失败: ${err.message}`, 'err');
@@ -1901,4 +2004,5 @@ function bindEvents() {
 }
 
 bindEvents();
+requestUpdate();
 loadState().catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));

@@ -1,0 +1,195 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { compareVersions } from './update-source.mjs';
+import { installedVersion, localPath, manifestName, sha256, verifyPackage } from './update-package.mjs';
+
+const exec = promisify(execFile);
+const history = '.workbench-updates';
+const editable = /^(?:products\/|packs\/|workflows\/(?:.*\/templates\/|.*\.(?:css|ya?ml|json)$))/;
+// v2.1 had no manifest. Upgrade only the three unchanged, superseded demo texts.
+// Editable templates and rules were identical in 2.1, 2.2 and 2.3.
+const legacyDemo = {
+  'products/studio-demo/spec.yaml': '087ac2254a7b7369b035eeb568e8fd3f14679dc16c7d410c5a3fb130ce3a51ba',
+  'products/studio-demo/tables/series-models.csv': '4098c6a964696ed179a1f0729959d6791ab8cae5ca07d41dc96c6e1d2f9ccab3',
+  'products/studio-demo/tables/specs.csv': '6e9d5956da192e2de7a46071124503821d6c29a872ac0e71074a3c33805685ab',
+};
+
+function planChanges(root, files, version) {
+  const manifest = localPath(root, manifestName);
+  const original = fs.existsSync(manifest) ? JSON.parse(fs.readFileSync(manifest, 'utf8')).files : {};
+  const changes = [];
+  const preserved = [];
+  for (const [name, bytes] of files) {
+    const target = localPath(root, name);
+    const exists = fs.existsSync(target);
+    const previous = exists ? fs.readFileSync(target) : null;
+    if (previous?.equals(bytes)) continue;
+    if (exists && editable.test(name)) {
+      const stock = original[name] === sha256(previous) ||
+        (version === '2.1.0' && legacyDemo[name] === sha256(previous.toString().replaceAll('\r\n', '\n')));
+      if (!stock) {
+        preserved.push(name);
+        continue;
+      }
+    }
+    changes.push({ name, bytes, previous });
+  }
+  // Write the installed version last.
+  changes.sort((a, b) => Number(a.name === 'package.json') - Number(b.name === 'package.json'));
+  return { changes, preserved };
+}
+
+function needsDependencies(root, files) {
+  const lock = JSON.parse(files.get('package-lock.json'));
+  const old = localPath(root, 'package-lock.json');
+  if (!fs.existsSync(old)) return true;
+  const previous = JSON.parse(fs.readFileSync(old, 'utf8'));
+  const modules = packages => Object.entries(packages).filter(([name]) => name);
+  if (JSON.stringify(modules(previous.packages)) !== JSON.stringify(modules(lock.packages))) return true;
+  return Object.entries(lock.packages[''].dependencies).some(([name, version]) => {
+    const pkg = localPath(root, 'node_modules/' + name + '/package.json');
+    return !fs.existsSync(pkg) || JSON.parse(fs.readFileSync(pkg, 'utf8')).version !== version;
+  });
+}
+
+async function prepareDependencies(dir) {
+  const args = ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
+  const win = process.platform === 'win32';
+  try {
+    await exec(win ? 'cmd.exe' : 'npm', win ? ['/d', '/c', 'npm.cmd', ...args] : args,
+      { cwd: dir, timeout: 180_000, windowsHide: true });
+  } catch {
+    throw new Error('新版依赖准备失败，原安装未改动。请检查 npm 和网络后重试。');
+  }
+}
+
+async function selfCheck(root) {
+  const options = { cwd: root, windowsHide: true, timeout: 45_000 };
+  try {
+    await exec(process.execPath, ['core/doctor.mjs'], options);
+    await exec(process.execPath, ['--check', 'core/studio/public/app.js'], options);
+    await exec(process.execPath, ['--input-type=module', '-e',
+      "import {createStudioServer} from './core/studio/server.mjs'; createStudioServer()"], options);
+  } catch {
+    throw new Error('新版自检失败。请检查本机环境与工作流配置。');
+  }
+}
+
+function writeNew(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data, { flag: 'wx' });
+}
+
+async function apply(root, files, version, currentVersion, dir, progress) {
+  const backup = path.join(dir, 'backup');
+  const stage = path.join(dir, 'stage');
+  const { changes, preserved } = planChanges(root, files, currentVersion);
+  const swap = needsDependencies(root, files);
+  const modules = localPath(root, 'node_modules', true);
+  const journal = {
+    from: currentVersion, to: version, preserved, dependenciesChanged: swap,
+    added: changes.filter(entry => !entry.previous).map(entry => entry.name),
+    replaced: changes.filter(entry => entry.previous).map(entry => entry.name),
+  };
+  progress('正在备份将要替换的文件…');
+  for (const { name, previous, bytes } of changes) {
+    if (previous) writeNew(path.join(backup, name), previous);
+    writeNew(path.join(stage, name), bytes);
+  }
+  const record = path.join(dir, 'changes.json');
+  writeNew(record, JSON.stringify(journal, null, 2));
+  if (swap) {
+    progress('正在单独准备新版依赖…');
+    for (const name of ['package.json', 'package-lock.json']) {
+      if (!fs.existsSync(path.join(stage, name))) writeNew(path.join(stage, name), files.get(name));
+    }
+    await prepareDependencies(stage);
+  }
+
+  const undo = [];
+  try {
+    progress('正在安装新版，请勿关闭启动窗口…');
+    // Keep the swap synchronous. All replacement files and backups are on the same volume.
+    if (swap) {
+      if (fs.existsSync(modules)) {
+        const old = path.join(backup, 'node_modules');
+        fs.renameSync(modules, old);
+        undo.push(() => fs.renameSync(old, modules));
+      }
+      const fresh = path.join(stage, 'node_modules');
+      fs.renameSync(fresh, modules);
+      undo.push(() => fs.renameSync(modules, fresh));
+    }
+    for (const { name, previous, bytes } of changes) {
+      const target = localPath(root, name);
+      if (previous ? !fs.readFileSync(target).equals(previous) : fs.existsSync(target)) {
+        throw new Error('安装期间文件发生变化，请停止其他操作后重试。');
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const fresh = path.join(stage, name);
+      fs.renameSync(fresh, target);
+      undo.push(() => {
+        if (!fs.readFileSync(localPath(root, name)).equals(bytes)) {
+          throw new Error('文件已被其他程序改动，已停止覆盖。');
+        }
+        if (previous) {
+          fs.copyFileSync(path.join(backup, name), fresh, fs.constants.COPYFILE_EXCL);
+          fs.renameSync(fresh, target);
+        } else fs.renameSync(target, fresh);
+      });
+    }
+    progress('正在检查依赖、工作流和启动入口…');
+    await selfCheck(root);
+    writeNew(path.join(dir, 'installed'), version);
+    return { version, backup: dir, preserved };
+  } catch (err) {
+    let failed = false;
+    for (const restore of undo.reverse()) {
+      try { restore(); } catch { failed = true; }
+    }
+    if (failed) {
+      throw Object.assign(new Error('自动回滚未完成。请停止使用工作台，按 .workbench-updates 中的 changes.json 和 backup 恢复。'),
+        { recoveryRequired: true });
+    }
+    throw new Error((err.code ? '文件被占用或不可写。' : err.message) + ' 已回滚到 v' + currentVersion + '。');
+  }
+}
+
+export function updatePending(root) {
+  return fs.existsSync(path.join(root, history, 'updating.lock'));
+}
+
+export async function installPackage({ rootDir, files, version, currentVersion, progress = () => {} }) {
+  const root = fs.realpathSync(rootDir);
+  if (fs.existsSync(path.join(root, '.git'))) throw new Error('Git 克隆版请使用一键更新工作台.bat。');
+  if (installedVersion(root) !== currentVersion || compareVersions(version, currentVersion) <= 0) {
+    throw new Error('安装版本已变化或无需升级，请重新打开工作台。');
+  }
+  verifyPackage(files, version);
+  const base = localPath(root, history, true);
+  fs.mkdirSync(base, { recursive: true });
+  const lock = path.join(base, 'updating.lock');
+  try {
+    writeNew(lock, String(process.pid));
+  } catch (err) {
+    if (err.code === 'EEXIST') throw new Error('已有更新任务，或上次更新意外中断。请查看 README 中的恢复说明。');
+    throw err;
+  }
+  let dir;
+  let recoveryRequired = false;
+  try {
+    dir = fs.mkdtempSync(path.join(base, 'v' + currentVersion + '-' + Date.now() + '-'));
+    return await apply(root, files, version, currentVersion, dir, progress);
+  } catch (err) {
+    recoveryRequired = err.recoveryRequired;
+    throw err;
+  } finally {
+    // Only temporary files in this transaction. Keep backup and changes.json.
+    if (!recoveryRequired) {
+      if (dir) try { fs.rmSync(path.join(dir, 'stage'), { recursive: true, force: true }); } catch {}
+      fs.unlinkSync(lock);
+    }
+  }
+}

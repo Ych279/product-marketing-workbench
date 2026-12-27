@@ -1,36 +1,36 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo ========================================================
-echo   产品营销工作台 — 从 GitHub 拉取最新功能更新
-echo ========================================================
-echo.
-git status -s
-echo.
-echo [1/3] 正在执行 git pull --ff-only 拉取最新代码...
-git pull --ff-only
-if %ERRORLEVEL% NEQ 0 (
-  echo.
-  echo [提示] 拉取未成功，请检查是否已绑定 GitHub 远程仓库或本地存在未提交修改。
+echo 请先保存工作，关闭工作台启动窗口和 MCP 进程，再继续更新。
+pause
+if exist ".git" goto :git
+(
+  node core\update.mjs
+  if errorlevel 1 (
+    pause
+    exit /b 1
+  )
+  pause
+  exit /b 0
+)
+
+:git
+git diff --quiet HEAD --
+if errorlevel 1 (
+  echo 请先保存 Git 中未提交的更改，包括自定义模板与配置，再更新。
   pause
   exit /b 1
 )
-
-echo.
-echo [2/3] 同步锁定版本的依赖...
-call npm.cmd ci --ignore-scripts --no-audit --no-fund
-if errorlevel 1 goto :failed
-
-echo.
-echo [3/3] 执行环境自检...
-node core\doctor.mjs
-if errorlevel 1 goto :failed
-echo.
-echo ✅ 工作台已更新至最新版本！
-pause
-exit /b 0
-
-:failed
-echo 更新未完成，请检查上方错误。
-pause
-exit /b 1
+(
+  git pull --ff-only
+  if not errorlevel 1 call npm.cmd ci --ignore-scripts --no-audit --no-fund
+  if not errorlevel 1 node core\doctor.mjs
+  if errorlevel 1 (
+    echo 更新未完成，请检查上方错误。
+    pause
+    exit /b 1
+  )
+  echo 更新完成，请重新启动工作台。
+  pause
+  exit /b 0
+)

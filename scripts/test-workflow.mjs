@@ -51,7 +51,7 @@ await test('公开示例只包含六个文件，其他产品、私密配置与�
   for (const name of demoFiles) assert.equal(privateFile(name), false);
   for (const name of ['products/real/spec.yaml', 'products/studio-demo/images/other.svg',
     'products/studio-demo/tables/other.csv', 'workbench.config.json', '.env.local',
-    'workspace-out/preview.html', 'inbox/data.txt', 'example.PDF', 'private.JPG', 'table.xlsm', 'table.XLSX']) {
+    'workspace-out/preview.html', '.workbench-updates/backup/app.js', 'inbox/data.txt', 'example.PDF', 'private.JPG', 'table.xlsm', 'table.XLSX']) {
     assert.equal(privateFile(name), true, name);
   }
 });

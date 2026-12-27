@@ -68,7 +68,8 @@ product-marketing-workbench/
 ├── 工作台.bat                                 # Windows 双击主入口，仅监听本机 127.0.0.1 并自动打开浏览器
 ├── 工作台-命令行.bat                           # 备选终端交互菜单入口
 ├── 创建桌面快捷方式.bat                         # 一键在当前 Windows 桌面生成「产品营销工作台」快捷方式
-├── 一键更新工作台.bat                           # Git 克隆版快进更新、npm.cmd ci 同步依赖、自检
+├── 一键更新工作台.bat                           # ZIP 正式包在线升级，Git 克隆版快进更新
+├── 升级旧版.bat                               # 从新版 Windows ZIP 中选择旧安装目录，就地升级
 ├── 生成彩页.bat                               # 详情彩页快捷入口（内部同样遵守未选路径弹窗强校验）
 ├── package.json                              # 依赖: js-yaml, playwright-core (ESM)
 ├── core/
@@ -80,6 +81,8 @@ product-marketing-workbench/
 │   ├── browser.mjs                           # 本机 Chrome / Edge 自动探测
 │   ├── doctor.mjs                            # 跨电脑环境自检 + 开源防泄密检查
 │   ├── release-check.mjs                     # 产品白名单、忽略规则与 Git 索引检查
+│   ├── update.mjs                            # ZIP 更新状态和命令行入口，界面点击确认后才下载安装
+│   ├── update-{source,archive,package,install}.mjs # GitHub 获取、归档校验、发布清单、备份和回滚
 │   ├── interactive.mjs                       # 备选终端交互菜单逻辑
 │   ├── mcp/server.mjs                        # ✅ 零依赖标准 MCP Server（stdio JSON-RPC，暴露 7 个工作台工具）
 │   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（零额外依赖，node:http）
@@ -156,3 +159,4 @@ node scripts/test-workflow.mjs
 2. 任何写入输出文件的步骤必须调用 `core/config.mjs -> requireOutputRoot()`，不得绕过「未选择路径则不工作」的红线。
 3. 新增工作流只需在 `workflows/<id>/` 新增 `workflow.yaml` + `steps.mjs` 并在 `workflows/registry.json` 注册；新增彩页模板只需在 `workflows/pdp-generator/templates/` 新增目录并登记进 `templates/registry.json`。
 4. 修改任何代码、模板或样式后，必跑 `node scripts/test-workflow.mjs` 和 `node core/doctor.mjs`，并实跑生成样例图片且人工看图验收。
+5. 发布 Windows 版前运行 `npm.cmd run verify`。提交后用 `node scripts/package-release.mjs --out-root "<指定的发布目录>"` 从已审核的 HEAD 打包并验证，保留内置 `.release-files.json`。发布资产名使用 `product-marketing-workbench-版本号-windows.zip`。严禁上传 `.workbench-updates/` 备份。

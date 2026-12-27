@@ -12,6 +12,7 @@ import {
   saveWorkbenchConfig,
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
+import { createUpdater } from '../update.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
 import {
@@ -656,12 +657,17 @@ function getDoctorSummary(rootDir) {
   };
 }
 
-export function createStudioServer({ rootDir = path.resolve(import.meta.dirname, '..', '..') } = {}) {
+export function createStudioServer({
+  rootDir = path.resolve(import.meta.dirname, '..', '..'), autoCheck = false, fetchImpl,
+} = {}) {
   const publicDir = path.join(import.meta.dirname, 'public');
   const recentExports = [];
   const previewAssets = new Map();
+  const updater = createUpdater(rootDir, { fetchImpl });
+  let activeWrites = 0;
 
   const server = http.createServer(async (req, res) => {
+    let writing = false;
     try {
       const host = req.headers.host;
       const port = req.socket.localPort;
@@ -678,6 +684,24 @@ export function createStudioServer({ rootDir = path.resolve(import.meta.dirname,
       res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'");
       const url = new URL(req.url || '/', `http://${STUDIO_HOST}`);
       const pathname = url.pathname;
+
+      if (req.method === 'GET' && pathname === '/api/update/status') {
+        return sendJson(res, 200, updater.status());
+      }
+      if (req.method === 'POST' && pathname === '/api/update/check') {
+        await readJsonBody(req, 1024);
+        return sendJson(res, 200, updater.check());
+      }
+      if (req.method === 'POST' && pathname === '/api/update/install') {
+        const body = await readJsonBody(req, 1024);
+        if (activeWrites) return sendJson(res, 409, { error: '请等待保存或导出完成再更新。' });
+        return sendJson(res, 202, updater.install(body?.version));
+      }
+      if (req.method === 'POST') {
+        if (updater.locked()) return sendJson(res, 409, { error: '工作台正在升级或需要恢复，请查看更新提示后重启。' });
+        writing = true;
+        activeWrites++;
+      }
 
       // ---------- API: Workbench State ----------
       if (req.method === 'GET' && pathname === '/api/state') {
@@ -1312,17 +1336,20 @@ export function createStudioServer({ rootDir = path.resolve(import.meta.dirname,
       sendText(res, 404, 'Not Found');
     } catch (err) {
       sendJson(res, err.status || 500, { ok: false, error: err.message });
+    } finally {
+      if (writing) activeWrites--;
     }
   });
 
+  if (autoCheck) server.once('listening', updater.check);
   return server;
 }
 
-export async function startStudioServer({ rootDir, port = 3210, openBrowser = false } = {}) {
+export async function startStudioServer({ rootDir, port = 3210, openBrowser = false, autoCheck = false, fetchImpl } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('端口必须是 0 到 65535 之间的整数');
   }
-  const server = createStudioServer({ rootDir });
+  const server = createStudioServer({ rootDir, autoCheck, fetchImpl });
 
   // Adjacent Windows ports may belong to a reserved range. Let the OS choose.
   try {
@@ -1354,12 +1381,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       options: {
         port: { type: 'string', default: '3210' },
         open: { type: 'boolean', default: false },
+        'no-update-check': { type: 'boolean', default: false },
       },
     });
-    await startStudioServer({ port: Number(values.port), openBrowser: values.open });
+    await startStudioServer({ port: Number(values.port), openBrowser: values.open, autoCheck: !values['no-update-check'] });
   } catch (err) {
     if (err.code?.startsWith('ERR_PARSE_ARGS')) {
-      console.error('工作台仅限本机访问。支持的启动参数为 --port <端口> 和 --open。');
+      console.error('工作台仅限本机访问。支持的启动参数为 --port <端口>、--open 和 --no-update-check。');
     } else {
       console.error('❌ 启动工作台 UI 失败:', err.message);
     }

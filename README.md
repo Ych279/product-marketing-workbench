@@ -2,7 +2,7 @@
 
 把一份产品资料排成客户彩页和电商详情页。在 Windows 本机上传图片和 Excel / CSV 表格，编辑文案、切换模板并检查素材，再导出完整长图和分段图。
 
-**[下载 Windows 版 v2.2.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.2.0/product-marketing-workbench-2.2.0-windows.zip)** · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
+**[下载 Windows 版 v2.3.0](https://github.com/Ych279/product-marketing-workbench/releases/download/v2.3.0/product-marketing-workbench-2.3.0-windows.zip)** · [旧版如何更新](#已下载的工作台如何更新) · [更新说明](CHANGELOG.md) · [示例资料](products/studio-demo) · [Apache-2.0](LICENSE)
 
 <p align="center">
   <img src="products/studio-demo/images/pair.svg" width="630" alt="DEMO-001 桌面音箱示例，琥珀色与石墨灰搭配的原创矢量示意图">
@@ -18,6 +18,28 @@
 5. 在「导出」中检查成品。关闭启动窗口或按 `Ctrl+C` 可停止服务。
 
 工作台只监听 `127.0.0.1`。每台电脑各自下载或克隆，单独选择资料和输出目录。GitHub 用于分发代码，产品资料和导出历史不会通过仓库自动同步。
+
+## 已下载的工作台如何更新
+
+**v2.1 / v2.2 ZIP 用户只需手动升级一次。** 无需安装 Git，也无需搬移产品资料。
+
+1. 保存修改，关闭工作台启动窗口、其他工作台实例和 MCP 进程。
+2. 下载上方 Windows 版 ZIP，完整解压到一个**单独的新文件夹**。不要直接覆盖原目录，也不要用 GitHub 的 Source code 压缩包。
+3. 双击新文件夹里的 `升级旧版.bat`，在弹窗中选中**原来存放 `工作台.bat` 的文件夹**。程序会校验新包、备份将被替换的文件，并在原目录安装。依赖齐全且版本相同时无需再次下载。
+4. 看到升级成功后，从**原目录**双击 `工作台.bat`。左侧应显示 `v2.3.0 · ZIP`，原有桌面快捷方式仍指向这里。
+
+**v2.3 及以后 ZIP 版**启动时在后台向 GitHub 查询最新正式版，无需账号。发现新版后，先保存修改并关闭其他工作台和 MCP 进程，再点左侧「更新到 v…」并确认。安装时保留当前启动窗口，完成后关闭并重新打开 `工作台.bat`。也可关闭工作台后双击 `一键更新工作台.bat`。
+
+检查更新只请求公开发布信息，不发送产品资料、配置和密钥。断网仍可使用已安装好依赖的工作台。若想跳过启动检查，可运行 `node core/studio/server.mjs --open --no-update-check`，以后手动点「检查更新」。
+
+### 资料保护与恢复
+
+- 在线安装会核对官方 Windows 包的大小、GitHub 提供的 SHA-256 和包内文件清单。旧版升级入口只读取新包清单内的发布文件。
+- 个人产品、图片、导出目录、`workbench.config.json`、自建模板以及改过的模板、注册表、工作流配置和行业规则留在原处。未修改的内置演示会随版本更新。直接修改过的程序代码会被替换，开发者请先另存改动。
+- ZIP 更新把受影响的原文件存到原目录的 `.workbench-updates/<升级记录>/backup/`。安装或自检报错时自动回滚。这个备份只保存需要替换的文件，请另行备份个人资料。
+- 遇到断电、强制关闭或回滚未完成，请先确认所有工作台及更新进程都已退出，保留整个原目录副本。查看最新记录中的 `changes.json`，按 `replaced` 从 `backup/` 恢复同名文件，核对并移走 `added` 中的新文件。如有旧依赖备份，恢复 `backup/node_modules/`。确认恢复一致后再移走 `.workbench-updates/updating.lock` 并重新启动。有 `installed` 标记表示自检已通过。
+
+**Git 克隆版**保留 Git 更新方式。先保存并提交或暂存本地更改（`git stash`），关掉工作台。v2.1 / v2.2 首次升级请在项目目录运行 `git pull --ff-only` 后双击 `工作台.bat`。以后可用 `一键更新工作台.bat` 快进更新、同步依赖并自检。Git 版由 Git 管理版本和恢复，界面不会用 ZIP 覆盖仓库。
 
 ## 选择工作流
 
@@ -69,7 +91,7 @@ CSV 需保存为 UTF-8，含英文逗号的字段请加双引号；YAML 中含 `
 - `qa-report.md` 记录质检结果和每张图片的尺寸。重复导出会新建带 `-2`、`-3` 等后缀的目录，保留先前版本。
 - 「导出」按工作流展示本次启动期间的记录，服务最多保留最近 30 次。重启后仍可从磁盘打开已保存的文件。
 
-## 命令行与更新
+## 命令行
 
 使用 Git 的用户可以在 PowerShell 中运行以下命令。
 
@@ -101,8 +123,6 @@ if ($dest.Trim()) {
 ```
 
 如果没有指定 `--out-root`，出图命令会查找本机保存的输出目录。两者均为空时退出码为 `2`。找不到浏览器时可将环境变量 `BROWSER_PATH` 指向本机 Chrome 或 Edge 可执行文件。
-
-Git 克隆版可双击 `一键更新工作台.bat` 执行快进更新、同步依赖和自检。ZIP 用户请将 [新版本](https://github.com/Ych279/product-marketing-workbench/releases/latest) 解压到新目录，保留原资料和自定义模板，核对设置后再迁移。
 
 ## 自定义与数据边界
 

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 
 const requiredRules = [
   'workbench.config.json', '.env', '.env.*', 'data/', 'inbox/', 'kb/', 'drafts/', 'workspace-out/',
-  '*.db', 'published-log.csv', '/products/*', 'products/*/output*/', '/products/studio-demo/*',
+  '.workbench-updates/', '*.db', 'published-log.csv', '/products/*', 'products/*/output*/', '/products/studio-demo/*',
   '/products/studio-demo/images/*', '/products/studio-demo/tables/*', '*.xlsx', '*.xlsm',
 ];
 
@@ -22,7 +22,7 @@ export function missingIgnoreRules(root) {
 export function privateFile(file) {
   return (/^products\//i.test(file) && !demoFiles.includes(file)) ||
     /(^|\/)(workbench\.config\.json|\.env(\..*)?|\.npmrc|published-log\.csv)$/i.test(file) ||
-    /(^|\/)(workspace-out|data|inbox|kb|drafts|node_modules)\//i.test(file) ||
+    /(^|\/)(workspace-out|\.workbench-updates|data|inbox|kb|drafts|node_modules)\//i.test(file) ||
     /\.(?:pdf|jpg|jpeg|png|webp|heic|avif|bmp|gif|docx?|xls[xmb]?|zip|db|sqlite\d*|pem|key|pfx)$/i.test(file);
 }
 

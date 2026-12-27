@@ -15,7 +15,7 @@
         <div class="brand-logo">W</div>
         <div>
           <div class="brand-title">产品营销工作台</div>
-          <div class="brand-sub">Local Studio · v2.2</div>
+          <div class="brand-sub">Local Studio</div>
         </div>
       </div>
 
@@ -66,6 +66,13 @@
           </button>
         </div>
       </nav>
+
+      <section class="update-panel" id="updatePanel" aria-label="工作台更新">
+        <span id="updateVersion">工作台版本</span>
+        <button id="btnCheckUpdate" type="button" disabled>检查更新</button>
+        <span id="updateMessage" role="status" hidden></span>
+        <button id="btnInstallUpdate" type="button" hidden>立即更新</button>
+      </section>
 
       <div class="sidebar__footer" id="doctorCard">
         <div class="doc-title">本机环境与开源安全</div>
@@ -797,6 +804,13 @@
       </div>
     </div>
   </div>
+
+  <dialog id="updateProgress" class="modal-card" aria-labelledby="updateTitle" aria-describedby="updateDetail">
+    <h3 id="updateTitle">正在更新工作台</h3>
+    <progress id="updateMeter" aria-label="更新进度"></progress>
+    <p id="updateDetail" role="status"></p>
+    <button type="button" id="btnRetryStatus" class="btn btn--outline btn--sm" hidden>重新查询进度</button>
+  </dialog>
 
   <!-- Toast -->
   <div class="toast" id="toast" hidden></div>
