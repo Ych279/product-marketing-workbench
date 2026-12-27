@@ -3,11 +3,18 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { saveWorkbenchConfig } from './config.mjs';
 
-function buildWindowsPickerScript({ title = '请选择文件夹', initialDir = '' } = {}) {
-  const safeTitle = String(title).replace(/'/g, "''");
-  const safeInit = initialDir && fs.existsSync(initialDir) ? String(initialDir).replace(/'/g, "''") : '';
-
-  return [
+function windowsPicker({ title = '请选择文件夹', initialDir = '' } = {}) {
+  // Desktop launches with a user workspace as CWD. Resolve the system binary
+  // explicitly, and pass user text as data rather than interpolating it into PS.
+  const win = process.env.SystemRoot;
+  if (!win || !path.isAbsolute(win)) throw new Error('无法定位 Windows 系统目录。');
+  const exe = path.join(win, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const options = {
+    encoding: 'utf8', cwd: path.dirname(exe), windowsHide: true,
+    env: { ...process.env, PMW_DIALOG_TITLE: String(title),
+      PMW_DIALOG_FOLDER: initialDir && fs.existsSync(initialDir) ? path.resolve(initialDir) : '' },
+  };
+  const script = [
     '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
     'Add-Type -AssemblyName System.Windows.Forms',
     `Add-Type -Name Win32Fg -Namespace Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);'`,
@@ -22,18 +29,17 @@ function buildWindowsPickerScript({ title = '请选择文件夹', initialDir = '
     '$owner.Activate()',
     '[Native.Win32Fg]::SetForegroundWindow($owner.Handle) | Out-Null',
     '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog',
-    `$dialog.Description = '${safeTitle}'`,
+    '$dialog.Description = $env:PMW_DIALOG_TITLE',
     'if ($dialog.PSObject.Properties["UseDescriptionForTitle"]) { $dialog.UseDescriptionForTitle = $true }',
     'if ($dialog.PSObject.Properties["AutoUpgradeEnabled"]) { $dialog.AutoUpgradeEnabled = $true }',
     '$dialog.ShowNewFolderButton = $true',
-    safeInit ? `$dialog.SelectedPath = '${safeInit}'` : '',
+    'if ($env:PMW_DIALOG_FOLDER) { $dialog.SelectedPath = $env:PMW_DIALOG_FOLDER }',
     '$result = $dialog.ShowDialog($owner)',
     '$owner.Close()',
     '$owner.Dispose()',
     'if ($result -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }',
-  ]
-    .filter(Boolean)
-    .join('; ');
+  ].join('; ');
+  return { exe, args: ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-Command', script], options };
 }
 
 /**
@@ -44,12 +50,8 @@ export function pickFolderDialog(opts = {}) {
     throw new Error('图形弹窗选目录仅支持 Windows；其他系统请通过 --out-root "<目录>" 或编辑 workbench.config.json 配置。');
   }
 
-  const psScript = buildWindowsPickerScript(opts);
-  const output = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-Command', psScript],
-    { encoding: 'utf8' }
-  ).trim();
+  const { exe, args, options } = windowsPicker(opts);
+  const output = execFileSync(exe, args, options).trim();
 
   return output || null;
 }
@@ -62,17 +64,12 @@ export function pickFolderDialogAsync(opts = {}) {
     return Promise.reject(new Error('系统原生选目录弹窗仅支持 Windows'));
   }
 
-  const psScript = buildWindowsPickerScript(opts);
   return new Promise((resolve, reject) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-Command', psScript],
-      { encoding: 'utf8' },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve((stdout || '').trim() || null);
-      }
-    );
+    const { exe, args, options } = windowsPicker(opts);
+    execFile(exe, args, options, (err, stdout) => {
+      if (err) return reject(err);
+      resolve((stdout || '').trim() || null);
+    });
   });
 }
 

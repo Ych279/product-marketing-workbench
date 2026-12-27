@@ -93,7 +93,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       <div class="ts-layout">
         <section class="card ts-panel" id="tsProducts" aria-label="选择产品">
           <div class="ts-line"><h3>选择产品</h3><button class="link-btn" id="tableBatch">按清单勾选</button></div>
-          <input class="input" type="search" id="tableSearch" aria-label="搜索产品" placeholder="搜索产品或分类" />
+          <input class="input" type="search" id="tableSearch" aria-label="搜索产品" placeholder="搜索产品、分类或已选参数" />
           <div class="ts-line">
             <select class="input" id="tableScope" aria-label="批量勾选范围">
               <option value="matches">搜索结果</option><option value="all">全部产品</option>
@@ -543,7 +543,13 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   // Compute group membership across the whole search result. Limit DOM nodes to one page.
   function renderTree() {
     const query = val('tableSearch').toLowerCase();
-    const rows = query ? lookup.filter(item => item.key.includes(query)) : lookup;
+    let rows = lookup;
+    if (query) {
+      const resolve = memoryColumns();
+      const extra = columns.filter(id => resolve(label(id)).id === id);
+      rows = lookup.filter(item => item.key.includes(query) ||
+        extra.some(id => String(item.row.cells[id] ?? '').toLowerCase().includes(query)));
+    }
     matching = rows.map(item => item.row.id);
     const rootNode = { children: new Map(), leaves: [] };
     branches = [];
@@ -799,6 +805,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   }
 
   function renderColumns() {
+    if (val('tableSearch')) renderTree();
     const order = colView === 'order';
     outsideColumns = new Set();
     for (const el of all('[data-ts-cols]')) el.setAttribute('aria-pressed', el.dataset.tsCols === colView);
@@ -1418,5 +1425,110 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     }
   }
 
-  return { sync, canLeave, openKnowledge };
+  // A saved layout is a list of unique field names. Never persist row data,
+  // table tokens, column IDs or permissions, which belong to a single import.
+  const columnKey = text => text.normalize('NFKC').trim().toLowerCase()
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/\s+/g, ' ');
+  const separators = /[,，、;；\r\n]/;
+  function memoryColumns() {
+    const index = new Map();
+    for (const c of table.columns) {
+      const key = columnKey(c.name);
+      index.set(key, index.has(key) ? null : c);
+    }
+    // The table reader disambiguates repeated physical headers as 字段（2）.
+    // Neither occurrence can be identified reliably in a different workbook.
+    for (const key of index.keys()) {
+      const stem = key.replace(/\(\d+\)$/, '').trim();
+      if (stem !== key && index.has(stem)) {
+        index.set(key, null);
+        index.set(stem, null);
+      }
+    }
+    return name => {
+      const key = columnKey(name);
+      if (!index.has(key)) return { issue: '缺失' };
+      const c = index.get(key);
+      if (!c || !key || /^第\s*\d+\s*列$/.test(key)) return { issue: '表头不唯一或不明确' };
+      const privateName = /价|成本|利润|毛利|客户|供应商|采购|邮箱|电话|折扣|密码|密钥|price|cost|supplier|customer|client|margin|password|token|secret/i;
+      if (c.sensitive || c.id === 'sourceSheet' || ['internal','secret'].includes(access[c.id]) ||
+          privateName.test(key.replace(/[\s_-]/g, '')) || !allowed(c.id)) return { issue: '受限或未获公开授权' };
+      return { id: c.id };
+    };
+  }
+
+  function assistantContext() {
+    const title = '智能选表';
+    if (!table || busy || modal.open) return { title, suggestions: [],
+      summary: busy ? '选表操作进行中' : modal.open ? '请先完成选表弹窗中的操作' : '请先载入表格或选择知识库参数' };
+    const resolve = memoryColumns();
+    const names = columns.map(label).filter(name => !separators.test(name) && name.length <= 80 && resolve(name).id);
+    const value = names.join('，');
+    const summary = [external() ? '对外提供' : '内部使用', '已选 ' + selection.size + ' 款、' + columns.length + ' 列'];
+    const suggestions = [];
+    if (names.length > 40 || value.length > 600) summary.push('请减少待记忆的字段');
+    else if (value) suggestions.push({ kind: 'columns', label: '常用字段（' + names.length + ' 列）', value });
+    if (names.length < columns.length) summary.push('跳过 ' + (columns.length - names.length) + ' 个不适合记忆的字段');
+    return { title, summary: summary.join(' · '), suggestions };
+  }
+
+  function checkAssistant(needTable = true) {
+    if (busy || modal.open) throw new Error('请先完成当前选表操作。');
+    if (needTable && !table) throw new Error('请先载入表格或从知识库选择公开参数。');
+  }
+
+  function applyAssistantPreference(item) {
+    checkAssistant();
+    if (item?.scope !== 'table' || item.kind !== 'columns' || item.enabled === false ||
+        typeof item.value !== 'string' || item.value.length > 600) throw new Error('请选择可用的选表字段记忆。');
+    const names = item.value.split(separators).map(name => name.trim()).filter(Boolean);
+    if (!names.length || names.length > 40 || names.some(name => name.length > 80)) throw new Error('请核对记忆中的字段，最多 40 项。');
+    const resolve = memoryColumns(), next = [], skipped = [];
+    for (const name of names) {
+      const { id, issue } = resolve(name);
+      if (issue || next.includes(id)) skipped.push(name + '（' + (issue || '重复') + '）');
+      else next.push(id);
+    }
+    const warnings = skipped.length ? '已跳过 ' + skipped.join('、') + '。' : '';
+    if (!next.length) throw new Error('没有可应用的字段。' + warnings);
+    if (comparing() && !next.includes(titleColumn)) throw new Error('对比表需要标题列，请先切换为普通表或调整记忆。' + warnings);
+    if (next.length === columns.length && next.every((id, i) => columns[i] === id)) return '当前已是这组字段。' + warnings;
+    if (!window.confirm(['将当前字段和顺序替换为 ' + next.map(label).join('、') + '。', warnings,
+      '保留产品勾选和本表的列权限。对外提供仍需逐列确认。可撤销本次调整。'].filter(Boolean).join('\n'))) {
+      return '已取消，原来的选表结果未变。';
+    }
+    const previous = selectionState();
+    columns = next;
+    remember(previous);
+    renderColumns();
+    renderPreview();
+    return '已应用 ' + next.length + ' 个字段，产品和列权限未变。' + warnings;
+  }
+
+  function assistantAction(name, arg) {
+    checkAssistant(name !== 'knowledge');
+    if (name === 'knowledge') {
+      openKnowledge();
+      return '请在导入区点击知识库按钮，仅载入已采信、可公开且来源有效的参数。';
+    }
+    if (name === 'review') {
+      if ($('tableReview').disabled) throw new Error('请先勾选要核对的产品或字段。');
+      $('tableReview').click();
+      return '已打开核对窗口，可查看搜索范围外的选中项。';
+    }
+    if (name === 'list') {
+      $('tableBatch').click();
+      return '请粘贴型号清单，核对匹配结果后自行确认。';
+    }
+    if (name === 'filter') {
+      if (typeof arg !== 'string' || !arg.trim() || arg.length > 128) throw new Error('请输入产品或分类关键词，最多 128 字。');
+      $('tableSearch').value = arg.trim();
+      $('tableSearch').oninput();
+      $('tableSearch').scrollIntoView({ block: 'nearest' });
+      return '找到 ' + matching.length + ' 款，已有勾选未变。';
+    }
+    throw new Error('不支持该选表操作。');
+  }
+
+  return { sync, canLeave, openKnowledge, assistantContext, applyAssistantPreference, assistantAction };
 }

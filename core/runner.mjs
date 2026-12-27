@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadWorkflowDefinition, listWorkflows, listWorkflowTemplates } from './registry.mjs';
 import { loadWorkbenchConfig } from './config.mjs';
+import { workflowEntry } from './desktop-workspace.mjs';
 
 export function parseCliArgs(argv) {
   const positional = [];
@@ -32,7 +33,7 @@ export async function runWorkflow({ rootDir, workflowId, options = {} }) {
     throw new Error(`工作流 "${workflowId}" 当前已在配置中停用（可在 workflows/registry.json 或 workflow.yaml 中启用）。`);
   }
 
-  const stepsModulePath = path.join(wf.dir, 'steps.mjs');
+  const stepsModulePath = workflowEntry(rootDir, workflowId, wf);
   if (wf.status !== 'active' || !fs.existsSync(stepsModulePath)) {
     throw new Error(
       `工作流 "${wf.name}" (${workflowId}) 目前处于规划占位状态（status: ${wf.status}），尚未安装执行模块。\n` +

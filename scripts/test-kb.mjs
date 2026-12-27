@@ -58,6 +58,11 @@ async function checkBrowser() {
     page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', dialog => dialog.accept());
     await page.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+    await page.route(url + '/app.js', async route => {
+      // Access the module callbacks only inside this isolated browser fixture.
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()) + '\nglobalThis.testKb = kb;' });
+    });
     page.setDefaultTimeout(8000);
     const ui = s => page.locator(s);
     await page.goto(url);
@@ -128,8 +133,39 @@ async function checkBrowser() {
     await ui('#kbBody').fill('桌面配色可以先看机身颜色。[1]');
     await ui('#kbSave').click();
     await ui('#kbSaveInfo:text("已保存到")').waitFor();
+    await ui('#view-kb:not([aria-busy])').waitFor();
+    const action = (name, term) => page.evaluate(([name, term]) => testKb.assistantAction(name, term), [name, term]);
+    const apply = value => page.evaluate(value => testKb.applyAssistantPreference({ scope: 'kb', kind: 'search', value }), value);
+    await assert.rejects(apply('a b c d e f g h i'), /8 个检索词/);
+    await action('conflicts');
+    assert.equal(await ui('[data-org-filter="conflict"]').getAttribute('aria-pressed'), 'true');
+    await action('products');
+    assert.equal(await ui('[data-org-filter="all"]').getAttribute('aria-pressed'), 'true');
+    await ui('#orgRules').click();
+    await ui('#orgMatch').fill('待核对的型号');
+    await page.evaluate(() => testKb.sync());
+    await assert.rejects(action('conflicts'), /纠错规则尚未保存/);
+    assert.equal(await ui('#orgMatch').inputValue(), '待核对的型号');
+    await ui('#orgMatch').fill('');
+    await page.evaluate(() => {
+      for (const id of ['kbPlanText', 'kbPlanVision', 'kbWriteAI', 'kbReuse']) document.getElementById(id).checked = true;
+      document.getElementById('kbPublicOnly').checked = true;
+    });
+    assert.match(await apply('DEMO-001'), /找到 [1-9].*已保留当前筛选条件/);
+    assert.equal(await ui('#kbQuery').inputValue(), 'DEMO-001');
+    assert.ok(await ui('#kbPublicOnly').isChecked());
+    assert.equal(await ui('#kbPlanText:checked,#kbPlanVision:checked,#kbWriteAI:checked,#kbReuse:checked').count(), 0);
+    assert.deepEqual(await page.evaluate(() => testKb.assistantContext().suggestions.map(item => item.value)), ['DEMO-001']);
+    await ui('#kbQuery').fill('尚未执行的搜索');
+    assert.deepEqual(await page.evaluate(() => testKb.assistantContext().suggestions), []);
+    await action('search', 'DEMO-001');
+    assert.equal(await ui('#kbEvidence .kb-ref').count(), 1);
+    await ui('#kbEditTags').fill('未保存的标记');
+    await assert.rejects(apply('石墨'), /尚未保存/);
+    assert.equal(await ui('#kbEditTags').inputValue(), '未保存的标记');
+    assert.equal(await ui('#kbQuery').inputValue(), 'DEMO-001');
     assert.deepEqual(errors, []);
-    console.log('✓ 本机浏览器通过演示建库、网页 AI 方案回填、范围保留、带出处试写及限制词检查');
+    console.log('✓ 本机浏览器通过建库、助手检索记忆、权限重置、未保存保护、网页 AI 方案回填、带出处试写及限制词检查');
   } finally { await browser.close(); }
 }
 

@@ -117,3 +117,12 @@ function runDoctor() {
 }
 
 runDoctor();
+
+// v2.3–2.7 call this as their last on-disk compatibility check. Schedule
+// the desktop handoff only for an active, confirmed v2 install transaction.
+// Ordinary diagnostics, git, tests and interrupted upgrades never launch it.
+if (process.platform === 'win32' && process.env.PMW_NO_DESKTOP_HANDOFF !== '1' &&
+    fs.existsSync(path.join(rootDir,'.workbench-updates','updating.lock'))) {
+  const { scheduleLegacyHandoff } = await import('./desktop-bridge.mjs');
+  scheduleLegacyHandoff(rootDir);
+}

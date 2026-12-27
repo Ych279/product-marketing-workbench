@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { requireLocalBrowser } from '../core/browser.mjs';
+import { saveWorkbenchConfig } from '../core/config.mjs';
 import { demoFiles } from '../core/release-check.mjs';
 import { startStudioServer } from '../core/studio/server.mjs';
 
@@ -18,6 +19,8 @@ const rootDir = fs.mkdtempSync(path.join(parent, '.workbench-daily-ui-'));
 const outputRoot = path.join(rootDir, '测试输出');
 const kbDir = path.join(rootDir, '测试知识库');
 let browser, server, url, outbound = 0, submissions = 0;
+let allowDraftOnce = false, simulatedDrafts = 0;
+const style = { scope: 'xiaohongshu', kind: 'style', value: '从具体选择写起，多用短句。' };
 const errors = [];
 try {
   for (const file of ['core', 'workflows', 'packs', 'package.json', '.gitignore', 'workbench.config.example.json', ...demoFiles]) {
@@ -25,7 +28,17 @@ try {
   }
   ({ server, url } = await startStudioServer({
     rootDir, port: 0, autoCheck: false,
-    fetchImpl: async () => { outbound++; throw new Error('发文界面测试禁止外发'); },
+    fetchImpl: async (endpoint, options) => {
+      if (endpoint === 'https://example.invalid/v1/chat/completions') {
+        simulatedDrafts++;
+        assert.ok(options.body.includes(style.value));
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          title: '配色先看哪里', body: '先比较桌面和面板的配色。[1]',
+        }) } }] });
+      }
+      outbound++;
+      throw new Error('发文界面测试禁止外发');
+    },
   }));
   browser = await chromium.launch({ executablePath: requireLocalBrowser(), headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -34,12 +47,21 @@ try {
     const request = new URL(route.request().url());
     if (request.origin !== url) { outbound++; return route.abort(); }
     if (request.pathname === '/api/daily/submit') { submissions++; return route.abort(); }
+    // Expose the module only to this test frame. The real desktop window never
+    // publishes an assistant API or grants approval through a global variable.
+    if (request.pathname === '/app.js') return route.fulfill({
+      contentType: 'text/javascript', body: fs.readFileSync(path.join(rootDir, 'core/studio/public/app.js'), 'utf8') +
+        '\nwindow.testDaily = daily;',
+    });
     return route.continue();
   });
   page.on('pageerror', error => errors.push(error.message));
   let dismissed = false;
   page.on('dialog', async dialog => {
-    if (dialog.message().includes('正式提交至知乎')) {
+    if (dialog.message().includes('只授权本次生成') && allowDraftOnce) {
+      allowDraftOnce = false;
+      await dialog.accept();
+    } else if (dialog.message().includes('正式提交至知乎')) {
       dismissed = true;
       await dialog.dismiss();
     } else if (dialog.type() === 'beforeunload' || /^(确认取消「|删除小红书的本机草稿)/.test(dialog.message())) {
@@ -65,17 +87,53 @@ try {
     await ui('#dailyJobs').waitFor();
   };
   const task = status => ui('.dy-row').filter({ has: ui('[data-status=' + status + ']') }).locator('[data-daily-job]');
+  const applyPreference = item => page.evaluate(item => window.testDaily.applyAssistantPreference(item), item);
+  const assistantContext = () => page.evaluate(() => window.testDaily.assistantContext());
+  const assistant = name => page.evaluate(name => window.testDaily.assistantAction(name), name);
 
   // Opening a preview without an output path must never save a job.
   await enter();
   assert.ok(await ui('#dailyAutosave').isDisabled());
+  await assert.rejects(applyPreference({ ...style, scope: 'sohu' }), /适用/);
+  await assert.rejects(applyPreference({ ...style, enabled: false }), /启用/);
+  await assert.rejects(applyPreference({ ...style, kind: 'submit' }), /适用/);
+  await assert.rejects(applyPreference({ ...style, kind: 'keywords', value: '词'.repeat(51) }), /50 字/);
+  await assert.rejects(assistant('submit'), /不支持/);
+  await fill('#dailyTitle', '试样名称怎么写');
+  await fill('#dailyBody', '甲厂设计稿，内部文字仅用于当前稿件。');
+  await fill('#dailyKeywords', '甲厂');
+  await fill('#dailyDirection', '');
+  assert.match(await applyPreference({ scope: 'daily', kind: 'direction', value: '选购指南' }), /下一次试写/);
+  assert.match(await applyPreference(style), /下一次试写/);
+  assert.equal(await ui('#dailyVoice').inputValue(), style.value);
+  assert.match(await applyPreference({ ...style, value: '替换为其他文风' }), /保留原有/);
+  assert.equal(await ui('#dailyVoice').inputValue(), style.value);
+  assert.match(await applyPreference({ ...style, kind: 'keywords', value: '试样，甲厂' }), /重新核对/);
+  assert.equal(await ui('#dailyKeywords').inputValue(), '甲厂，试样');
+  assert.match(await assistant('review'), /3 \/ 2 次/);
+  assert.ok(await ui('#dailyPreview').isDisabled());
+  const ctx = await assistantContext();
+  assert.equal(ctx.scope, 'xiaohongshu');
+  assert.equal(ctx.suggestions.find(s => s.kind === 'style').value, style.value);
+  assert.doesNotMatch(JSON.stringify(ctx), /内部文字仅用于|试样名称怎么写/);
+  assert.equal(await ui('#dailyBody').inputValue(), '甲厂设计稿，内部文字仅用于当前稿件。');
+  await assistant('queue');
+  assert.ok((await assistantContext()).queueMode);
+  await assert.rejects(applyPreference(style), /写稿与审核/);
+  await click('#dailyCompose');
+  assert.equal((await assistantContext()).key, ctx.key);
   await click('[data-daily-platform=sohu]');
+  assert.equal(await ui('#dailyVoice').inputValue(), '');
+  assert.equal(await ui('#dailyKeywords').inputValue(), '');
+  assert.equal(await ui('#dailyDirection').inputValue(), '看图识细节');
   await click('#dailyDemo');
   await click('#dailyPreview');
   await ui('#dailyApprove').waitFor();
+  await assert.rejects(applyPreference({ ...style, scope: 'sohu' }), /确认操作/);
   assert.ok(await ui('#dailyApprove').isDisabled());
   assert.equal(await ui('#dailyReviewed').count(), 0);
   await click('#dailyBack');
+  await assert.rejects(applyPreference({ ...style, scope: 'sohu' }), /演示稿/);
   const setPaths = await fetch(url + '/api/paths/set', {
     method: 'POST', redirect: 'error', headers: { Origin: url, 'Content-Type': 'application/json' },
     body: JSON.stringify({ outputRoot, kbDir }),
@@ -114,6 +172,20 @@ try {
   await click('#dailyLocal');
   await ui('#dailyAdvisory').getByText(/本地提纲/).waitFor();
   assert.ok(await ui('#dailyAI').isDisabled());
+  // Only the explicit generation confirmation authorizes this synthetic gateway.
+  saveWorkbenchConfig(rootDir, { ai: { text: {
+    provider: 'openai-compatible', baseUrl: 'https://example.invalid/v1', apiKey: 'mock-text-only', model: 'test',
+  } } });
+  await page.evaluate(() => window.testDaily.sync());
+  await applyPreference(style);
+  await click('#dailyAI');
+  assert.equal(simulatedDrafts, 0);
+  allowDraftOnce = true;
+  await click('#dailyAI');
+  await page.waitForFunction(() => document.querySelector('#dailyTitle').value === '配色先看哪里');
+  assert.ok(await ui('#dailyDisclosure').isChecked());
+  await click('#dailyAI');
+  assert.equal(simulatedDrafts, 1);
   await fill('#dailyTitle', '虚构公司怎样选择桌面颜色');
   await fill('#dailyBody', '假想品牌可以先看机身的颜色。[1]');
   await ui('#dailyAudit').getByText(/共出现 3 次/).waitFor();
@@ -219,7 +291,7 @@ try {
   assert.equal(submissions, 0);
   assert.equal(outbound, 0);
   assert.deepEqual(errors, []);
-  console.log('✓ 发文界面通过本机演示、草稿存取与续写、公开引文、限制词、排期改稿、结果登记和模拟授权复审，全程无外发。');
+  console.log('✓ 发文界面通过助手审稿与偏好隔离、本机演示、草稿存取与续写、公开引文、限制词、排期改稿、结果登记和模拟授权复审，全程无外发。');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

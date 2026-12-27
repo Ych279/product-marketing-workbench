@@ -1,3 +1,4 @@
+import { initAssistant } from './assistant.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -48,7 +49,18 @@ function showToast(msg, type = 'info') {
   }, 3600);
 }
 
+let pendingWrites = 0;
 async function api(url, opts = {}) {
+  const writing = opts.method === 'POST' && !url.startsWith('/api/update/');
+  if (writing) pendingWrites++;
+  try {
+    return await requestJson(url, opts);
+  } finally {
+    if (writing) pendingWrites--;
+  }
+}
+
+async function requestJson(url, opts) {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
@@ -72,28 +84,49 @@ function renderUpdate(status) {
   updateStatus = status;
   const { state, currentVersion, latestVersion, mode, message } = status;
   const git = mode === 'git';
+  const desktop = mode === 'desktop' || Boolean(appState.serverState?.desktop);
+  if ((desktop || git || mode === 'zip') && !$('btnUpdateTools')) {
+    initUpdateTools({ api, showToast, requestUpdate, canUpdate, desktop });
+  }
   const ready = state === 'available' && latestVersion;
   const installing = state === 'updating';
   const done = state === 'updated';
   const progress = $('updateProgress');
   $('updatePanel').dataset.state = state;
-  if (currentVersion) $('updateVersion').textContent = `v${currentVersion} · ${git ? 'Git' : 'ZIP'}`;
+  if (currentVersion) $('updateVersion').textContent = `v${currentVersion} · ${desktop ? '桌面版' : git ? 'Git' : 'ZIP'}`;
   $('btnCheckUpdate').disabled = state === 'checking' || installing || done;
   $('btnCheckUpdate').textContent = state === 'checking' ? '检查中…' : '检查更新';
-  $('btnInstallUpdate').hidden = !ready || git;
+  $('btnInstallUpdate').hidden = !ready || (mode !== 'desktop' && mode !== 'zip');
+  $('btnOpenDesktop').hidden = desktop || !currentVersion || installing || done || state === 'checking';
   if (ready) $('btnInstallUpdate').textContent = `更新到 v${latestVersion}`;
   let note = '';
   if (state === 'current') note = message || '已是最新版本。';
   if (state === 'error') note = message || '暂时无法检查更新，请稍后重试。';
   if (ready && git) note = `发现 v${latestVersion}。请关闭工作台，双击「一键更新工作台.bat」。`;
+  const release = $('desktopRelease');
+  release.hidden = true;
+  release.removeAttribute('href');
+  if (ready && desktop) {
+    const official = 'https://github.com/Ych279/product-marketing-workbench/releases/tag/v' + latestVersion;
+    if (/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(latestVersion) && status.releaseUrl === official) {
+      release.href = official;
+      release.textContent = `查看 v${latestVersion} 桌面版 ↗`;
+      release.hidden = false;
+      note = '安装完成后自动重启，继续使用当前工作空间。';
+    } else note = '无法核实桌面版下载地址，请重新检查更新。';
+  }
   $('updateMessage').textContent = note;
   $('updateMessage').hidden = !note;
   if (installing || done) {
-    $('updateTitle').textContent = done ? `已更新到 v${latestVersion || currentVersion}` : '正在更新工作台';
+    $('updateTitle').textContent = done ? (desktop ? '桌面版已就绪' : `已更新到 v${latestVersion || currentVersion}`) : '正在更新工作台';
     $('updateDetail').textContent = done
-      ? '请关闭原来的工作台启动窗口，然后双击「工作台.bat」使用新版。'
+      ? (desktop ? '正在重新打开当前工作空间，请稍候。' : '请关闭原来的工作台启动窗口，然后双击「工作台.bat」使用新版。')
       : `${message || '正在准备更新。'} 请保持工作台和启动窗口打开。`;
     $('updateMeter').hidden = done;
+    if (status.switched) {
+      $('updateTitle').textContent = '桌面版已打开';
+      $('updateDetail').textContent = message;
+    }
     $('btnRetryStatus').hidden = true;
     if (!progress.open) progress.showModal();
   } else if (progress.open) {
@@ -105,22 +138,27 @@ function renderUpdate(status) {
 async function requestUpdate(action = 'status') {
   clearTimeout(updatePoll);
   const version = updateStatus.latestVersion;
-  if (action === 'install') renderUpdate({ ...updateStatus, state: 'updating', message: '' });
+  const switching = action === 'open-desktop';
+  if (action === 'install' || switching) renderUpdate({ ...updateStatus, state: 'updating', message: '' });
   $('btnCheckUpdate').disabled = true;
   $('btnRetryStatus').disabled = true;
   $('btnInstallUpdate').disabled = true;
   try {
     const options = action === 'status' ? {} : {
-      method: 'POST', body: JSON.stringify(action === 'install' ? { version } : {}),
+      method: 'POST', body: JSON.stringify(switching ? { version:updateStatus.currentVersion,confirmed:true } : action === 'install' ? { version } : {}),
     };
     const status = await api('/api/update/' + action, options);
     renderUpdate(status);
+    if (status.mode === 'desktop' && status.state === 'updated' && status.restartReady) {
+      await api('/api/update/restart',{ method:'POST',body:JSON.stringify({version:status.latestVersion}) });
+      updatePoll = setTimeout(() => requestUpdate(),67000);
+    }
     if (status.state === 'checking' || status.state === 'updating') {
       updatePoll = setTimeout(() => requestUpdate(), 1000);
     }
   } catch (err) {
     // A lost response does not mean the installer stopped. Never re-send the install.
-    if ($('updateProgress').open && !(action === 'install' && err.httpStatus)) {
+    if ($('updateProgress').open && !((action === 'install' || switching) && err.httpStatus)) {
       $('updateTitle').textContent = '暂时无法确认更新进度';
       $('updateDetail').textContent = '请保持启动窗口打开，稍后重新查询。';
       $('updateMeter').hidden = true;
@@ -134,31 +172,66 @@ async function requestUpdate(action = 'status') {
   }
 }
 
-function canUpdate() {
-  if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
-  if (!table.canLeave('更新工作台')) return;
-  if (!daily.canLeave('更新工作台')) return;
-  if (!kb.canLeave('更新工作台')) return;
-  const changes = Object.entries(appState.renderState).some(([id, cfg]) => {
+function hasTemporaryRenderSettings() {
+  return $('tempOutRoot').value.trim() || Object.entries(appState.renderState).some(([id, cfg]) => {
     const preferred = preferredRender(id);
     return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight'].some(key => cfg[key] !== preferred[key]);
   });
-  if (($('tempOutRoot').value || changes) &&
+}
+
+function hasTemplateDraft() {
+  return ['cloneNewId', 'cloneNewName', 'cloneNewTagline'].some(id => $(id).value.trim());
+}
+
+function canLeaveModules(action) {
+  return table.canLeave(action) && daily.canLeave(action) && kb.canLeave(action);
+}
+
+// WebView2 disposes the page on exit, so the host checks this before closing.
+function canCloseDesktop() {
+  if (updateStatus.state === 'updating' || $('updateProgress').open && updateStatus.state !== 'updated') {
+    showToast('请等工作台更新结束后再关闭。', 'err');
+    return false;
+  }
+  if (pendingWrites || appState.exporting || productSaving) {
+    showToast('工作台正在处理资料，请等当前操作完成后再关闭。', 'err');
+    return false;
+  }
+  // Installation already checked all drafts before opening the modal.
+  if (updateStatus.mode === 'desktop' && updateStatus.state === 'updated') return true;
+  if (!canLeaveModules('关闭工作台')) return false;
+  const unsaved = [...draftSettings];
+  if (assistant.isDirty()) unsaved.push('业务记忆草稿');
+  if (editedFields.size) unsaved.push('素材与文案');
+  if (hasTemplateDraft()) unsaved.push('新模板');
+  if (!$('newSkuModal').hidden && $('newSkuName').value.trim()) unsaved.push('新型号');
+  if (hasTemporaryRenderSettings()) unsaved.push('临时导出设置');
+  return !unsaved.length || window.confirm(`关闭工作台将丢失未保存的${unsaved.join('、')}。仍要关闭吗？`);
+}
+
+function canUpdate() {
+  if (pendingWrites || productSaving) return showToast('请等待保存完成后再更新。', 'err');
+  if (!$('newSkuModal').hidden && $('newSkuName').value.trim()) return showToast('请先完成新型号的创建。','err');
+  if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
+  if (!canLeaveModules('更新工作台')) return;
+  if (assistant.isDirty()) return showToast('请先保存或取消正在编辑的业务记忆。', 'err');
+  if (hasTemporaryRenderSettings() &&
       !window.confirm('当前模板、导出参数或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先在导出参数中保存本机默认。仍要继续更新吗？')) return;
   if (editedFields.size && editorSource === productQueryString()) {
     return showToast('请先保存「素材与文案」中的修改。', 'err');
   }
   if (draftSettings.size) return showToast(`请先保存修改的${[...draftSettings].join('、')}。`, 'err');
-  if (['cloneNewId', 'cloneNewName', 'cloneNewTagline'].some(id => $(id).value.trim())) {
+  if (hasTemplateDraft()) {
     return showToast('请先完成新模板的创建，或清空新模板草稿。', 'err');
   }
   return true;
 }
 
 function confirmUpdate() {
-  if (updateStatus.state !== 'available' || updateStatus.mode !== 'zip' || !canUpdate()) return;
+  if (updateStatus.state !== 'available' || !['desktop','zip'].includes(updateStatus.mode) || !canUpdate()) return;
   if (window.confirm(
-    `下载并安装 v${updateStatus.latestVersion}？\n\n更新前会自动备份程序，保留产品资料、本机配置和自定义模板。请先保存其他窗口中的修改，关闭其他工作台及 MCP 进程。更新完成后需要重新启动工作台。`
+    `下载并安装 v${updateStatus.latestVersion}？\n\n保留原程序备份、本机配置、模板、输出目录和知识库。请先保存修改，关闭其他工作台及 MCP 进程。` +
+    (updateStatus.mode === 'desktop' ? '校验完成后将自动重启，更新桌面快捷方式并沿用当前工作空间。' : '更新后通过「工作台.bat」启动桌面版。')
   )) requestUpdate('install');
 }
 
@@ -427,6 +500,18 @@ function renderDoctor(doc) {
   $('docNode').textContent = `Node: ${doc.nodeVersion} ✔`;
   $('docBrowser').textContent = doc.browserOk ? '本机浏览器可用 ✔' : '未找到 Chrome / Edge';
   $('docSafety').textContent = doc.gitignoreSafe ? '私密文件忽略规则 ✔' : '⚠️ 请检查 .gitignore';
+  const desktop = appState.serverState.desktop;
+  if (desktop) {
+    $('doctorCard').hidden = true;
+    $('desktopWorkspace').hidden = $('workspaceSettings').hidden = false;
+    document.querySelector('.brand-sub').textContent = 'Windows 桌面版';
+    $('workspacePath').textContent = $('workspaceFullPath').textContent = desktop.workspace;
+    $('workspacePath').title = $('openWorkspace').title = desktop.workspace;
+    $('desktopHealth').textContent = `桌面版 v${desktop.appVersion} · 内置 Node.js ${doc.nodeVersion} · ` +
+      (doc.browserOk ? '本机出图环境可用' : '导出图片或 PDF 需要本机 Chrome 或 Edge');
+    $('updateVersion').textContent = `v${desktop.appVersion} · 桌面版`;
+    $('btnInstallUpdate').hidden = updateStatus.state !== 'available';
+  }
 }
 
 function renderSkuSelect() {
@@ -1516,6 +1601,7 @@ async function loadState(preservePreview = false) {
   renderWorkflowEditor();
   if (!preservePreview) refreshPreview({ switchToPreview: !editedFields.size });
   if (pendingView) { switchMainView(pendingView); pendingView = ''; }
+  assistant.refresh();
 }
 
 async function pickTempOutput() {
@@ -1527,9 +1613,32 @@ async function pickTempOutput() {
   $('tempOutRoot').value = chosen;
   updatePathBanner();
 }
+async function runSavedProductQa() {
+  const source = productQueryString();
+  const workflowId = appState.activeRenderWorkflow;
+  if (editedFields.size && !window.confirm('将只检查已经保存的资料。仍要继续吗？')) return '已取消质检。';
+  const qa = await api('/api/pdp/qa', {
+    method: 'POST', body: JSON.stringify({ ...productPayloadBase(), workflowId }),
+  });
+  if (source !== productQueryString() || workflowId !== appState.activeRenderWorkflow) return '产品已切换，请重新质检。';
+  renderQaReport(qa);
+  switchSubtab('qa');
+  showToast(qa.ok ? '质检通过，零阻断错误' : `发现 ${qa.errors.length} 项阻断错误`, qa.ok ? 'ok' : 'err');
+  return ['已保存的资料有 ' + qa.errors.length + ' 项阻断错误、' + qa.warnings.length + ' 项提醒。', ...[...qa.errors, ...qa.warnings].slice(0,3)].join('\n');
+}
+
 function bindEvents() {
+  $('openWorkspace').onclick = $('openWorkspaceSettings').onclick = async () => {
+    const path = appState.serverState?.desktop?.workspace;
+    if (!path) return;
+    try { await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path }) }); }
+    catch (err) { showToast(err.message, 'err'); }
+  };
   $('btnCheckUpdate').addEventListener('click', () => requestUpdate('check'));
   $('btnInstallUpdate').addEventListener('click', confirmUpdate);
+  $('btnOpenDesktop').addEventListener('click', () => {
+    if (canUpdate() && window.confirm('将使用当前更新连接下载或打开 Windows 桌面版，沿用本目录资料并更新快捷方式。请先保存修改并关闭其他工作台和 MCP 进程。继续吗？')) requestUpdate('open-desktop');
+  });
   $('btnRetryStatus').addEventListener('click', () => requestUpdate());
   $('updateProgress').addEventListener('cancel', event => event.preventDefault());
   document.addEventListener('input', ({ target }) => {
@@ -1725,7 +1834,7 @@ function bindEvents() {
     refreshPreview({ switchToPreview: false });
   };
   window.addEventListener('beforeunload', e => {
-    if (editedFields.size || draftSettings.size || productSaving || appState.exporting) {
+    if (editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty()) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -1896,23 +2005,7 @@ function bindEvents() {
     updatePathBanner();
   });
 
-  // QA button
-  $('btnRunQa').addEventListener('click', async () => {
-    const source = productQueryString();
-    const workflowId = appState.activeRenderWorkflow;
-    if (editedFields.size && !window.confirm('将只检查已经保存的资料。仍要继续吗？')) return;
-    try {
-      const qa = await api('/api/pdp/qa', {
-        method: 'POST', body: JSON.stringify({ ...productPayloadBase(), workflowId }),
-      });
-      if (source !== productQueryString() || workflowId !== appState.activeRenderWorkflow) return;
-      renderQaReport(qa);
-      switchSubtab('qa');
-      showToast(qa.ok ? '质检通过，零阻断错误' : `发现 ${qa.errors.length} 项阻断错误`, qa.ok ? 'ok' : 'err');
-    } catch (err) {
-      showToast(err.message, 'err');
-    }
-  });
+  $('btnRunQa').addEventListener('click', () => runSavedProductQa().catch(err => showToast(err.message, 'err')));
 
   // Run active render workflow (pdp-generator or ecommerce-detail)
   $('btnRunPdp').addEventListener('click', async () => {
@@ -2219,6 +2312,8 @@ function openKbSection(name) {
 const quick = initQuickFind({
   api, notify: showToast, getState: () => appState.serverState,
   tasks: [
+    ['助手', '打开 AI 工作助手', '问答 引文 智能 云端', () => assistant.open('tasks')],
+    ['助手', '管理业务记忆', '偏好 规则 写作习惯', () => assistant.open('memory')],
     ['资料', '整理文件与增量扫描', '知识库导入多目录', () => openKbSection('organize'), true],
     ['核对', '核对冲突参数', '待确认资料纠错', () => openKbSection('conflicts'), true],
     ['选表', '按清单选产品、做对比表', 'Excel CSV 筛选', () => switchMainView('table'), true],
@@ -2251,7 +2346,85 @@ const quick = initQuickFind({
 });
 $('findProduct').onclick = () => quick.open('products');
 
-initUpdateTools({ api, showToast, requestUpdate, escapeText, canUpdate });
+function assistantContext() {
+  const view = document.querySelector('.nav-item.is-active')?.dataset.view || 'pdp';
+  const state = appState.serverState;
+  if (!state) return null;
+  let details;
+  if (view === 'table') details = table.assistantContext();
+  if (view === 'kb') details = kb.assistantContext();
+  if (view === 'daily') details = daily.assistantContext();
+  if (view === 'pdp' || view === 'ecom') {
+    const cfg = currentRenderCfg();
+    const template = getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === cfg.template);
+    const sku = appState.externalSkuDir?.split(/[\\/]/).pop() || appState.selectedSku || '未选择产品';
+    details = {
+      title: (view === 'pdp' ? '详情彩页' : '电商详情页') + ' · ' + sku,
+      summary: [template?.name, (Number(cfg.width) * 2) + ' px', editedFields.size ? '文案未保存' : '质检' + $('qaBadge').textContent].filter(Boolean).join(' · '),
+      suggestions: template ? [{ kind: 'template', label: template.name, value: template.id }] : [],
+      key: productQueryString() + '|' + cfg.template,
+    };
+  }
+  if (view === 'workflows') details = { title: '工作流与模板编辑', summary: draftSettings.size || hasTemplateDraft() ? '有未保存的修改' : '编辑版式、步骤与行业规则' };
+  if (view === 'settings') details = { title: 'MCP 与 AI 接入', summary: '复用已保存的文字模型。密钥不进入助手对话。' };
+  return { view, scope: view, suggestions: [], ...details, library: state.config.paths?.kbDir || '',
+    templates: id => getWfTemplates(id === 'pdp' ? 'pdp-generator' : 'ecommerce-detail') };
+}
+
+async function runAssistantAction(id, arg = '') {
+  // Only local, explicit UI actions. Model replies never enter this dispatcher.
+  const [view, action] = id.split('.');
+  if (!['pdp','ecom','kb','daily','table','workflows','settings'].includes(view)) throw new Error('当前操作不可用。');
+  if (appState.exporting || productSaving) throw new Error('请先等待当前操作完成。');
+  const original = assistantContext().view;
+  if (view !== original) switchMainView(view);
+  if (!action) return '已切换到' + assistantContext().title + '。';
+  if (view === 'table') return table.assistantAction(action, arg);
+  if (view === 'kb') return kb.assistantAction(action, arg);
+  if (view === 'daily') return daily.assistantAction(action);
+  if (view === 'settings' && action === 'model') {
+    $('aiTextModel').scrollIntoView({ block: 'center' });
+    $('aiTextModel').focus({ preventScroll: true });
+    return '填写并保存文字模型信息后，再次打开助手。';
+  }
+  if (view === 'pdp' || view === 'ecom') {
+    if (action === 'qa') return runSavedProductQa();
+    if (action === 'editor') { switchSubtab('editor'); return '已打开素材与文案。'; }
+    if (action === 'batch') { batch.open(); return '请勾选产品。批量出图仍需逐项质检。'; }
+    if (action === 'products') { quick.open('products'); return '请选择产品。'; }
+  }
+  throw new Error('请先打开对应模块。');
+}
+
+function applyAssistantPreference(item) {
+  const current = assistantContext();
+  if (item.scope !== current.scope && !(current.view === 'daily' && item.scope === 'daily')) {
+    throw new Error('页面已切换，请在对应页面应用这条偏好。');
+  }
+  if (current.view === 'table') return table.applyAssistantPreference(item);
+  if (current.view === 'kb') return kb.applyAssistantPreference(item);
+  if (current.view === 'daily') return daily.applyAssistantPreference(item);
+  if (item.kind === 'template' && ['pdp','ecom'].includes(current.view)) {
+    const id = appState.activeRenderWorkflow;
+    const template = getWfTemplates(id).find(t => t.id === item.value);
+    if (!template) throw new Error('找不到对应模板，请重新选择并更新记忆。');
+    if (currentRenderCfg().template === template.id) return '已经在使用这个模板。';
+    if (appState.exporting || productSaving) throw new Error('请等待当前任务结束。');
+    if (!window.confirm('本次预览切换到「' + template.name + '」并使用该模板的导出参数？原有默认设置会保留。')) return '已保留原模板。';
+    setRenderDefaults(id, template.id);
+    syncControlsFromActiveRenderState({ reuseThumbnails: true });
+    refreshPreview();
+    return '本次已切换到「' + template.name + '」。';
+  }
+  throw new Error('请在对应页面使用这条偏好。');
+}
+
+const assistant = initAssistant({
+  api, context: assistantContext, run: runAssistantAction, apply: applyAssistantPreference,
+  escapeText, showToast, resize: () => requestAnimationFrame(applyPreviewZoom),
+});
+
 bindEvents();
+window.workbenchCanClose = canCloseDesktop;
 requestUpdate();
-loadState().catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));
+loadState().then(() => { window.workbenchReady = true; }).catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));

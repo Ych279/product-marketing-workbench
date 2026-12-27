@@ -615,5 +615,14 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
     if (match) match.closest('.org-field').open = true;
     (match || $('#orgFile') || root).scrollIntoView({block:'center'});
   }
-  return { refresh, reset, returnToSource, hasEdits: () => edits.size > 0 || picks.size > 0 };
+  // Unlike saved choices and pending edits keyed by field, these inputs live
+  // only inside the current pane and would be lost on a background refresh.
+  function pendingDraft() {
+    if ($('#orgApply')) return '整理中心还有提取建议，请先核对或放弃。';
+    if ($('#orgMatch')?.value.trim() || $('#orgReplacement')?.value.trim()) return '纠错规则尚未保存，请先保存或清空输入。';
+    return '';
+  }
+
+  return { refresh, reset, returnToSource, pendingDraft,
+    hasEdits: () => edits.size > 0 || picks.size > 0 || !!pendingDraft() };
 }

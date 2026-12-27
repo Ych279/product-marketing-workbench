@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { networkError, withUpdateConnection } from './update-network.mjs';
+import { desktopZipLimit } from './update-archive.mjs';
 
 const repo = 'Ych279/product-marketing-workbench';
 const api = 'https://api.github.com/repos/' + repo + '/releases/latest';
@@ -32,10 +33,16 @@ export function packageInfo(version) {
   };
 }
 
-function validatePackage({ version, url, size, sha256 }) {
-  if (url !== packageInfo(version).url) throw new Error('更新包来源与官方仓库不一致，已取消更新。');
-  if (!Number.isSafeInteger(size) || size <= 0 || size > maxArchive) {
-    throw new Error('更新包大小异常，应在 32 MiB 以内。');
+function desktopName(version) {
+  return 'product-marketing-workbench-' + version + '-desktop-win-x64.zip';
+}
+
+function validatePackage({ version, url, size, sha256 }, desktop = false) {
+  const expected = desktop ? releases + '/download/v' + version + '/' + desktopName(version) : packageInfo(version).url;
+  if (url !== expected) throw new Error('更新包来源与官方仓库不一致，已取消更新。');
+  const limit = desktop ? desktopZipLimit : maxArchive;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > limit) {
+    throw new Error('更新包大小异常，应在 ' + (limit / 1024 ** 2) + ' MiB 以内。');
   }
   if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
     throw new Error('GitHub 未提供有效的 SHA-256 校验值，已取消更新。');
@@ -57,13 +64,17 @@ function redirectTarget(location) {
 async function readBytes(fetchImpl, url, limit, kind, connection) {
   const metadata = kind === 'metadata';
   const probe = kind === 'probe';
-  const signal = AbortSignal.timeout(metadata || probe ? 12_000 : 60_000);
+  const signal = AbortSignal.timeout(metadata || probe ? 12_000 : kind === 'desktop' ? 300_000 : 60_000);
   const headers = {
     'User-Agent': 'product-marketing-workbench',
     Accept: metadata ? 'application/vnd.github+json' : 'application/octet-stream',
   };
   if (probe) headers.Range = 'bytes=0-0';
-  const connectionError = err => networkError(err, signal, connection && connection.proxy !== 'direct');
+  const connectionError = err => {
+    const error = networkError(err, signal, connection && connection.proxy !== 'direct');
+    if (signal.aborted || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(err?.cause?.code)) error.timedOut = true;
+    return error;
+  };
   for (let hops = 0; ; hops++) {
     let response;
     try {
@@ -108,19 +119,36 @@ async function readBytes(fetchImpl, url, limit, kind, connection) {
   }
 }
 
-export async function getLatestRelease(options = {}) {
+async function releaseData(address, options) {
   const bytes = await withUpdateConnection(options, fetchImpl =>
-    readBytes(fetchImpl, api, maxMetadata, 'metadata', options.connection));
+    readBytes(fetchImpl, address, maxMetadata, 'metadata', options.connection));
   let data;
   try { data = JSON.parse(bytes.toString('utf8')); } catch {}
   if (data?.draft !== false || data?.prerelease !== false ||
       typeof data.tag_name !== 'string' || !data.tag_name.startsWith('v') || !Array.isArray(data.assets)) {
     throw new Error('未能获取 GitHub 正式版信息，请稍后重试。');
   }
+  return data;
+}
+
+export async function getLatestRelease(options = {}) {
+  const data = await releaseData(api, options);
   const version = data.tag_name.slice(1);
-  const { name, releaseUrl } = packageInfo(version);
-  const matches = data.assets.filter(asset => asset?.name === name);
-  if (matches.length !== 1 || (matches[0].state && matches[0].state !== 'uploaded')) {
+  const { releaseUrl } = packageInfo(version);
+  // Desktop releases have a separate runtime and cannot use the browser ZIP installer.
+  if (options.desktop) {
+    const matches = data.assets.filter(asset => asset?.name === desktopName(version) && asset.state === 'uploaded');
+    if (matches.length === 1 || compareVersions(version, '3.0.0') < 0) return { version, releaseUrl };
+    throw new Error('桌面版更新包还未就绪，请稍后再检查。');
+  }
+  return selectRelease(data.assets, version, false);
+}
+
+function selectRelease(assets, version, desktop) {
+  const { name: windowsName, releaseUrl } = packageInfo(version);
+  const name = desktop ? desktopName(version) : windowsName;
+  const matches = assets.filter(asset => asset?.name === name);
+  if (matches.length !== 1 || ((desktop || matches[0].state) && matches[0].state !== 'uploaded')) {
     throw new Error('正式版 Windows 更新包尚未就绪，请稍后重试。');
   }
   const asset = matches[0];
@@ -130,8 +158,16 @@ export async function getLatestRelease(options = {}) {
     sha256: typeof asset.digest === 'string'
       ? /^sha256:([0-9a-fA-F]{64})$/.exec(asset.digest)?.[1].toLowerCase() : undefined,
   };
-  validatePackage(release);
+  validatePackage(release, desktop);
   return release;
+}
+
+// Pin the second download to the version that the user chose. The latest
+// release may have changed while the legacy updater was preparing its backup.
+export async function fetchDesktop(version, options = {}) {
+  const data = await releaseData(packageInfo(version).digestUrl, options);
+  if (data.tag_name !== 'v' + version) throw new Error('桌面更新包与所选版本不符。');
+  return downloadVerified(selectRelease(data.assets, version, true), options, 'desktop');
 }
 
 export async function probeDownload(release, options = {}) {
@@ -142,8 +178,12 @@ export async function probeDownload(release, options = {}) {
 
 export async function downloadRelease({ version, url, size, sha256 }, options = {}) {
   validatePackage({ version, url, size, sha256 });
+  return downloadVerified({ url, size, sha256 }, options, 'download');
+}
+
+async function downloadVerified({ url, size, sha256 }, options, kind) {
   const bytes = await withUpdateConnection(options, fetchImpl =>
-    readBytes(fetchImpl, url, size, 'download', options.connection));
+    readBytes(fetchImpl, url, size, kind, options.connection));
   if (bytes.length !== size) throw new Error('下载的更新包不完整，请重试。');
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
     throw new Error('更新包 SHA-256 校验失败，已取消更新。');

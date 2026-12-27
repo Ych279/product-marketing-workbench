@@ -30,7 +30,7 @@ if errorlevel 1 (
     pause
     exit /b 1
   )
-  echo 更新完成，请重新启动工作台。
-  pause
+  echo 更新完成，正在打开桌面版。
+  call "工作台.bat"
   exit /b 0
 )

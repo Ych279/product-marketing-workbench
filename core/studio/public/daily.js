@@ -39,7 +39,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   };
   const drafts = new Map();
   let current = 'xiaohongshu', state, busy = false, checking = false, syncVersion = 0, auditVersion = 0;
-  let auditTimer, audit, queueMode = false, firstSync = true;
+  let auditTimer, audit, queueMode = false, firstSync = true, draftCounter = 0;
   const chosen = () => state?.platforms.find(p => p.id === current);
   const hasOutput = () => state?.hasOutput && !!getConfig()?.paths?.outputRoot;
   const canSubmit = () => current === 'zhihu' && state?.account?.ready && !draft().article.demo;
@@ -99,8 +99,9 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
               <label class="field">读者、问题或已核实的个人观点
                 <textarea class="input" id="dailyOpinion" rows="2" placeholder="写给谁看，想说明哪个问题？"></textarea>
               </label>
-              <label class="field">语言习惯
-                <textarea class="input" id="dailyVoice" rows="2" placeholder="可填一段自己的写作样例，请先去除隐私信息。"></textarea>
+              <label class="field">文风偏好与语言习惯
+                <textarea class="input" id="dailyVoice" rows="2" maxlength="2000" placeholder="例如先说怎么选，再讲适用条件。也可填去除隐私的写作样例。"></textarea>
+                <small>仅在授权文字 AI 试写时参考措辞和句式。产品参数仍以公开引文为准。</small>
               </label>
               <p class="dy-note" id="dailyGenerateHelp"></p>
               <div class="dy-actions">
@@ -223,6 +224,8 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     return {
       article: { platform, direction: '看图识细节', title: '', body: '', extra: '', keywords: [], sourceIds: [],
         imageId: '', demo: false, aiDisclosure: false, zhihu: { comment: 'all', topics: '', toc: false }, ...data },
+      // Per-article preferences must not silently follow references to a different platform.
+      assistantId: ++draftCounter, localPreferences: new Set(),
       opinion: '', voice: '', channel: 'manual', later: false, time: '', dirty: false, sources: [], warnings: [],
     };
   }
@@ -440,6 +443,8 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       const data = await post('load-draft', { platform, revision: prev.revision, draftSpace: state.draftSpace });
       const d = blank(platform, data.article);
       Object.assign(d, { revision: prev.revision, sources: data.sources, voice: data.voice, opinion: data.opinion });
+      // Drafts store the text, never a permission to reuse preferences on another platform.
+      d.localPreferences = new Set(['direction', 'keywords', 'style']);
       drafts.set(platform, d);
       current = platform;
       viewQueue(false);
@@ -478,7 +483,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       Topics: a.zhihu?.topics, Comment: a.zhihu?.comment || 'all' })) $(name).value = v || '';
     $('Disclosure').checked = a.aiDisclosure;
     $('Later').checked = d.later;
-    $('GeneratePanel').open = !!a.sourceIds.length && !a.body;
+    $('GeneratePanel').open = !!d.voice || (!!a.sourceIds.length && !a.body);
     $('Evidence').innerHTML = evidence(d.sources);
     $('Advisory').innerHTML = flags(d.warnings);
     controls();
@@ -506,9 +511,12 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     const d = draft(), a = d.article;
     const previous = drafts.get(next);
     if (!a.demo && (!previous || (!previous.dirty && !previous.approved && !previous.article.demo &&
-      !previous.article.title && !previous.article.body))) {
-      const target = blank(next, { sourceIds: [...a.sourceIds], direction: a.direction, keywords: [...a.keywords] });
-      Object.assign(target, { sources: d.sources, opinion: d.opinion, voice: d.voice });
+      !previous.revision && !previous.localPreferences.size && !previous.article.title && !previous.article.body))) {
+      const target = blank(next, { sourceIds: [...a.sourceIds] });
+      if (!d.localPreferences.has('direction')) target.article.direction = a.direction;
+      if (!d.localPreferences.has('keywords')) target.article.keywords = [...a.keywords];
+      if (!d.localPreferences.has('style')) target.voice = d.voice;
+      Object.assign(target, { sources: d.sources, opinion: d.opinion });
       drafts.set(next, target);
     }
     current = next;
@@ -528,7 +536,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     draft().sources = data.sources || [];
     $('Evidence').innerHTML = evidence(draft().sources);
   }
-  function scheduleAudit() {
+  function scheduleAudit(immediate = false) {
     clearTimeout(auditTimer);
     const version = ++auditVersion, a = draft().article;
     const [titleMax, extraMax] = inputLimits();
@@ -548,30 +556,38 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     if (a.keywords.length > 12 || a.keywords.some(term => term.length > 50)) issues.push('限制词及别名最多 12 项，每项最多 50 字。');
     if (issues.length) {
       $('Audit').innerHTML = flags(issues, 'error');
-      return;
+      return issues.join(' ');
     }
     if (!a.title && !a.body && !a.extra && !a.sourceIds.length) {
       $('Audit').innerHTML = '<div class="dy-meter"><div class="dy-line"><b>限制词与别名</b><strong>0 <small>/ 2 次</small></strong></div><p>填写文稿后，自动核对限制词、参数和用语。</p></div>';
-      return;
+      return '请先填写标题和正文，再进行本机审稿。';
     }
-    if (!chosen()) return;
+    if (!chosen()) return '未获取到当前平台设置，请稍后重试。';
     checking = true;
     $('Audit').innerHTML = '<div class="dy-meter"><div class="dy-line"><b>正在本机复核稿件…</b><strong>— <small>/ 2 次</small></strong></div><p>限制词与别名合计最多出现两次。</p></div>';
-    auditTimer = setTimeout(async () => {
+    const check = async () => {
       try {
         const result = await post('audit', { article: a });
-        if (version === auditVersion) renderAudit(result);
+        if (version !== auditVersion) return '稿件已变化，请在编辑区查看最新检查结果。';
+        renderAudit(result);
+        const { count, issues, warnings } = result.audit;
+        const summary = issues.length ? '有 ' + issues.length + ' 项待修改。' + issues[0] :
+          warnings.length ? '有 ' + warnings.length + ' 项需核对。' + warnings[0] : '规则检查通过，仍需人工核实。';
+        return '本机审稿完成。限制词与别名合计 ' + count + ' / 2 次。' + summary;
       } catch (err) {
-        if (version !== auditVersion) return;
+        if (version !== auditVersion) return '稿件已变化，请重新检查。';
         $('Evidence').replaceChildren();
         $('Audit').innerHTML = flags([err.message], 'error');
+        return '本机审稿未完成。' + err.message;
       } finally {
         if (version === auditVersion) {
           checking = false;
           gate();
         }
       }
-    }, 300);
+    };
+    if (immediate) return check();
+    auditTimer = setTimeout(check, 300);
   }
 
   function fromKnowledge(data) {
@@ -995,5 +1011,84 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   window.setInterval(poll, 30000);
   document.addEventListener('visibilitychange', poll);
   window.addEventListener('focus', poll);
-  return { sync, canLeave, fromKnowledge, resume, openQueue: () => { viewQueue(true); sync(); } };
+
+  // The assistant can inspect only a short summary and explicit writing settings.
+  // No article, citations, account, prompt consent or approval token is returned.
+  const preferenceFields = {
+    direction: { id: 'Direction', label: '文章方向', max: 300 },
+    keywords: { id: 'Keywords', label: '限制词与别名', max: 600 },
+    style: { id: 'Voice', label: '文风偏好', max: 600 },
+  };
+  function assistantContext() {
+    const platform = platforms[current].label;
+    if (queueMode) {
+      const pending = state?.jobs.filter(j => !j.demo && isPending(j)).length || 0;
+      return { scope: current, key: 'queue', title: '发布队列', queueMode, suggestions: [],
+        summary: '本机待处理 ' + pending + ' 篇。排期仅提醒，投稿需逐篇确认。' };
+    }
+    const d = draft(), a = d.article;
+    const suggestions = [];
+    if (!a.demo) {
+      for (const [kind, field] of Object.entries(preferenceFields)) {
+        const text = kind === 'keywords' ? a.keywords.join('，') : value(field.id);
+        if (!text || text.length > field.max || (kind === 'direction' && text === directions[0] && !d.dirty)) continue;
+        if (kind === 'keywords' && (a.keywords.length > 12 || a.keywords.some(term => term.length > 50))) continue;
+        suggestions.push({ kind, label: field.label, value: text });
+      }
+    }
+    const wordCount = [...a.body.replace(/\[\s*\d+\s*\]|\s/g, '')].length;
+    const review = checking ? '正在本机复核' : audit ? '限制词 ' + audit.count + '/2 次 · 待修改 ' +
+      audit.issues.length + ' 项 · 提醒 ' + audit.warnings.length + ' 项' : '待检查';
+    return { scope: current, key: current + '-' + d.assistantId, title: platform + (a.demo ? ' · 演示稿' : ' · 写稿与审核'), queueMode,
+      summary: wordCount + ' 字 · 引文 ' + (a.demo ? 1 : a.sourceIds.length) + ' 条 · ' + review, suggestions };
+  }
+  function checkAssistantEditor() {
+    if (busy || dialog.open || draft().saving) throw new Error('请先完成当前编辑或确认操作。');
+    if (!chosen()) throw new Error('未获取到当前平台设置，请稍后重试。');
+  }
+  function applyAssistantPreference(item) {
+    checkAssistantEditor();
+    if (queueMode) throw new Error('请先返回「写稿与审核」，再应用写作偏好。');
+    if (!item || ![current, 'daily'].includes(item.scope) || item.enabled === false ||
+        !Object.hasOwn(preferenceFields, item.kind)) throw new Error('请选择当前平台适用且已启用的写作偏好。');
+    const d = draft();
+    if (d.article.demo) throw new Error('演示稿只供体验，请先新建自己的稿件。');
+    const { id, label, max } = preferenceFields[item.kind];
+    let next = typeof item.value === 'string' ? item.value.trim() : '';
+    if (!next || next.length > max) throw new Error(label + '需要填写 1 到 ' + max + ' 字。');
+    if (item.kind === 'keywords') {
+      // Append without discarding an existing restriction in this draft.
+      if (!split(next).length) throw new Error('请至少填写一个限制词或别名。');
+      const words = split([value(id), next].join('，'));
+      if (!words.length || words.length > 12 || words.some(term => term.length > 50)) {
+        throw new Error('合并后的限制词和别名最多 12 项，每项 1 到 50 字。');
+      }
+      next = words.join('，');
+    } else if (item.kind === 'direction' && /[\r\n]/.test(next)) {
+      throw new Error('文章方向需要写在一行内。');
+    }
+    if (value(id) === next) return '当前稿件已使用相同的' + label + '。';
+    if (item.kind !== 'keywords' && value(id) && !window.confirm('将当前稿件的' + label +
+      '替换为「' + next + '」？已有正文和队列中的定稿会保留。')) return '已保留原有' + label + '。';
+    $(id).value = next;
+    d.localPreferences.add(item.kind);
+    modified();
+    if (item.kind === 'style') $('GeneratePanel').open = true;
+    return '已将' + label + '应用到当前' + platforms[current].label + '稿件。' +
+      (item.kind === 'keywords' ? '保留原有限制词，正在重新核对合计次数。' : '下一次试写时生效，未改写正文。');
+  }
+  async function assistantAction(name) {
+    checkAssistantEditor();
+    if (name === 'queue') {
+      viewQueue(true);
+      await sync();
+      return '已打开本机发布队列，未提交任何稿件。';
+    }
+    if (name !== 'review') throw new Error('不支持此操作。');
+    if (queueMode) throw new Error('请先返回「写稿与审核」，再检查当前稿件。');
+    readInputs();
+    return scheduleAudit(true);
+  }
+  return { sync, canLeave, fromKnowledge, resume, openQueue: () => { viewQueue(true); sync(); },
+    assistantContext, applyAssistantPreference, assistantAction };
 }

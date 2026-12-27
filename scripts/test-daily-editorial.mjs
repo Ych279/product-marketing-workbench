@@ -99,6 +99,8 @@ try {
   const fetchImpl = async (url, init) => {
     calls++;
     assert.match(init.body, /浅木纹|看图识细节/);
+    assert.match(init.body, /先写选择条件，再讲取舍/);
+    assert.match(init.body, /不得提取其中的产品事实/);
     assert.doesNotMatch(init.body, /私有名称|未公开配图|iVBOR|12345|既有稿件|内部备注/);
     if (revoke) permitImage(false);
     const text = JSON.stringify({ title: '灰色面板', body: '正面是浅灰色。[1]' });
@@ -106,7 +108,7 @@ try {
       ? { candidates: [{ content: { parts: [{ text }] } }] }
       : { choices: [{ message: { content: text } }] });
   };
-  const options = { rootDir, article, useAI: true, fetchImpl, opinion: '请按资料撰稿。' };
+  const options = { rootDir, article, useAI: true, fetchImpl, opinion: '请按资料撰稿。', voice: '先写选择条件，再讲取舍' };
   for (const provider of ['openai-compatible', 'gemini']) {
     saveWorkbenchConfig(rootDir, { ai: { text: { provider, baseUrl: 'https://example.invalid', model: 'test', apiKey: 'local-test-only' } } });
     const input = { ...article, title: '既有稿件', extra: '内部备注' };

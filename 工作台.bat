@@ -1,8 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-call scripts\ensure-deps.bat
-if errorlevel 1 exit /b 1
-echo 正在启动个人产品营销工作台可视化界面（将自动打开浏览器）...
-node core\studio\server.mjs --open
-if %ERRORLEVEL% NEQ 0 pause
+node core\desktop-bridge.mjs
+if not errorlevel 1 exit /b 0
+echo 正在打开浏览器备用入口，保留原有配置和资料。
+call "工作台-浏览器版.bat"

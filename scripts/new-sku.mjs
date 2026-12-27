@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as yaml from 'js-yaml';
 import { resolveProductsRoot } from '../core/config.mjs';
+import { assertPersonalPath, desktopChildRoot } from '../core/desktop-workspace.mjs';
 import { loadWorkflowTemplate, listWorkflowTemplates } from '../core/registry.mjs';
 
 const argv = process.argv.slice(2);
@@ -14,7 +15,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (!argv[i].startsWith('--') && !skuArg) skuArg = argv[i];
 }
 
-const rootDir = path.resolve(import.meta.dirname, '..');
+const rootDir = desktopChildRoot(path.resolve(import.meta.dirname, '..'));
 
 if (!dirArg && !skuArg) {
   const tpls = listWorkflowTemplates(rootDir, 'pdp-generator');
@@ -47,6 +48,7 @@ const dstDir = dirArg
     ? path.resolve(skuArg)
     : path.join(resolveProductsRoot(rootDir), skuArg);
 
+assertPersonalPath(rootDir, dstDir);
 fs.mkdirSync(path.join(dstDir, 'images'), { recursive: true });
 fs.mkdirSync(path.join(dstDir, 'tables'), { recursive: true });
 

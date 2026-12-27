@@ -1,12 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { assertPersonalPath, programRoot } from './desktop-workspace.mjs';
 
 export const CONFIG_FILENAME = 'workbench.config.json';
 export const EXAMPLE_CONFIG_FILENAME = 'workbench.config.example.json';
 
 export function getConfigPath(rootDir) {
   return path.join(rootDir, CONFIG_FILENAME);
+}
+
+export function resolveConfiguredPath(rootDir, value) {
+  return programRoot(rootDir) === rootDir ? path.resolve(value) : path.resolve(rootDir, value);
 }
 
 export function loadWorkbenchConfig(rootDir) {
@@ -41,6 +46,10 @@ export function loadWorkbenchConfig(rootDir) {
 }
 
 export function saveWorkbenchConfig(rootDir, patch) {
+  for (const name of ['productsDir', 'outputRoot', 'kbDir']) {
+    const target = patch?.paths?.[name];
+    if (typeof target === 'string') assertPersonalPath(rootDir, target.trim());
+  }
   const { config, configPath } = loadWorkbenchConfig(rootDir);
   const next = deepMerge(config, patch);
   const temp = path.join(rootDir, '.workbench-config-' + randomUUID() + '.tmp');
@@ -77,7 +86,9 @@ export function requireOutputRoot({ rootDir, outRootOverride }) {
     throw err;
   }
 
-  return path.resolve(raw);
+  const resolved = resolveConfiguredPath(rootDir, raw);
+  assertPersonalPath(rootDir, resolved);
+  return resolved;
 }
 
 /**
@@ -87,7 +98,9 @@ export function requireOutputRoot({ rootDir, outRootOverride }) {
 export function resolveProductsRoot(rootDir, productsDirOverride) {
   const { config } = loadWorkbenchConfig(rootDir);
   const raw = (productsDirOverride || config.paths?.productsDir || '').trim();
-  return raw ? path.resolve(raw) : path.join(rootDir, 'products');
+  const products = raw ? resolveConfiguredPath(rootDir, raw) : path.join(rootDir, 'products');
+  assertPersonalPath(rootDir, products);
+  return products;
 }
 
 export function formatPattern(pattern, vars) {

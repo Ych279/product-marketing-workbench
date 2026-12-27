@@ -14,7 +14,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
   let busy = false, dirtyDraft = false, dirtyDoc = false, dirtyPlan = false;
   let auditGeneration = 0, auditTimer;
   const savedHint = $('kbSaveInfo').textContent;
-  let batch, nextSection, linkedSource;
+  let batch, nextSection, linkedSource, syncing;
   const back = document.createElement('button');
   back.className = 'link-btn';
   back.id = 'kbBackToOrganizer';
@@ -57,7 +57,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     el.hidden = !text;
   }
 
-  async function run(task, message = '') {
+  async function run(task, message = '', propagate = false) {
     if (busy) return;
     busy = true;
     view.inert = true;
@@ -68,6 +68,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
       notice();
     } catch (err) {
       notice(err.message);
+      if (propagate) throw err;
       showToast(err.message, 'err');
     } finally {
       view.inert = false;
@@ -111,8 +112,11 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     return categories.map(c => `<option value="${h(c.name)}">${h(c.name)}</option>`).join('');
   }
 
-  async function loadState() {
+  async function loadState(requireSameLibrary = false) {
     const next = await api('/api/kb/state');
+    if (requireSameLibrary && state?.kbDir && next.kbDir !== state.kbDir) {
+      throw new Error('知识库目录已变化，请保存手头的修改并重新打开知识库。');
+    }
     if (state && state.goal !== next.goal) expirePrompt();
     const switched = !!state?.kbDir && next.kbDir !== state.kbDir;
     if (switched) {
@@ -173,13 +177,15 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     updateRefs();
   }
 
-  function sync() {
-    return run(async () => {
+  async function sync() {
+    if (busy) return;
+    syncing = run(async () => {
       await loadState();
       if (nextSection) return;
-      if (tab === 'organize') await organizer.refresh(state);
+      if (tab === 'organize' && !organizer.pendingDraft()) await organizer.refresh(state);
       if (tab === 'search' && !dirtyDoc) await search(offset, detail?.document.id, linkedSource);
     });
+    try { await syncing; } finally { syncing = null; }
   }
 
   // Navigation from the main workbench may arrive while sync() is loading
@@ -207,7 +213,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     each('[data-kb-pane]', el => { el.hidden = el.dataset.kbPane !== name; });
     view.querySelector('.page-scroll').scrollTop = 0;
     if (name === 'organize') {
-      await organizer.refresh(state, target);
+      if (target || !organizer.pendingDraft()) await organizer.refresh(state, target);
       renderBatch();
     }
     if (name === 'search' && !dirtyDoc) await search(offset, detail?.document.id, target);
@@ -937,5 +943,64 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     }
   });
 
-  return { sync, canLeave, resetConsent, openSection };
+  function assistantContext() {
+    const names = { plan: '建库规划', organize: '整理中心', search: '检索原文', write: '资料试写' };
+    const title = '知识库 · ' + names[tab];
+    const suggestions = [];
+    if (busy || !state?.kbDir) return { title, summary: busy ? '正在处理知识库' : '请先选择知识库目录', suggestions };
+    const summary = [state.total + ' 份资料', state.publicCount + ' 份可公开引用'];
+    if (refs.size) summary.push('已选 ' + refs.size + ' 段引文');
+    if (dirtyDoc || dirtyDraft || dirtyPlan || organizer.hasEdits()) summary.push('有待处理的修改');
+    // Offer only a successful search phrase. Do not save excerpts, document
+    // identifiers, filters, publication rights or an in-progress query.
+    const value = val('kbQuery');
+    if (tab === 'search' && !linkedSource && detail && value && value === filters.q &&
+        !/价|成本|毛利|利润|采购|供应商|客户|电话|联系人|地址|内部|密码|密钥|price|supplier|customer|secret|token|password|cost|[\\/@]/i.test(value)) {
+      suggestions.push({ kind: 'search', label: '常用检索 · ' + value.slice(0, 24), value });
+    }
+    return { title, summary: summary.join(' · '), suggestions };
+  }
+
+  async function assistantAction(name, arg) {
+    // The main navigation starts sync() before dispatching the requested action.
+    // Wait only for that read. Never queue an action behind a user edit or scan.
+    if (syncing) await syncing;
+    if (busy) throw new Error('知识库正在处理资料，请稍后重试。');
+    if (!view.classList.contains('is-active')) throw new Error('请先打开知识库。');
+    if (!['search', 'products', 'conflicts'].includes(name)) throw new Error('不支持该知识库操作。');
+    const term = typeof arg === 'string' ? arg.trim().replace(/\s+/g, ' ') : '';
+    if (name === 'search') {
+      if (!term || term.length > 128 || term.split(' ').length > 8) throw new Error('请输入 1 至 8 个检索词，合计最多 128 字。');
+      if (dirtyDoc) throw new Error('当前资料的分类、标签或公开范围尚未保存，请先处理修改。');
+    } else {
+      const pending = organizer.pendingDraft();
+      if (pending) throw new Error(pending);
+    }
+    resetConsent();
+    let result;
+    await run(async () => {
+      await loadState(true);
+      if (!state.kbDir) throw new Error('请先选择知识库目录。');
+      if (!view.classList.contains('is-active')) throw new Error('页面已切换，请回到知识库后重试。');
+      if (name === 'search') {
+        $('kbQuery').value = term;
+        offset = 0;
+        await navigate('search');
+        const limited = val('kbKind') || val('kbCategory') || $('kbPublicOnly').checked;
+        result = $('kbTotal').textContent + (limited ? '，已保留当前筛选条件。' : '。');
+      } else {
+        await navigate('organize', name);
+        $('kbOrganizer').scrollIntoView({ block: 'start' });
+        result = name === 'conflicts' ? '已打开冲突核对，尚未采信任何新参数。' : '已打开产品档案。';
+      }
+    }, '正在本机查找…', true);
+    return result;
+  }
+
+  function applyAssistantPreference(item) {
+    if (item?.scope !== 'kb' || item.kind !== 'search' || item.enabled === false) throw new Error('请选择可用的知识库检索记忆。');
+    return assistantAction('search', item.value);
+  }
+
+  return { sync, canLeave, resetConsent, openSection, assistantContext, applyAssistantPreference, assistantAction };
 }

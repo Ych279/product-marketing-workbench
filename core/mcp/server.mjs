@@ -8,6 +8,7 @@ import {
   saveWorkbenchConfig,
 } from '../config.mjs';
 import { findLocalBrowser } from '../browser.mjs';
+import { desktopChildRoot } from '../desktop-workspace.mjs';
 import {
   listWorkflows,
   listWorkflowTemplates,
@@ -18,7 +19,8 @@ import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
 import { resolveSkuDir } from '../../workflows/pdp-generator/paths.mjs';
 import { runFullQa, formatQaMarkdown } from '../../workflows/pdp-generator/steps.mjs';
 
-const rootDir = path.resolve(import.meta.dirname, '..', '..');
+const appRoot = path.resolve(import.meta.dirname, '..', '..');
+const rootDir = desktopChildRoot(appRoot);
 
 const TOOLS = [
   ...tableTools,
@@ -198,7 +200,7 @@ async function handleToolCall(name, args = {}) {
     }
 
     case 'workbench_new_sku': {
-      const cliArgs = [path.join(rootDir, 'scripts', 'new-sku.mjs')];
+      const cliArgs = [path.join(appRoot, 'scripts', 'new-sku.mjs')];
       if (args.template) cliArgs.push('--template', String(args.template));
       if (args.dir) cliArgs.push('--dir', String(args.dir));
       else if (args.sku) cliArgs.push(String(args.sku));
@@ -287,7 +289,7 @@ async function handleMessage(msg) {
           capabilities: { tools: {} },
           serverInfo: {
             name: 'product-marketing-workbench',
-            version: JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')).version,
+            version: JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')).version,
           },
         },
       });

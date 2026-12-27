@@ -10,6 +10,23 @@
   font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
 }
 .quick-open:hover { border-color: #8795ab; }
+#desktopRelease {
+  flex-basis: 100%; border-radius: 6px; background: var(--gold); color: var(--bg-sidebar);
+  text-align: center; text-decoration: none; padding: 7px 10px; font-weight: 700;
+}
+#desktopRelease:hover { text-decoration: underline; }
+#desktopWorkspace:not([hidden]) { display: grid; gap: 5px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+#openWorkspace {
+  display: flex; gap: 6px; align-items: center; border: 0; background: transparent;
+  color: var(--gold); padding: 0; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
+}
+#openWorkspace span:last-child { margin-left: auto; color: #dce4f2; font-weight: 400; font-size: 11px; }
+#openWorkspace:hover span:last-child { text-decoration: underline; }
+#workspacePath { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #dce4f2; font-size: 12px; }
+#desktopWorkspace small { color: #a2b1c7; font-size: 11px; }
+#workspaceSettings { margin-bottom: 18px; }
+#workspaceFullPath { color: #3a4b64; font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+#workspaceSettings p { margin: 6px 0 0; }
 .quick-open kbd, .q-close { font: inherit; font-size: 11px; border: 1px solid #46546a; padding: 1px 5px; border-radius: 5px; color: #ced9eb; margin-left: auto; }
 .sku-actions, .q-search, .q-tabs, .q-tip, .batch-actions, #batchTools { display: flex; align-items: center; gap: 10px; }
 .render-summary, #pdpGateNotice:not([hidden]) { display: flex; align-items: center; justify-content: space-between; }
@@ -103,6 +120,13 @@ label.batch-row:has(:checked) { background: #eef4ff; color: #1d4ed8; }
   .sidebar__brand { margin-bottom: 12px; padding-bottom: 12px; }
 }
 @media (max-width:940px) {
+  #desktopRelease { flex-basis: auto; padding-block: 4px; }
+  #desktopWorkspace:not([hidden]) {
+    display: flex; align-items: center; gap: 10px; background: transparent;
+    border: none; padding: 4px 6px; width: 100%; min-height: 26px;
+  }
+  #openWorkspace { flex-shrink: 0; }
+  #desktopWorkspace small { display: none; }
   .nav-caption, .quick-open kbd { display: none; }
   .nav-list, .nav-group { gap: 4px; }
   .nav-item, .quick-open { padding: 7px 10px; font-size: 13px; gap: 5px; }

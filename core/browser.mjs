@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 export function findLocalBrowser() {
   const candidates = [
-    process.env.BROWSER_PATH,
+    process.env.PMW_DESKTOP_WORKSPACE && !path.isAbsolute(process.env.BROWSER_PATH || '')
+      ? undefined : process.env.BROWSER_PATH,
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',

@@ -94,7 +94,9 @@ async function prepareDependencies(dir) {
 async function selfCheck(root) {
   const options = { cwd: root, windowsHide: true, timeout: 45_000 };
   try {
-    await exec(process.execPath, ['core/doctor.mjs'], options);
+    // This installer owns startup. Only pre-3.x clients require the
+    // compatibility handoff from the validation step.
+    await exec(process.execPath, ['core/doctor.mjs'], { ...options,env:{...process.env,PMW_NO_DESKTOP_HANDOFF:'1'} });
     await exec(process.execPath, ['--check', 'core/studio/public/app.js'], options);
     await exec(process.execPath, ['--input-type=module', '-e',
       "import {createStudioServer} from './core/studio/server.mjs'; createStudioServer()"], options);

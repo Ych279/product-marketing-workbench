@@ -26,20 +26,28 @@ try {
   } }));
   browser = await chromium.launch({ executablePath: requireLocalBrowser(), headless: true });
   const page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
+  let acceptLayout = false;
   page.setDefaultTimeout(8000);
   page.on('pageerror', err => errors.push(err.message));
   page.on('dialog', async dialog => {
     prompts.push(dialog.message());
-    if (dialog.message().startsWith('确认以下列允许公开引用')) await dialog.accept();
+    if (dialog.message().startsWith('确认以下列允许公开引用') ||
+      (acceptLayout && dialog.message().startsWith('将当前字段和顺序替换为'))) await dialog.accept();
     else await dialog.dismiss();
   });
-  await page.context().route('**/*', route => {
+  await page.context().route('**/*', async route => {
     const req = new URL(route.request().url());
     if (req.origin !== url) {
       errors.push('Unexpected third-party request');
       return route.abort();
     }
     if (req.pathname.startsWith('/api/table/')) requests.push(req.pathname.slice('/api/table/'.length));
+    // Exercise the same module callbacks as the global assistant, without
+    // exposing a test hook in the shipping application.
+    if (req.pathname === '/app.js') {
+      const response = await route.fetch();
+      return route.fulfill({ response, body: (await response.text()) + '\nglobalThis.testTable = table;' });
+    }
     return route.continue();
   });
   const ui = selector => page.locator(selector);
@@ -50,6 +58,12 @@ try {
   const count = async (n, k) => assert.equal(await content('#tableRowCount'), `已选 ${n} 款 · ${k} 列`);
   await page.goto(url);
   await click('[data-view=table]');
+  const action = (name, arg) => page.evaluate(([name, arg]) => testTable.assistantAction(name, arg), [name, arg]);
+  const apply = value => page.evaluate(value => testTable.applyAssistantPreference({ scope: 'table', kind: 'columns', value }), value);
+  const suggest = () => page.evaluate(() => testTable.assistantContext().suggestions.map(s => s.value));
+  await assert.rejects(action('list'), /先载入表格/);
+  await action('knowledge');
+  assert.ok(await ui('#tableKnowledge').isVisible());
   await click('#tablePaste');
   const rows = Array.from({ length: 101 }, (_, i) => `T-${i + 1}\t系列甲\t${i + 10}\t仅内部${i}`);
   await fill('#tableText', ['型号\t系列\t长度\t成本', ...rows, 'T-102\t甲\t100\t内部', 'T-102\t乙\t120\t内部'].join('\n'));
@@ -57,7 +71,22 @@ try {
   await ui('#tableDesk').waitFor();
   await count(0, 3);
   assert.ok(await ui('#tableUndo').isDisabled());
-  await click('#tableBatch');
+  await ui('[data-ts-column]').last().check();
+  assert.deepEqual(await suggest(), ['型号，系列，长度']);
+  await click('#tableUndo');
+  assert.match(await apply('长度，型号，未找到，成本'), /取消/);
+  await count(0, 3);
+  acceptLayout = true;
+  assert.match(await apply('长度，型号，未找到，成本'), /已应用 2.*未找到（缺失）.*成本（受限/);
+  assert.deepEqual(await suggest(), ['长度，型号']);
+  await count(0, 2);
+  await click('#tableUndo');
+  await count(0, 3);
+  assert.match(await action('filter','T-101'), /找到 1 款/);
+  await count(0, 3);
+  await fill('#tableSearch', '');
+  await action('list');
+  await assert.rejects(apply('型号'), /当前选表操作/);
   await fill('#tsLookupText', ' T-2 \nt-2\nT-101\nT-102\nT\n<unknown>');
   assert.match(await content('#tsLookupResult'), /清单重复 1 · 新增 2/);
   assert.match(await content('#tsLookupResult'), /匹配多行.*T-102/);
@@ -69,7 +98,7 @@ try {
   await fill('#tableSearch', 'T-2');
   await fill('#tableColSearch', '长度');
   assert.match(await content('#tableReviewHint'), /搜索外 1 款、2 列/);
-  await click('#tableReview');
+  await action('review');
   assert.match(await content('#tsReviewList'), /T-101/);
   assert.doesNotMatch(await content('#tsReviewList'), /T-2\b/);
   await click('#tsReviewRemove');
@@ -104,6 +133,7 @@ try {
   await click('#tsSaveAccess');
   await ui('#tableAudience').selectOption('external');
   assert.ok(await ui('#tableUndo').isDisabled());
+  assert.match(await apply('型号,系列,长度,成本'), /当前已是.*系列（受限.*成本（受限/);
   await count(2, 2);
   await click('#tableExport');
   assert.ok(await ui('#tableExportGo').isDisabled());
@@ -136,8 +166,18 @@ try {
   assert.match(csv, /T-101,110/);
   assert.doesNotMatch(csv, /系列|成本|内部|T-102/);
   assert.deepEqual(requests.filter(action => action !== 'state'), ['load', 'export']);
+  await close();
+  await click('#tableReplace');
+  await click('#tablePaste');
+  await fill('#tableText', '型号\t长度\t长度\tSKU\tＳＫＵ\t采购价\nT-101\t10\t20\tA\tB\t100');
+  await click('#tablePasteLoad');
+  await ui('#tableDialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(await suggest(), ['型号']);
+  await assert.rejects(apply('长度，长度（2），SKU，采购价'), /没有可应用的字段.*不唯一.*采购价（受限/);
+  await count(0, 5);
+  assert.deepEqual(requests.filter(action => action !== 'state'), ['load', 'export', 'load']);
   assert.deepEqual(errors, []);
-  console.log('✓ 选表界面通过清单匹配、跨页复核、隐藏行列、撤销重做、逐列授权和对外导出测试。');
+  console.log('✓ 选表通过助手查找、字段记忆、同名与敏感列拦截、清单匹配、跨页复核、撤销重做、逐列授权和对外导出。');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

@@ -13,9 +13,11 @@ import {
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
 import { createUpdater } from '../update.mjs';
+import { assertPersonalPath, programRoot } from '../desktop-workspace.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
+import { createAssistantApi } from './assistant.mjs';
 import { exportHistory } from './history.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
@@ -118,6 +120,7 @@ function isInsideDir(parentDir, targetPath) {
 }
 
 function assertWritableSkuDir(rootDir, skuDir) {
+  assertPersonalPath(rootDir, skuDir);
   if (isDemoSkuDir(rootDir, skuDir)) {
     throw Object.assign(
       new Error('内置演示目录 studio-demo 为只读示例，请先点击「+ 新建型号」创建您自己的产品目录后再上传素材或编辑文案。'),
@@ -675,13 +678,17 @@ function getDoctorSummary(rootDir) {
 }
 
 export function createStudioServer({
-  rootDir = path.resolve(import.meta.dirname, '..', '..'), autoCheck = false, fetchImpl,
+  rootDir = path.resolve(import.meta.dirname, '..', '..'), autoCheck = false, fetchImpl, desktopSession, onDesktopRestart,
 } = {}) {
+  const appRoot = programRoot(rootDir);
+  const desktop = appRoot !== rootDir;
+  if (desktop && !/^[a-f0-9]{64}$/.test(desktopSession || '')) throw new Error('桌面会话尚未初始化');
   const publicDir = path.join(import.meta.dirname, 'public');
   const recentExports = exportHistory(rootDir, 'render');
   const previewAssets = new Map();
-  const updater = createUpdater(rootDir, { fetchImpl });
+  const updater = createUpdater(appRoot, { fetchImpl, desktop, workspace:rootDir, onDesktopRestart });
   const knowledge = createKnowledgeApi(rootDir, fetchImpl);
+  const assistant = createAssistantApi(rootDir, fetchImpl);
   const table = createTableApi(rootDir, fetchImpl);
   const daily = createDailyApi(rootDir, { fetchImpl });
   let activeWrites = 0;
@@ -691,6 +698,10 @@ export function createStudioServer({
     try {
       const host = req.headers.host;
       const port = req.socket.localPort;
+      if (desktop && (host !== STUDIO_HOST + ':' + port || req.headers['x-pmw-session'] !== desktopSession)) {
+        return sendJson(res, 403, { error: '请从工作台桌面窗口访问' });
+      }
+      if (desktop) res.setHeader('Cache-Control', 'no-store');
       if (![STUDIO_HOST + ':' + port, 'localhost:' + port].includes(host) ||
           (req.headers.origin && req.headers.origin !== 'http://' + host) ||
           req.headers['sec-fetch-site'] === 'cross-site') {
@@ -712,15 +723,21 @@ export function createStudioServer({
         await readJsonBody(req, 1024);
         return sendJson(res, 200, updater.check());
       }
+      if (req.method === 'POST' && pathname === '/api/update/restart') {
+        const body = await readJsonBody(req, 1024);
+        if (!desktop || activeWrites) return sendJson(res,409,{ error:'请先完成桌面工作台的保存或导出。' });
+        await updater.restart(body?.version);
+        return sendJson(res,202,{ restarting:true });
+      }
       if (req.method === 'POST' && pathname === '/api/update/install') {
         const body = await readJsonBody(req, 1024);
         if (activeWrites) return sendJson(res, 409, { error: '请等待保存或导出完成再更新。' });
         return sendJson(res, 202, updater.install(body?.version));
       }
-      if (req.method === 'POST' && /^\/api\/update\/(diagnose|preview|install-local)$/.test(pathname)) {
+      if (req.method === 'POST' && /^\/api\/update\/(diagnose|preview|install-local|open-desktop)$/.test(pathname)) {
         const action = pathname.split('/').at(-1);
         const body = await readJsonBody(req, action === 'preview' ? 45 * 1024 * 1024 : 2048);
-        const install = action === 'install-local';
+        const install = action === 'install-local' || action === 'open-desktop';
         if (updater.locked() || (install && activeWrites)) return sendJson(res, 409, { error: '请等待当前操作完成。' });
         try {
           return sendJson(res, install ? 202 : 200, await updater.tools(action, body));
@@ -732,11 +749,13 @@ export function createStudioServer({
         activeWrites++;
       }
 
-      const moduleRoute = /^\/api\/(kb|table|daily)\/(.+)$/.exec(pathname);
+      const moduleRoute = /^\/api\/(kb|table|daily|assistant)\/(.+)$/.exec(pathname);
       if (moduleRoute) {
         const [, feature, action] = moduleRoute;
-        const handler = { kb: knowledge, table, daily }[feature];
-        const body = req.method === 'POST' ? await readJsonBody(req, feature === 'table' ? 36 * 1024 * 1024 : undefined) : Object.fromEntries(url.searchParams);
+        const handler = { kb: knowledge, table, daily, assistant }[feature];
+        if (feature === 'assistant') res.setHeader('Cache-Control', 'no-store');
+        const limit = feature === 'table' ? 36 * 1024 * 1024 : feature === 'assistant' ? 24 * 1024 : undefined;
+        const body = req.method === 'POST' ? await readJsonBody(req, limit) : Object.fromEntries(url.searchParams);
         try {
           const result = await handler.handle(req.method, action, body);
           if (result.image) {
@@ -759,7 +778,7 @@ export function createStudioServer({
         const ecomDef = loadWorkflowDefinition(rootDir, 'ecommerce-detail');
         const products = listProducts(rootDir);
         const editableFiles = listEditableFiles(rootDir);
-        const doctor = getDoctorSummary(rootDir);
+        const doctor = getDoctorSummary(appRoot);
 
         const shapeWf = (def) => ({
           id: def.id,
@@ -782,11 +801,12 @@ export function createStudioServer({
             defaults: t.defaults,
           }));
 
-        const mcpServerPath = path.join(rootDir, 'core', 'mcp', 'server.mjs');
+        const mcpServerPath = path.join(appRoot, 'core', 'mcp', 'server.mjs');
         const mcpConfig = {
           mcpServers: {
             'product-marketing-workbench': {
-              command: 'node',
+              command: desktop ? process.execPath : 'node',
+              ...(desktop ? { env: { PMW_DESKTOP_WORKSPACE: rootDir } } : {}),
               args: [mcpServerPath],
             },
           },
@@ -794,6 +814,7 @@ export function createStudioServer({
 
         return sendJson(res, 200, {
           rootDir,
+          desktop: desktop ? { workspace: rootDir, appVersion: updater.status().currentVersion } : null,
           configPath,
           configExists: exists,
           config: studioConfig(config),
@@ -826,6 +847,7 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '请先进入某个父目录并输入合法的文件夹名称' });
         }
         const target = path.join(path.resolve(parent), name);
+        assertPersonalPath(rootDir, target);
         fs.mkdirSync(target, { recursive: true });
         return sendJson(res, 200, { ok: true, path: target });
       }
@@ -934,7 +956,7 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '目录不存在或尚未创建' });
         }
         if (process.platform === 'win32') {
-          spawn('explorer.exe', [path.resolve(target)], { detached: true, stdio: 'ignore' }).unref();
+          spawn(path.join(process.env.SystemRoot, 'explorer.exe'), [path.resolve(target)], { detached: true, stdio: 'ignore' }).unref();
         }
         return sendJson(res, 200, { ok: true });
       }
@@ -1290,10 +1312,11 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '请输入新型号目录名或选择外部目录' });
         }
         if (!dir) outputParts(name);
-        const args = [path.join(rootDir, 'scripts', 'new-sku.mjs'), '--template', template];
+        const args = [path.join(appRoot, 'scripts', 'new-sku.mjs'), '--template', template];
         if (dir) args.push('--dir', dir);
         else args.push(name);
-        const out = execFileSync(process.execPath, args, { cwd: rootDir, encoding: 'utf8' });
+        const out = execFileSync(process.execPath, args, { cwd: rootDir, encoding: 'utf8', windowsHide: true,
+          env: desktop ? { ...process.env, PMW_DESKTOP_WORKSPACE: rootDir } : process.env });
         const targetDir = dir ? path.resolve(dir) : path.join(resolveProductsRoot(rootDir), name);
         return sendJson(res, 200, { ok: true, dir: targetDir, output: out });
       }
@@ -1422,15 +1445,17 @@ export function createStudioServer({
   });
 
   server.on('close', knowledge.clear);
+  server.on('close', () => assistant.clear?.());
+  server.canClose = () => !activeWrites && updater.status().state !== 'updating';
   if (autoCheck) server.once('listening', updater.check);
   return server;
 }
 
-export async function startStudioServer({ rootDir, port = 3210, openBrowser = false, autoCheck = false, fetchImpl } = {}) {
+export async function startStudioServer({ rootDir, port = 3210, openBrowser = false, autoCheck = false, fetchImpl, desktopSession, onDesktopRestart } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('端口必须是 0 到 65535 之间的整数');
   }
-  const server = createStudioServer({ rootDir, autoCheck, fetchImpl });
+  const server = createStudioServer({ rootDir, autoCheck, fetchImpl, desktopSession, onDesktopRestart });
 
   // Adjacent Windows ports may belong to a reserved range. Let the OS choose.
   try {
@@ -1444,6 +1469,7 @@ export async function startStudioServer({ rootDir, port = 3210, openBrowser = fa
 
   const actualPort = server.address().port;
   const localUrl = `http://${STUDIO_HOST}:${actualPort}`;
+  if (desktopSession) return { server, port: actualPort, host: STUDIO_HOST, url: localUrl };
   console.log(`\n========================================================`);
   console.log(`  个人产品营销工作台 UI 已启动`);
   console.log(`  仅限本机访问: ${localUrl}`);

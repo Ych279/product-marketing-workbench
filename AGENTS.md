@@ -6,6 +6,28 @@
 
 ---
 
+## v3.2.0 Windows 桌面版与兼容更新
+
+- 同一 GitHub 正式版须同时提供 `product-marketing-workbench-版本-windows.zip` 与 `product-marketing-workbench-版本-desktop-win-x64.zip`，先核对两个资产再设为最新正式版。兼容包遵守 v2 的 32 MiB 限额，严禁把桌面包改名冒充兼容包。
+- 旧 ZIP 更新器调用新版自检时，`core/desktop-bridge.mjs` 只接受匹配父进程、时间、版本、文件清单的旧版更新事务，必须等安装成功且解锁后才可启动桌面迁移。普通自检不触发。使用旧更新器的隔离测试要设置 `PMW_NO_DESKTOP_HANDOFF=1`，避免触碰真实桌面。
+- `core/desktop-payload.mjs`、`core/desktop-update.mjs`、`core/desktop-shortcuts.mjs` 分别负责下载解压、分版本安装和快捷方式接力。桌面升级只在用户确认后执行。程序与工作空间分开，应用不从工作空间读取可执行入口。保留浏览器备用 BAT。
+- 运行完整 verify 后，从已审核的同一 HEAD 使用全新指定目录构建两种正式包。另运行 `node scripts/test-desktop-transition.mjs --out-root "<验收目录>" --old "<原版 v2.7.0 Windows ZIP>" --bridge "<新版 Windows ZIP>" --zip "<新版桌面 ZIP>"`、`node scripts/test-desktop-shortcuts.mjs --out-root "<验收目录>"` 和下方桌面实机测试。桌面窗口测试串行执行。
+
+## v3.1.0 工作助手与业务记忆（已随 v3.2 发布）
+
+- `core/studio/public/assistant.js` 与 `assistant.css` 管理跨页面助手。由 `app.js` 分派用户确认的本机操作。选表、知识库、发文在各自模块中校验适用范围、待保存内容和权限。不得执行模型输出的指令。
+- `core/studio/assistant.mjs` 管理工作空间内的 `data/assistant-preferences.json`，偏好只经用户确认保存，禁止保存原件、模型凭据、问答历史或长期外发授权。偏好不能用作参数事实，不可改变公开范围。
+- 问答仅调用现有文字模型。先在本机预览，再凭五分钟内的一次性确认发送。发送前复查模型、偏好、引文和权限。引文只允许用户勾选的公开片段，禁止自动附上整页、内部资料和工作空间路径。
+- `npm.cmd run test:assistant` 用虚构资料、模拟服务及本机浏览器验收。已纳入 `npm.cmd run verify`。桌面自测另检查真实窗口中的模板建议与未配置模型提示。
+
+## v3.0.0 Windows 桌面基础（已随 v3.2 发布）
+
+- `scripts/desktop/Workbench.cs` 使用 WebView2 和内置 Node.js，`core/desktop.mjs` 通过私有管道为每次启动发放临时会话，禁止在 URL 或日志输出。退出时先核对未保存内容及后台操作。
+- `core/desktop-workspace.mjs` 隔离只读程序和个人资料。用户可接入已有旧版目录。仅运行程序包内置的受信工作流模块，严禁从个人工作空间载入执行脚本。向子进程和 MCP 传递 `PMW_DESKTOP_WORKSPACE`。
+- 默认联网检查 GitHub，诊断连接仅用于更新。桌面包独立分发，浏览器 ZIP 安装器不得覆盖桌面程序。
+- Windows x64 构建时先运行 `npm.cmd run verify`，再运行 `node scripts/build-desktop.mjs --out-root "<指定验收目录>"`。编译脚本使用 .NET Framework 编译器和校验过的 WebView2 SDK，首次下载依赖许可和 SDK 需要联网。桌面打包需提前准备锁文件对应的本机 npm 缓存。
+- `node scripts/package-desktop.mjs --out-root "<指定验收目录>" --shell-dir "<指定验收目录>\desktop-build"` 输出独立目录和 ZIP。用 `node scripts/smoke-desktop.mjs --out-root "<指定验收目录>" --app-dir "<解压后的程序目录>"` 验证实际窗口并目检截图。只允许本地预览使用未提交改动，正式发布前须审查工作树、提交并重新打包。禁止上传构建缓存、测试空间或任何用户资料。
+
 ## v2.7.0 常用工作与资料保护
 
 - Studio 快速查找位于 `core/studio/public/quick-find.js`。批量出图使用 `batch.js` 和 `core/studio/review.mjs`，复用原出图工作流，按素材、规则和渲染参数复核，禁止将演示内容作为正式批次导出。
@@ -77,7 +99,8 @@ product-marketing-workbench/
 ├── README.md                                 # 用户使用说明
 ├── CHAT_AI_PROMPT.md                         # 豆包 / DeepSeek 网页版专用提示词模板
 ├── workbench.config.example.json             # 本机路径与 AI 接口配置模板（开源安全）
-├── 工作台.bat                                 # Windows 双击主入口，仅监听本机 127.0.0.1 并自动打开浏览器
+├── 工作台.bat                                 # Windows 桌面启动与旧版迁移入口
+├── 工作台-浏览器版.bat                         # 浏览器备用入口，仅监听本机 127.0.0.1
 ├── 工作台-命令行.bat                           # 备选终端交互菜单入口
 ├── 创建桌面快捷方式.bat                         # 一键在当前 Windows 桌面生成「产品营销工作台」快捷方式
 ├── 一键更新工作台.bat                           # ZIP 正式包在线升级，Git 克隆版快进更新

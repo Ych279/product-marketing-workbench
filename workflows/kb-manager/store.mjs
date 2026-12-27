@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { loadWorkbenchConfig, requireOutputRoot } from '../../core/config.mjs';
+import { loadWorkbenchConfig, requireOutputRoot, resolveConfiguredPath } from '../../core/config.mjs';
+import { assertPersonalPath } from '../../core/desktop-workspace.mjs';
 import { hasIndex, productSchema, indexProduct, rulesFor } from './product-index.mjs';
 
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -19,9 +20,10 @@ export function list(value, size, length, name) {
 export function paths(rootDir, options = {}, write = false) {
   const { config } = loadWorkbenchConfig(rootDir);
   const raw = (options.kbDir ?? config.paths.kbDir ?? '').trim();
-  const kbDir = raw ? path.resolve(raw) : '';
+  const kbDir = raw ? resolveConfiguredPath(rootDir, raw) : '';
   const outputRoot = write ? requireOutputRoot({ rootDir, outRootOverride: options.outRoot }) : config.paths.outputRoot || '';
   if (write && !kbDir) no('请先选择知识库目录，原始资料会留在原处。');
+  if (write) assertPersonalPath(rootDir, kbDir);
   return { config, kbDir, outputRoot };
 }
 

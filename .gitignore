@@ -14,6 +14,7 @@ drafts/
 workspace-out/
 .workbench-updates/
 /.release-files.json
+.pmw-workspace.json
 *.db
 *.db-shm
 *.db-wal

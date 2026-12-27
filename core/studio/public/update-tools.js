@@ -19,9 +19,9 @@ function feedback(id, text, tone = '') {
   el.hidden = !text;
 }
 
-export function initUpdateTools({ api, showToast, requestUpdate, canUpdate }) {
+export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desktop = false }) {
   $('updatePanel').insertAdjacentHTML('beforeend',
-    '<button id="btnUpdateTools" type="button" aria-haspopup="dialog">网络诊断与本地更新</button>');
+    '<button id="btnUpdateTools" type="button" aria-haspopup="dialog">' + (desktop ? '网络诊断' : '网络诊断与本地更新') + '</button>');
   const dialog = document.createElement('dialog');
   dialog.id = 'updateTools';
   dialog.className = 'modal-card';
@@ -63,6 +63,10 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate }) {
         <p id="updateLocalResult" role="status" hidden></p>
       </div>
     </section>`;
+  if (desktop) {
+    dialog.querySelector('section:last-child').hidden = true;
+    dialog.querySelector('section p').textContent = '测试 GitHub 正式版查询。连接设置仅用于本次启动的更新检查和下载，不影响 AI、发文或系统代理。';
+  }
   document.body.append(dialog);
   const post = (action, body) => api('/api/update/' + action, { method: 'POST', body: JSON.stringify(body) });
   const port = $('updatePort');
@@ -101,12 +105,12 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate }) {
   port.oninput = () => feedback('updateDiagnosis', '');
   diagnose.onclick = async () => {
     pending(true);
-    feedback('updateDiagnosis', '正在测试版本接口和下载地址…');
+    feedback('updateDiagnosis', desktop ? '正在测试版本接口…' : '正在测试版本接口和下载地址…');
     try {
       const result = await post('diagnose', { proxy: proxy.value, port: port.valueAsNumber });
       const error = result.state === 'error';
       feedback('updateDiagnosis', error ? result.message :
-        'GitHub 版本接口和下载地址已连通。' + result.message, error ? 'error' : 'ok');
+        (desktop ? 'GitHub 版本接口已连通。' : 'GitHub 版本接口和下载地址已连通。') + result.message, error ? 'error' : 'ok');
       await requestUpdate();
     } catch (err) { feedback('updateDiagnosis', err.message, 'error'); }
     finally { pending(false); }

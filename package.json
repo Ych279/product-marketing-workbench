@@ -1,6 +1,6 @@
 {
   "name": "product-marketing-workbench",
-  "version": "2.7.0",
+  "version": "3.2.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
@@ -27,7 +27,9 @@
     "test:daily": "node scripts/test-daily-editorial.mjs && node scripts/test-daily-zhihu.mjs && node scripts/test-daily-queue.mjs && node scripts/test-daily-ui.mjs",
     "test:table": "node scripts/test-table-io.mjs && node scripts/test-product-table.mjs && node scripts/test-table-kb.mjs && node scripts/test-table-ui.mjs",
     "test:kb": "node scripts/test-kb-extract.mjs && node scripts/test-kb-ai.mjs && node scripts/test-kb.mjs && node scripts/test-product-extract.mjs && node scripts/test-incremental.mjs && node scripts/test-organizer.mjs",
-    "verify": "node core/doctor.mjs && npm.cmd run test"
+    "test:desktop": "node scripts/test-desktop-workspace.mjs && node scripts/test-package-desktop.mjs && node scripts/test-desktop-session.mjs && node scripts/test-desktop-payload.mjs && node scripts/test-desktop-update.mjs",
+    "test:assistant": "node scripts/test-assistant.mjs && node scripts/test-assistant-ui.mjs",
+    "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant"
   },
   "overrides": {
     "exceljs": {
