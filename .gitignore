@@ -17,6 +17,8 @@ workspace-out/
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
+知识库草稿/
 published-log.csv
 
 # Only the explicitly listed, original demo assets may ship.

@@ -282,3 +282,5 @@ export function loadXlsxFile(filePath, sheetSelector) {
     sheets: sheets.map((s) => s.name),
   };
 }
+
+export { readZipEntries, parseWorkbookSheets, parseSharedStrings, parseWorksheetRows, decodeXmlEntities };

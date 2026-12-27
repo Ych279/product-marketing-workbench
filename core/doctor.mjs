@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { loadWorkbenchConfig, resolveProductsRoot } from './config.mjs';
 import { findLocalBrowser } from './browser.mjs';
 import { missingIgnoreRules, checkGitIndex } from './release-check.mjs';
@@ -34,6 +35,24 @@ function runDoctor() {
       console.error('[环境] ' + name + ' 与锁定版本不一致，请检查锁文件并执行 npm.cmd ci --ignore-scripts');
       issues++;
     } else console.log('[环境] ' + name + ' ' + version + ' ✔');
+  }
+
+  const require = createRequire(import.meta.url);
+  try {
+    const db = new (require('node:sqlite').DatabaseSync)(':memory:');
+    try {
+      db.exec("CREATE VIRTUAL TABLE probe USING fts5(content, tokenize='trigram')");
+      console.log('[知识库] SQLite FTS5 中文检索 ✔');
+    } finally { db.close(); }
+  } catch {
+    console.warn('[知识库] 当前无法使用 SQLite FTS5，请安装 Node.js 22.13 或更高版本。');
+  }
+  try {
+    require('@napi-rs/canvas').createCanvas(1, 1);
+    console.log('[知识库] 图片与扫描页处理组件 ✔');
+  } catch {
+    console.error('[知识库] 缺少本机图像组件，请执行 npm.cmd ci --include=optional --ignore-scripts');
+    issues++;
   }
 
   // 2. Local Chrome/Edge

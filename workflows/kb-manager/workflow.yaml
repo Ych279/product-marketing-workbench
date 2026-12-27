@@ -1,17 +1,16 @@
 # ==============================================================================
-# 工作流占位配置：重度 PDF & 图片多模态知识库管理
-# 状态：planned（按用户规划排在后期开发，已按 OpenAI 兼容 + Gemini 原生双适配器预留）
+# 知识库只索引用户选择的目录，不移动原件。文字规划与视觉识别需逐次启用。
 # ==============================================================================
 id: kb-manager
-name: "PDF 与图片多模态知识库入库/秒搜"
-status: planned
-description: "解析文本型与扫描型 PDF、Word、Excel，并对大量产品实拍图做 SHA-256 去重与视觉打标，写入单文件 SQLite FTS5 秒搜索引"
+name: "个人知识库与资料试写"
+status: active
+description: "批量整理资料，汇总产品参数与出处，核对冲突后选取公开资料试写。"
 
 ingest:
-  supportedExtensions: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".docx", ".xlsx", ".csv", ".md"]
+  supportedExtensions: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".docx", ".xlsx", ".xlsm", ".csv", ".md", ".txt", ".yaml", ".yml"]
+  batchLimit: 100
   pdfScanThresholdCharsPerPage: 30
-  imageDedupAlgorithm: "sha256"
-  indexFile: "index/workbench.db"
+  # 文件摘要固定 SHA-256，索引固定保存在所选知识库目录的 index/workbench.db
 
 steps:
   - id: scan-inbox
@@ -26,6 +25,9 @@ steps:
   - id: parse-office
     name: "Word / Excel 清洗入库为标准结构化数据"
     enabled: true
+  - id: plan-library
+    name: "规划分类、描述和标签，列出需要人工确认的问题"
+    enabled: true
   - id: update-sqlite-index
-    name: "更新单文件 SQLite FTS5 全文与图片标签索引"
+    name: "确认后更新本机 SQLite 索引和产品档案，应用已保存的纠错规则"
     enabled: true

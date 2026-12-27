@@ -18,10 +18,12 @@
    * 支持产品图片 + 带对应产品图的 **Excel (`.xlsx` / `.xlsm`) / CSV / YAML** 表格 + 文字说明（含 Web UI 内直接上传素材与可视化表单编辑）→ 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
    * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
-4. **每日多平台产品发文工作流 `daily-content`（🚧 框架占位已注册，优先待实现）**：
+4. **每日多平台产品发文工作流 `daily-content`（🚧 框架占位已注册，待知识库稳定后推进）**：
    * 配置文件 `workflows/daily-content/workflow.yaml` 已就位，后续补齐 `steps.mjs`、小红书 `3:4` 卡片渲染器与 `skills/daily-content/SKILL.md`。
-5. **重度 PDF & 图片多模态知识库 `kb-manager`（🚧 独立一级模块，排在后期）**：
-   * 在 Studio UI 中与「工作流与模板编辑」并列独立，配置文件 `workflows/kb-manager/workflow.yaml` 与独立 `paths.kbDir` 已就位。
+5. **个人知识库 `kb-manager`（✅ v2.4.0）**：
+   * 独立的 Studio 页面支持按用途先规划分类、预览调整、确认入库、检索原文、按引文试写和保存本地稿件。文字规划和视觉识别需逐次启用。也可手动复制提示词并校验网页 AI 返回的方案。
+   * 新资料默认内部可见，试写只使用勾选的可公开引文。文章的限制词和别名合计最多两次。自动审稿仅提供辅助检查，禁止编造实测经历。尚无平台发布功能。
+   * 本地 AI 整理中心支持多目录增量扫描、产品档案、跨资料参数汇总、冲突核对和本库纠错记忆。调用 AI 辅助提取复用文字模型并须单次授权。确认事实与公开授权独立，禁止自动采纳冲突项。
 
 ---
 
@@ -35,7 +37,7 @@
 * **目标操作系统**：Windows（当前电脑与另一台部署电脑均为 **Windows**）。
 * **Shell 约束**：PowerShell 经常禁用 `npm.ps1`，命令行优先直接执行 `node ...`；确需调用 `npm` 时一律使用 `npm.cmd`。
 * **零重型浏览器下载**：无头截图复用系统自带的 **Google Chrome** 或 **Microsoft Edge**（`core/browser.mjs`，支持 `BROWSER_PATH` 覆盖）。
-* **零外部数据库依赖**：后续知识库索引采用本地单文件 **SQLite（FTS5）**，禁止引入 Docker / Postgres / Elasticsearch / Milvus。
+* **零外部数据库依赖**：知识库索引采用 Node.js 22.13+ 内置的单文件 **SQLite（FTS5）**，位于 `paths.kbDir/index/workbench.db`，禁止引入 Docker / Postgres / Elasticsearch / Milvus。
 
 ### 3. 仅使用项目级 Skill（严禁污染全局目录）
 * 所有工作流技能统一放置在当前工作区 `skills/<skill-name>/SKILL.md`。
@@ -71,7 +73,7 @@ product-marketing-workbench/
 ├── 一键更新工作台.bat                           # ZIP 正式包在线升级，Git 克隆版快进更新
 ├── 升级旧版.bat                               # 从新版 Windows ZIP 中选择旧安装目录，就地升级
 ├── 生成彩页.bat                               # 详情彩页快捷入口（内部同样遵守未选路径弹窗强校验）
-├── package.json                              # 依赖: js-yaml, playwright-core (ESM)
+├── package.json                              # js-yaml, playwright-core, pdfjs-dist, @napi-rs/canvas, image-size
 ├── core/
 │   ├── output.mjs                            # 验证子目录并为重复导出分配新版本
 │   ├── config.mjs                            # 本机配置读写 + requireOutputRoot 强校验门禁
@@ -85,7 +87,10 @@ product-marketing-workbench/
 │   ├── update-{source,archive,package,install}.mjs # GitHub 获取、归档校验、发布清单、备份和回滚
 │   ├── interactive.mjs                       # 备选终端交互菜单逻辑
 │   ├── mcp/server.mjs                        # ✅ 零依赖标准 MCP Server（stdio JSON-RPC，暴露 7 个工作台工具）
-│   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（零额外依赖，node:http）
+│   ├── ai.mjs                                # 文字和视觉模型双协议适配，限制请求与响应大小
+│   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（node:http）
+│       ├── kb.mjs                            # 本机知识库 API、30 分钟预览与草稿保存
+│       ├── organizer.mjs                     # 本机档案查询、冲突采信、纠错规则和可选文字 AI 建议
 │       ├── server.mjs                        # 本地 API 与静态服务（预览/出图/素材上传与编辑/目录浏览器/配置/MCP）
 │       └── public/                           # index.html / styles.css / app.js（工作流中心 / 素材与文案 / 知识库 / MCP）
 ├── workflows/
@@ -105,11 +110,18 @@ product-marketing-workbench/
 │   │   ├── steps.mjs                         # 复用共享渲染切片引擎
 │   │   └── templates/                        # ★ 4 套电商详情页转化模板 (ecom-flagship 等)
 │   ├── daily-content/workflow.yaml           # 🚧 工作流 3 占位：知乎/搜狐/小红书每日发文
-│   └── kb-manager/workflow.yaml              # 🚧 独立知识库占位：PDF/图片多模态知识库
+│   └── kb-manager/                          # ✅ 本地首版，workflow.yaml 与 steps.mjs 控制扫描、解析、规划和入库
+│       ├── extract.mjs                       # 文件解析、页码和表格行定位，可选视觉识别
+│       ├── store.mjs                         # 本地 SQLite FTS5、授权、去重与原件核对
+│       ├── incremental.mjs                   # 多目录增量队列与本地分批预览
+│       ├── product-extract.mjs               # 型号、字段和原文定位，文字 AI 建议需校验
+│       ├── product-index.mjs                 # SQLite v2 派生档案、单位比对、纠错重算及采信失效
+│       └── assistant.mjs                     # 分类规划、依据资料试写与审核
 ├── packs/audio-hifi/
 │   ├── rules.yaml                            # 可编辑行业规则（广告法敏感词库、阻抗校验、默认页脚）
 │   └── themes/                               # base.css + dark-gold / studio-silver / warm-tube
 ├── skills/
+│   ├── kb-manager/SKILL.md                   # 项目级技能：规划、入库与试写
 │   └── audio-detail-page/SKILL.md            # 项目级技能：详情彩页执行协议
 ├── scripts/                                  # 兼容命令入口（转发至 core/runner.mjs 与 pdp-generator）
 │   ├── build.mjs / qa-check.mjs / new-sku.mjs / test-workflow.mjs
@@ -140,16 +152,17 @@ node scripts/new-sku.mjs AMP-K200 --template catalog-clean
 node scripts/qa-check.mjs studio-demo
 node core/doctor.mjs
 node scripts/test-workflow.mjs
+npm.cmd run test:kb
 ```
 
 ---
 
 ## 四、🚧 后续升级路线图与开发顺序
 
-1. **优先方向 A：`workflows/daily-content/`（每日多平台发文 + 小红书 3:4 卡片图）**
+1. **优先完善 `workflows/kb-manager/`**
+   * 跟进实际资料的分类效果、识别质量、引用核对与文风反馈。真实资料、外发模型和对外发布须遵照用户授权范围。
+2. **后续方向 `workflows/daily-content/`（每日多平台发文 + 小红书 3:4 卡片图）**
    * 补齐 `workflows/daily-content/steps.mjs`、小红书 `1080×1440` 卡片渲染模板、`published-log.csv` 防撞题台账与项目级 `skills/daily-content/SKILL.md`，继续遵守 `requireOutputRoot` 自选路径机制。
-2. **后期方向 B：`workflows/kb-manager/`（PDF & 图片占比重的多模态知识库）**
-   * 补齐 PDF 双通道解析（文本 + 扫描页视觉识别）、图片 SHA-256 去重与视觉打标、Word/Excel 解析、单文件 SQLite FTS5 秒搜索引与 `skills/kb-manager/SKILL.md`，并接入 Studio UI 的知识库视图。
 
 ---
 

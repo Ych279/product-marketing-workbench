@@ -13,6 +13,7 @@ import {
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
 import { createUpdater } from '../update.mjs';
+import { createKnowledgeApi } from './kb.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
 import {
@@ -664,6 +665,7 @@ export function createStudioServer({
   const recentExports = [];
   const previewAssets = new Map();
   const updater = createUpdater(rootDir, { fetchImpl });
+  const knowledge = createKnowledgeApi(rootDir, fetchImpl);
   let activeWrites = 0;
 
   const server = http.createServer(async (req, res) => {
@@ -701,6 +703,20 @@ export function createStudioServer({
         if (updater.locked()) return sendJson(res, 409, { error: '工作台正在升级或需要恢复，请查看更新提示后重启。' });
         writing = true;
         activeWrites++;
+      }
+
+      if (pathname.startsWith('/api/kb/')) {
+        const body = req.method === 'POST' ? await readJsonBody(req) : Object.fromEntries(url.searchParams);
+        try {
+          const result = await knowledge.handle(req.method, pathname.slice('/api/kb/'.length), body);
+          if (result.image) {
+            res.writeHead(200, { 'Content-Type': result.mime, 'Cache-Control': 'no-store' });
+            return res.end(result.image);
+          }
+          return sendJson(res, 200, result);
+        } catch (err) {
+          return sendJson(res, err.status || 400, { error: err.message, code: err.code });
+        }
       }
 
       // ---------- API: Workbench State ----------
@@ -827,6 +843,7 @@ export function createStudioServer({
 
       if (req.method === 'POST' && pathname === '/api/ai-config') {
         const body = await readJsonBody(req);
+        const { config } = loadWorkbenchConfig(rootDir);
         const ai = {};
         for (const key of ['text', 'vision']) {
           const input = body.ai?.[key];
@@ -837,6 +854,13 @@ export function createStudioServer({
           }
           if (input.clearKey === true) target.apiKey = '';
           else if (typeof input.apiKey === 'string' && input.apiKey.trim()) target.apiKey = input.apiKey.trim();
+          const old = config.ai?.[key] || {};
+          const base = value => String(value || '').trim().replace(/\/+$/, '');
+          if (old.apiKey && target.apiKey === undefined &&
+              ((target.provider ?? old.provider) !== old.provider || base(target.baseUrl ?? old.baseUrl) !== base(old.baseUrl))) {
+            const type = key === 'text' ? '文字' : '视觉';
+            return sendJson(res, 400, { error: type + '模型的协议或地址已变更。请重新填写该接口的密钥，或勾选清除旧密钥后再保存。' });
+          }
           ai[key] = target;
         }
         const saved = saveWorkbenchConfig(rootDir, { ai });
@@ -1341,6 +1365,7 @@ export function createStudioServer({
     }
   });
 
+  server.on('close', knowledge.clear);
   if (autoCheck) server.once('listening', updater.check);
   return server;
 }

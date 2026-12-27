@@ -6,6 +6,8 @@
   <title>个人产品营销工作台 · Studio</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%2311161f'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-weight='900' font-size='36' fill='%23dfb76c'>W</text></svg>" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/kb.css" />
+  <link rel="stylesheet" href="/organizer.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -52,7 +54,7 @@
           <button class="nav-item nav-item--primary" data-view="kb">
             <span class="nav-item__icon">📚</span>
             <span class="nav-item__label">知识库</span>
-            <span class="pill pill--plan">待开发</span>
+            <span class="pill pill--ok">本机</span>
           </button>
         </div>
 
@@ -586,52 +588,291 @@
       <!-- VIEW 4 (Top-Level Pillar 2, Independent from Workflows): Multimodal Knowledge Base -->
       <main class="view-pane" id="view-kb">
         <div class="page-scroll">
-          <div class="page-header">
-            <h2>📚 个人多模态知识库 <span class="pill pill--plan-light">独立知识底座 · 后期开发</span></h2>
-            <p>与「工作流中心」完全独立：专门负责海量 <strong>PDF（文本型 + 扫描/彩页型）、产品图片、Word、Excel</strong> 的统一归档、去重打标与单文件 SQLite FTS5 秒搜，为下游所有工作流提供可靠数据源。</p>
+          <header class="kb-heading">
+            <div>
+              <h2>个人知识库 <span id="kbSummary" aria-live="polite"></span></h2>
+              <p id="kbDirDisplay">请选择一个目录存放本地索引。</p>
+            </div>
+            <div class="kb-actions">
+              <button class="btn btn--primary btn--sm" id="btnPickKbDir">选择知识库目录</button>
+              <button class="btn btn--outline btn--sm" id="btnOpenKbDir" disabled>打开目录</button>
+              <button class="btn btn--ghost btn--sm" id="btnClearKbDir" disabled title="保留原文件与索引">取消关联</button>
+            </div>
+          </header>
+          <nav class="kb-nav" aria-label="知识库功能">
+            <button data-kb-tab="plan" aria-pressed="true">建库规划</button>
+            <button data-kb-tab="organize" aria-pressed="false">AI 整理中心</button>
+            <button data-kb-tab="search" aria-pressed="false">资料检索</button>
+            <button data-kb-tab="write" aria-pressed="false">依据资料试写 <span class="count-dot" id="kbRefCount">0</span></button>
+          </nav>
+          <div id="kbGate" class="kb-notice" hidden>
+            <span id="kbGateText"></span>
+            <button class="link-btn" id="kbPickOutput">选择默认输出目录</button>
           </div>
+          <div id="kbFeedback" role="status" hidden></div>
+          <section class="kb-layout" data-kb-pane="plan" aria-label="建库规划">
+            <div class="card kb-stack">
+              <div class="kb-row">
+                <h3>规划我的知识库</h3>
+                <button id="kbDemo" class="link-btn">试用演示资料</button>
+              </div>
+              <label class="field">
+                <span>你希望用这些资料做什么？</span>
+                <textarea class="input" rows="3" id="kbGoal" maxlength="500" placeholder="例如，用规格表、操作手册和实物图回答客户的选购问题。按产品型号和用途整理。"></textarea>
+              </label>
+              <label class="field">
+                <span>原始资料目录（含子目录，可稍后再选）</span>
+                <span class="field-row">
+                  <input id="kbSourceDir" class="input" placeholder="选择或粘贴文件夹路径" />
+                  <button class="btn btn--outline" id="kbPickSource">选择目录</button>
+                </span>
+              </label>
+              <div class="kb-row">
+                <h4>本次规划</h4>
+                <button class="link-btn" data-kb-settings>配置 AI</button>
+              </div>
+              <div class="kb-consent">
+                <label><input type="checkbox" id="kbPlanText" disabled autocomplete="off" />使用文字 AI 规划分类</label>
+                <p>把目标发给 <strong data-kb-model="text"></strong>。扫描时还会发送文件名和每份资料前两段的摘录（最多 500 字）。</p>
+                <label id="kbReuseRow" hidden><input type="checkbox" id="kbReuse" disabled autocomplete="off" />让文字 AI 参考已存分类名（会发送分类名）</label>
+                <label><input type="checkbox" id="kbPlanVision" disabled autocomplete="off" />使用视觉 AI 识图</label>
+                <p>把图片或文字较少的 PDF 页转成 JPEG 预览，发给 <strong data-kb-model="vision"></strong>。长边最多 2048 像素，每份最多 20 张。</p>
+              </div>
+              <p class="kb-note">默认仅在本机处理。勾选后，扫描时就会发送数据，包含尚未确认可公开的资料。请先移出敏感文件。</p>
+              <div class="kb-actions">
+                <button id="kbStructure" class="btn btn--outline" disabled>先规划分类</button>
+                <button id="kbPlan" class="btn btn--primary" disabled>扫描并规划</button>
+              </div>
+              <p class="kb-note">「先规划分类」只看建库目标，不读文件。没有接口密钥也能在预览里复制提示词，使用网页版 AI。</p>
+            </div>
 
-          <!-- Independent KB Data Directory Selector -->
-          <div class="card" style="margin-bottom:16px;">
-            <div class="card__head">
-              <h3>知识库本地数据目录（跨电脑独立自选，不上传 GitHub）</h3>
-              <div class="field-row" style="width:auto;">
-                <button class="btn btn--primary btn--sm" id="btnPickKbDir">📁 选择知识库目录</button>
-                <button class="btn btn--ghost btn--sm" id="btnOpenKbDir" disabled>打开目录</button>
-                <button class="btn btn--ghost btn--sm" id="btnClearKbDir" disabled>清空</button>
+            <article class="card kb-example kb-stack" id="kbIntro">
+              <section id="kbSavedPlan" hidden>
+                <h3>已保存的分类</h3>
+                <div id="kbSavedCategories"></div>
+                <div id="kbQuestions"></div>
+              </section>
+              <section class="kb-stack" id="kbExample">
+              <div class="kb-row"><h3>从一个问题开始</h3><span class="kb-tag">虚构示例</span></div>
+              <p class="kb-question">浅木色书桌，音箱选什么颜色？</p>
+              <div class="kb-sample">
+                <span class="kb-mark" aria-hidden="true"></span>
+                <div>
+                  <strong>DEMO-001 A · 琥珀</strong>
+                  <p>暖橙色的圆形振膜与浅木色桌面相呼应。</p>
+                  <small>产品设计资料　/　spec.yaml</small>
+                </div>
+              </div>
+              <p>建库时可以调整分类、补充标签，决定哪些资料能公开引用。原文件留在原处。</p>
+              <p>检索时先核对原文，只把你选中的片段带入文章。没有实测记录，就不凭配色猜音质。</p>
+              </section>
+              <button class="btn btn--outline" data-kb-go="search" id="kbBrowse">查看已有资料 →</button>
+            </article>
+            <div id="kbReview" class="card kb-stack" hidden>
+              <div class="kb-row">
+                <h3 id="kbReviewTitle">确认入库内容</h3>
+                <span id="kbPlanMode" class="kb-tag"></span>
+              </div>
+              <div id="kbNotes"></div>
+              <details class="kb-consent" id="kbRefine">
+                <summary>让 AI 按你的意见调整分类</summary>
+                <label class="field">补充要求或回答上面的问题
+                  <textarea class="input" id="kbFeedbackText" rows="2" maxlength="1000" placeholder="例如，按使用场景分类，型号做标签。把实测记录和产品宣传资料分开。"></textarea>
+                </label>
+                <p>使用建库目标、预览中的分类名和补充意见。若有勾选资料，还会带上勾选的文件名和摘录。请先取消勾选敏感资料。</p>
+                <div class="kb-row">
+                  <button class="btn btn--outline btn--sm" id="kbReplan">发送给文字 AI 调整</button>
+                  <button class="link-btn" id="kbGetPrompt">用网页 AI 规划</button>
+                </div>
+                <div class="kb-stack" id="kbExternal" hidden>
+                  <label class="field">先核对摘录，再复制到你使用的 AI
+                    <textarea id="kbPlanPrompt" class="input" rows="5" readonly></textarea>
+                  </label>
+                  <button class="link-btn" id="kbCopyPlan">复制建库提示词</button>
+                  <label class="field">粘贴 AI 返回的完整 JSON
+                    <textarea id="kbPlanAnswer" class="input" rows="4" maxlength="200000"></textarea>
+                  </label>
+                  <button class="btn btn--outline btn--sm" id="kbImportPlan">校验并预览新方案</button>
+                </div>
+              </details>
+              <div class="kb-row">
+                <h4>分类与用途</h4>
+                <button class="link-btn" id="kbAddCategory">＋ 添加分类</button>
+              </div>
+              <div id="kbCategories"></div>
+              <div id="kbChecks" class="kb-row kb-checks">
+                <label><input type="checkbox" id="kbAllSelected" />全部入库</label>
+                <label><input type="checkbox" id="kbAllPublic" />所选均可公开引用</label>
+              </div>
+              <p class="kb-note" id="kbFileNote">只有勾选可公开引用的资料才能用于试写。请在 30 分钟内确认。取消入库不会删除已有索引。</p>
+              <p class="kb-note" id="kbStructureNote" hidden>保存后会补充新分类、更新同名分类的说明，已有资料保持原分类。请在 30 分钟内确认。</p>
+              <div id="kbDocuments"></div>
+              <div class="kb-row kb-confirm">
+                <span id="kbSelectedCount" aria-live="polite"></span>
+                <div class="kb-actions">
+                  <button class="btn btn--ghost btn--sm" id="kbDiscard">取消规划</button>
+                  <button class="btn btn--primary" id="kbCommit">确认入库</button>
+                </div>
               </div>
             </div>
-            <div class="muted-hint" id="kbDirDisplay" style="margin-top:0;">当前知识库目录：尚未选择</div>
-          </div>
+          </section>
 
-          <div class="card-row-3" style="margin-bottom:16px;">
-            <div class="card">
-              <div class="platform-tag">PDF 双通道解析</div>
-              <h4>文本型 + 扫描彩页全覆盖</h4>
-              <p class="muted-hint">文本 PDF 直接提取带页码溯源文本与表格；低文本扫描页自动转高清图交视觉模型提取参数表。</p>
-            </div>
-            <div class="card">
-              <div class="platform-tag">图片资产建档</div>
-              <h4>SHA-256 去重 + AI 自动打标</h4>
-              <p class="muted-hint">彻底告别微信乱命名图片：自动识别型号、视角（正面/背面接口/拆解）、分辨率与适用场景，1 秒搜图。</p>
-            </div>
-            <div class="card">
-              <div class="platform-tag">单文件本地秒搜</div>
-              <h4>SQLite FTS5 + 零外部数据库</h4>
-              <p class="muted-hint">精确命中型号、阻抗、芯片与图片标签，零 Docker 依赖，整目录可通过 Syncthing/网盘同步到另一台电脑。</p>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card__head">
-              <h3>知识库入库与索引配置（独立编辑 <code>kb-manager/workflow.yaml</code>）</h3>
-              <div class="field-row" style="width:auto;">
-                <button class="btn btn--outline btn--sm" id="btnReloadKbYaml">重新加载</button>
-                <button class="btn btn--primary btn--sm" id="btnSaveKbYaml">💾 校验并保存</button>
+          <section data-kb-pane="organize" aria-label="AI 整理中心" class="kb-stack" hidden>
+            <details class="card" id="kbBatch">
+              <summary><strong>增量整理</strong><span id="kbBatchLabel">扫描一个或多个资料目录</span></summary>
+              <div class="kb-stack">
+                <p class="kb-note">只在本机比对文件和现有索引，跳过未改动和重复内容。每批入库前可以核对，未找到的原件保留索引。重新启动后可再次扫描，接着处理未入库的文件。</p>
+                <div class="kb-row">
+                  <label for="kbScanDirs">资料目录 · 每行一个，最多 20 个</label>
+                  <div class="kb-actions">
+                    <button class="link-btn" id="kbScanDemo">填入演示目录</button>
+                    <button class="btn btn--outline btn--sm" id="kbAddDir">添加目录</button>
+                  </div>
+                </div>
+                <textarea class="input" id="kbScanDirs" rows="3" placeholder="选择目录或粘贴完整路径，包含子目录"></textarea>
+                <div class="kb-row">
+                  <div class="kb-actions">
+                    <label>每批最多 <input id="kbBatchSize" type="number" class="input" min="1" max="100" value="100" /> 份</label>
+                    <label><input id="kbDeep" type="checkbox" />逐个比对文件内容（更慢）</label>
+                  </div>
+                  <button class="btn btn--primary" id="kbScan" disabled>扫描变化</button>
+                </div>
+                <div id="kbProgress" class="kb-stack" hidden>
+                  <div id="kbScanStats" aria-live="polite"></div>
+                  <div id="kbScanNotes"></div>
+                  <div class="kb-row">
+                    <span class="kb-note" id="kbRemaining"></span>
+                    <div class="kb-actions">
+                      <button class="btn btn--outline" id="kbBatchAll">剩余资料按内部权限入库</button>
+                      <button class="btn btn--primary" id="kbNextBatch">预览下一批</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <div id="kbOrganizer"></div>
+          </section>
+          <section data-kb-pane="search" aria-label="资料检索" hidden>
+            <form id="kbSearchForm" class="kb-filter">
+              <input class="input" id="kbQuery" type="search" maxlength="128" aria-label="搜索资料" placeholder="搜文件名、正文、型号或标签" />
+              <select class="input" id="kbCategory" aria-label="按分类筛选"><option value="">全部分类</option></select>
+              <select class="input" id="kbKind" aria-label="按类型筛选">
+                <option value="">全部类型</option>
+                <option value="pdf">PDF</option>
+                <option value="image">图片</option>
+                <option value="word">Word</option>
+                <option value="table">表格</option>
+                <option value="text">文本</option>
+              </select>
+              <label><input type="checkbox" id="kbPublicOnly" />仅可公开</label>
+              <button class="btn btn--primary" id="kbSearch">搜索</button>
+            </form>
+            <div class="kb-layout">
+              <div class="card kb-stack">
+                <div class="kb-row">
+                  <h3 id="kbTotal">检索结果</h3>
+                  <button class="link-btn" data-kb-go="plan">导入资料</button>
+                </div>
+                <div id="kbResults"></div>
+                <div id="kbPage" class="kb-row"></div>
+              </div>
+              <div class="card kb-stack">
+                <div class="kb-row">
+                  <h3>来源与原文</h3>
+                  <button id="kbToWrite" class="btn btn--primary btn--sm" data-kb-go="write">带入试写</button>
+                </div>
+                <p id="kbSourceEmpty" class="kb-note">打开一份资料后，在此勾选需要引用的片段。</p>
+                <div id="kbDetail" class="kb-stack" hidden>
+                  <div class="kb-row">
+                    <h4 id="kbDocName"></h4>
+                    <button id="kbCopyPath" class="link-btn">复制原路径</button>
+                  </div>
+                  <p class="kb-note" id="kbPath"></p>
+                  <img id="kbImage" alt="" hidden />
+                  <div id="kbDocNotes"></div>
+                  <div class="kb-pair">
+                    <label class="field">分类<input id="kbEditCategory" class="input" list="kbCategoryList" maxlength="40" /></label>
+                    <label class="field">标签（逗号分隔）<input id="kbEditTags" class="input" /></label>
+                  </div>
+                  <div class="kb-row">
+                    <label><input type="checkbox" id="kbEditPublic" />可公开引用</label>
+                    <div class="kb-actions">
+                      <button id="kbRemove" class="btn btn--danger-ghost btn--sm">移除索引</button>
+                      <button id="kbEdit" class="btn btn--outline btn--sm">保存修改</button>
+                    </div>
+                  </div>
+                  <div id="kbParts"></div>
+                  <div id="kbPartPage" class="kb-row"></div>
+                </div>
               </div>
             </div>
-            <textarea id="kbYamlTextarea" class="code-editor" style="min-height:260px;" spellcheck="false"></textarea>
-          </div>
+          </section>
+
+          <section class="kb-layout" data-kb-pane="write" aria-label="依据资料试写" hidden>
+            <div class="card kb-stack">
+              <div class="kb-row">
+                <h3 id="kbEvidenceTitle">已选引文</h3>
+                <button class="link-btn" data-kb-go="search">去检索 →</button>
+              </div>
+              <div id="kbEvidence"></div>
+              <label class="field">写作方向
+                <textarea id="kbDirection" class="input" rows="2" maxlength="500" placeholder="写给谁，想说清哪个问题？"></textarea>
+              </label>
+              <label class="field">你的观点或亲身经历
+                <textarea id="kbOpinion" class="input" rows="2" maxlength="2000" placeholder="哪条建议最值得说？有真实例子就写在这里。"></textarea>
+              </label>
+              <label class="field">个人风格样例
+                <textarea id="kbVoice" class="input" rows="3" maxlength="2000" placeholder="粘贴几句自己写过的话，作为语气参考。"></textarea>
+              </label>
+              <label class="field">限制词与别名（最多 12 个，用逗号分隔）
+                <input id="kbKeywords" class="input" placeholder="桌面搭配，琥珀色" />
+                <span class="kb-note">标题和正文合计最多出现两次，可以不用。</span>
+              </label>
+              <div class="kb-consent">
+                <div class="kb-row">
+                  <label><input type="checkbox" id="kbWriteAI" disabled autocomplete="off" />本次使用文字 AI</label>
+                  <button class="link-btn" data-kb-settings>配置 AI</button>
+                </div>
+                <p>把建库目标、所选引文、文件名、出处和以上写作要求发给 <strong data-kb-model="text"></strong>。不勾选时，在本地生成提纲和提示词。</p>
+              </div>
+              <button class="btn btn--primary" id="kbWrite">生成本地提纲</button>
+            </div>
+            <div class="card kb-stack">
+              <div class="kb-row">
+                <h3>试写稿 <span id="kbMode"></span></h3>
+                <button class="btn btn--outline btn--sm" id="kbCopy" disabled>复制文稿</button>
+              </div>
+              <input id="kbTitle" class="input" aria-label="文章标题" placeholder="文章标题" />
+              <textarea id="kbBody" class="input" aria-label="正文" placeholder="可以直接写，也可以先生成提纲。&#10;&#10;写具体的选择和理由，保留你自己的语气。"></textarea>
+              <div class="kb-row">
+                <h4>本地复核</h4>
+                <span class="kb-note" id="kbCount">0 字</span>
+              </div>
+              <div id="kbAudit" role="status"></div>
+              <div id="kbWriteNotes"></div>
+              <p id="kbPromptStale" class="kb-note" hidden>写作要求或依据有变化，原提示词已失效。再次生成后可查看新的提示词。</p>
+              <details id="kbPromptBox" hidden>
+                <summary>查看本次提示词与引用</summary>
+                <textarea class="input" rows="6" id="kbPrompt" aria-label="本次提示词" readonly></textarea>
+                <button class="link-btn" id="kbCopyPrompt">复制提示词</button>
+              </details>
+              <div class="kb-row">
+                <button id="kbClear" class="btn btn--ghost btn--sm">清空试写</button>
+                <button class="btn btn--primary" id="kbSave" disabled>保存文稿和出处</button>
+              </div>
+              <p class="kb-note" id="kbSaveInfo">保存时，工作台会在本地记住风格样例与关键词。</p>
+            </div>
+          </section>
+
+          <datalist id="kbCategoryList"></datalist>
+          <details class="card" id="kbAdvanced">
+            <summary>高级设置 · 知识库工作流 YAML</summary>
+            <div class="kb-row">
+              <button class="btn btn--outline btn--sm" id="btnReloadKbYaml">重新加载</button>
+              <button class="btn btn--primary btn--sm" id="btnSaveKbYaml">校验并保存</button>
+            </div>
+            <textarea id="kbYamlTextarea" aria-label="知识库工作流配置" class="code-editor" spellcheck="false"></textarea>
+          </details>
         </div>
       </main>
 
@@ -640,7 +881,7 @@
         <div class="page-scroll">
           <div class="page-header">
             <h2>🔌 MCP 工具接入与 AI 接口配置</h2>
-            <p><strong>推荐优先使用 MCP 方式接入</strong>：把本工作台作为标准 MCP Server 挂进 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，无需额外填 API Key，AI 直接调用本工作台全部能力。</p>
+            <p>把本工作台作为 MCP Server 接入 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，可直接调用下方 7 个工具。知识库在工作台内单独管理。</p>
           </div>
 
           <!-- MCP Server One-Click Copy Card -->
@@ -664,7 +905,7 @@
 
           <div class="page-header" style="margin-top:8px;">
             <h2 style="font-size:17px;">方式二（可选）：工作台内置 AI 直连 API 配置</h2>
-            <p>当前出图不需要密钥。以下配置供后续功能使用，密钥以明文保存在本机 <code>workbench.config.json</code>，保存后不回显。</p>
+            <p>出图和本地建库不需要密钥。知识库经你确认后才会向对应 AI 接口发送资料。密钥以明文保存在本机 <code>workbench.config.json</code>，保存后不回显。切换接口地址或协议时请重新填写或清除旧密钥。</p>
           </div>
 
           <div class="wf-grid-2">

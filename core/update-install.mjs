@@ -9,7 +9,9 @@ const exec = promisify(execFile);
 const history = '.workbench-updates';
 const editable = /^(?:products\/|packs\/|workflows\/(?:.*\/templates\/|.*\.(?:css|ya?ml|json)$))/;
 // v2.1 had no manifest. Upgrade only the three unchanged, superseded demo texts.
-// Editable templates and rules were identical in 2.1, 2.2 and 2.3.
+// The 2.1–2.3 archives shared this stock KB placeholder. Never replace a
+// custom workflow in a manifestless install on the strength of its name alone.
+const legacyKb = 'd0efde58a5a4e4eba14750bbfaa69a0a078c7d12bc56902b553da6bab3439d6c';
 const legacyDemo = {
   'products/studio-demo/spec.yaml': '087ac2254a7b7369b035eeb568e8fd3f14679dc16c7d410c5a3fb130ce3a51ba',
   'products/studio-demo/tables/series-models.csv': '4098c6a964696ed179a1f0729959d6791ab8cae5ca07d41dc96c6e1d2f9ccab3',
@@ -28,6 +30,8 @@ function planChanges(root, files, version) {
     if (previous?.equals(bytes)) continue;
     if (exists && editable.test(name)) {
       const stock = original[name] === sha256(previous) ||
+        (name === 'workflows/kb-manager/workflow.yaml' && !original[name] &&
+          ['2.1.0','2.2.0','2.3.0'].includes(version) && legacyKb === sha256(previous.toString().replaceAll('\r\n','\n'))) ||
         (version === '2.1.0' && legacyDemo[name] === sha256(previous.toString().replaceAll('\r\n', '\n')));
       if (!stock) {
         preserved.push(name);
@@ -55,7 +59,7 @@ function needsDependencies(root, files) {
 }
 
 async function prepareDependencies(dir) {
-  const args = ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
+  const args = ['ci', '--include=optional', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
   const win = process.platform === 'win32';
   try {
     await exec(win ? 'cmd.exe' : 'npm', win ? ['/d', '/c', 'npm.cmd', ...args] : args,

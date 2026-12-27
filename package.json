@@ -1,11 +1,13 @@
 {
   "name": "product-marketing-workbench",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
-  "description": "Windows 本地产品营销工作台，上传图片和 Excel / CSV，编辑文案并生成产品彩页和电商详情页，支持 MCP 与可编辑模板",
-  "engines": { "node": ">=22" },
+  "description": "Windows 本地产品营销工作台，支持多模态知识库、AI 整理中心、参数冲突核对、引文试写、产品彩页与电商详情页生成",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "studio": "node core/studio/server.mjs --open",
@@ -21,11 +23,15 @@
     "build": "node scripts/build.mjs",
     "qa": "node scripts/qa-check.mjs",
     "new-sku": "node scripts/new-sku.mjs",
-    "test": "node scripts/test-workflow.mjs && node scripts/test-update-source.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs",
+    "test": "node scripts/test-workflow.mjs && node scripts/test-update-source.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs && npm.cmd run test:kb",
+    "test:kb": "node scripts/test-kb-extract.mjs && node scripts/test-kb-ai.mjs && node scripts/test-kb.mjs && node scripts/test-product-extract.mjs && node scripts/test-incremental.mjs && node scripts/test-organizer.mjs",
     "verify": "node core/doctor.mjs && npm.cmd run test"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "image-size": "2.4.0",
     "js-yaml": "5.6.1",
+    "pdfjs-dist": "6.5.438",
     "playwright-core": "1.66.1"
   }
 }

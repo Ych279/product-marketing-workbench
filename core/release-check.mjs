@@ -22,7 +22,8 @@ export function missingIgnoreRules(root) {
 export function privateFile(file) {
   return (/^products\//i.test(file) && !demoFiles.includes(file)) ||
     /(^|\/)(workbench\.config\.json|\.env(\..*)?|\.npmrc|published-log\.csv)$/i.test(file) ||
-    /(^|\/)(workspace-out|\.workbench-updates|data|inbox|kb|drafts|node_modules)\//i.test(file) ||
+    /(^|\/)(workspace-out|\.workbench-updates|data|inbox|kb|drafts|知识库草稿|node_modules)\//i.test(file) ||
+    /\.db-(?:journal|wal|shm)$/i.test(file) ||
     /\.(?:pdf|jpg|jpeg|png|webp|heic|avif|bmp|gif|docx?|xls[xmb]?|zip|db|sqlite\d*|pem|key|pfx)$/i.test(file);
 }
 

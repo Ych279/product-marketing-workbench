@@ -1,3 +1,5 @@
+import { initKnowledgeBase } from './kb.js';
+
 const appState = {
   serverState: null,
   activeRenderWorkflow: 'pdp-generator', // 'pdp-generator' (详情彩页) | 'ecommerce-detail' (电商详情页)
@@ -130,6 +132,7 @@ async function requestUpdate(action = 'status') {
 function confirmUpdate() {
   if (updateStatus.state !== 'available' || updateStatus.mode !== 'zip') return;
   if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
+  if (!kb.canLeave('更新工作台')) return;
   if (editedFields.size && editorSource === productQueryString()) {
     return showToast('请先保存「素材与文案」中的修改。', 'err');
   }
@@ -331,12 +334,13 @@ function getProductSource() {
 
 function updatePathBanner() {
   const savedOut = (appState.serverState?.config?.paths?.outputRoot || '').trim();
-  const effectiveOut = getEffectiveOutRoot();
+  const kbActive = $('view-kb').classList.contains('is-active');
+  const effectiveOut = kbActive ? savedOut : getEffectiveOutRoot();
   const badge = $('pathBadge');
   const display = $('pathDisplay');
 
   if (effectiveOut) {
-    badge.textContent = $('tempOutRoot').value ? '临时输出目录' : '默认输出目录';
+    badge.textContent = !kbActive && $('tempOutRoot').value ? '临时输出目录' : '默认输出目录';
     badge.className = 'path-badge path-badge--ok';
     display.textContent = effectiveOut;
     $('btnOpenOutput').disabled = false;
@@ -354,9 +358,8 @@ function updatePathBanner() {
   updateRunButton();
 
   const kbDir = (appState.serverState?.config?.paths?.kbDir || '').trim();
-  $('kbDirDisplay').textContent = kbDir
-    ? `当前知识库目录：${kbDir}`
-    : '当前知识库目录：尚未选择（建议放在独立盘符目录，便于多台电脑通过网盘/Syncthing 同步）';
+  $('kbDirDisplay').textContent = kbDir || '选择一个目录保存本地索引。原始资料可以放在其他文件夹。';
+  $('btnPickKbDir').textContent = kbDir ? '切换知识库目录' : '选择知识库目录';
   $('btnOpenKbDir').disabled = !kbDir;
   $('btnClearKbDir').disabled = !kbDir;
 }
@@ -1315,6 +1318,7 @@ async function loadKbYamlFile() {
 }
 
 function switchMainView(viewId) {
+  kb.resetConsent();
   document.querySelectorAll('.nav-item').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.view === viewId);
   });
@@ -1324,6 +1328,7 @@ function switchMainView(viewId) {
     document.querySelectorAll('.view-pane').forEach((p) => {
       p.classList.toggle('is-active', p.id === 'view-pdp');
     });
+    updatePathBanner();
     syncControlsFromActiveRenderState();
     refreshPreview();
     return;
@@ -1332,6 +1337,8 @@ function switchMainView(viewId) {
   document.querySelectorAll('.view-pane').forEach((p) => {
     p.classList.toggle('is-active', p.id === `view-${viewId}`);
   });
+  updatePathBanner();
+  if (viewId === 'kb') kb.sync();
 }
 
 function switchSubtab(name) {
@@ -1352,6 +1359,7 @@ async function loadState(preservePreview = false) {
     if (!appState.renderState[id]) setRenderDefaults(id, null, getWfDef(id).defaultPreset);
   }
   updatePathBanner();
+  if ($('view-kb').classList.contains('is-active')) kb.sync();
   renderDoctor(appState.serverState.doctor);
   renderSkuSelect();
   syncControlsFromActiveRenderState();
@@ -1480,7 +1488,8 @@ function bindEvents() {
   });
 
   $('btnOpenOutput').addEventListener('click', async () => {
-    const p = getEffectiveOutRoot();
+    const p = $('view-kb').classList.contains('is-active')
+      ? appState.serverState?.config?.paths?.outputRoot : getEffectiveOutRoot();
     if (!p) return;
     try {
       await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: p }) });
@@ -1502,10 +1511,11 @@ function bindEvents() {
   // Independent KB directory picker
   $('btnPickKbDir').addEventListener('click', async () => {
     const chosen = await openFolderPicker({
-      title: '请选择知识库本地数据目录（用于存放 PDF、图片与 SQLite 索引）',
+      title: '选择保存知识库索引的目录，可使用空文件夹',
       initialDir: appState.serverState?.config?.paths?.kbDir || '',
     });
-    if (!chosen) return;
+    if (!chosen || chosen === appState.serverState?.config?.paths?.kbDir) return;
+    if (appState.serverState?.config?.paths?.kbDir && !kb.canLeave('切换知识库')) return;
     try {
       await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ kbDir: chosen }) });
       await loadState(true);
@@ -1526,10 +1536,11 @@ function bindEvents() {
   });
 
   $('btnClearKbDir').addEventListener('click', async () => {
+    if (!kb.canLeave('取消关联')) return;
     try {
       await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ kbDir: '' }) });
       await loadState(true);
-      showToast('已清空知识库目录配置');
+      showToast('已取消关联，原文件和索引都已保留');
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -2003,6 +2014,10 @@ function bindEvents() {
   });
 }
 
+const kb = initKnowledgeBase({
+  api, showToast, openFolderPicker, switchMainView, escapeText,
+  getConfig: () => appState.serverState?.config,
+});
 bindEvents();
 requestUpdate();
 loadState().catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));

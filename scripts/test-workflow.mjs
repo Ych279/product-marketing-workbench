@@ -51,7 +51,8 @@ await test('公开示例只包含六个文件，其他产品、私密配置与�
   for (const name of demoFiles) assert.equal(privateFile(name), false);
   for (const name of ['products/real/spec.yaml', 'products/studio-demo/images/other.svg',
     'products/studio-demo/tables/other.csv', 'workbench.config.json', '.env.local',
-    'workspace-out/preview.html', '.workbench-updates/backup/app.js', 'inbox/data.txt', 'example.PDF', 'private.JPG', 'table.xlsm', 'table.XLSX']) {
+    'workspace-out/preview.html', '.workbench-updates/backup/app.js', 'inbox/data.txt', 'example.PDF', 'private.JPG',
+    '资料/知识库草稿/草稿.md', 'index/workbench.db-journal', 'table.xlsm', 'table.XLSX']) {
     assert.equal(privateFile(name), true, name);
   }
 });
@@ -131,13 +132,13 @@ await test('复制演示目录后质检可发现残留文案，真实资料不�
 });
 
 // 2. Workbench registry & selectable templates
-await test('工作台注册表：包含 pdp-generator/ecommerce-detail (active) 与 daily-content/kb-manager (planned)', () => {
+await test('工作台注册表：彩页、电商详情页、知识库已启用，每日发文仍待开发', () => {
   const wfs = listWorkflows(rootDir);
   const map = Object.fromEntries(wfs.map((w) => [w.id, w]));
   assert.equal(map['pdp-generator']?.status, 'active');
   assert.equal(map['ecommerce-detail']?.status, 'active');
   assert.equal(map['daily-content']?.status, 'planned');
-  assert.equal(map['kb-manager']?.status, 'planned');
+  assert.equal(map['kb-manager']?.status, 'active');
 });
 
 await test('彩页与电商详情页可选模板库：各自 4 套模板全部可发现且具备独立 override.css', () => {

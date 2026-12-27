@@ -107,6 +107,8 @@ function printHelp() {
   node core/runner.mjs templates [pdp-generator]
   node core/runner.mjs inspect <workflow-id>
   node core/runner.mjs run <workflow-id> [参数...]
+  node core/runner.mjs run kb-manager --dir "<资料目录>" --kb-dir "<知识库目录>" --out-root "<输出目录>" [--goal "<用途>"] [--confirm-import]
+  知识库命令默认只作本地预览。--confirm-import 按预览规则入库，均为内部资料。
 
 详情彩页工作流 (pdp-generator) 常用参数:
   --sku <型号名>            产品型号（如 studio-demo）
@@ -173,6 +175,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     const options = {
       sku: flags.sku || positional[2],
       dir: flags.dir,
+      kbDir: flags['kb-dir'],
+      goal: flags.goal,
+      confirmImport: flags['confirm-import'] === true,
       template: flags.template,
       preset: flags.preset,
       theme: flags.theme,

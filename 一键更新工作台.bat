@@ -23,7 +23,7 @@ if errorlevel 1 (
 )
 (
   git pull --ff-only
-  if not errorlevel 1 call npm.cmd ci --ignore-scripts --no-audit --no-fund
+  if not errorlevel 1 call npm.cmd ci --include=optional --ignore-scripts --no-audit --no-fund
   if not errorlevel 1 node core\doctor.mjs
   if errorlevel 1 (
     echo 更新未完成，请检查上方错误。
