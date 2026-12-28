@@ -12,6 +12,7 @@ const shellFiles = ['工作台.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microso
 const extra = ['core/desktop.mjs', 'core/desktop-workspace.mjs', 'core/desktop-update.mjs',
   'core/setup.mjs', 'core/workspace-transfer.mjs', 'core/desktop-entries.mjs',
   'workflows/pdp-generator/sheet-media.mjs','workflows/pdp-generator/sheet-products.mjs',
+  'workflows/pdp-generator/flyer-extras.mjs',
   'core/studio/sheet-import.mjs','core/studio/sheet-copy.mjs','core/studio/public/sheet-fill.js','core/studio/public/sheet-fill.css',
   'core/desktop-payload.mjs','core/desktop-bridge.mjs','core/desktop-shortcuts.mjs',
   'core/studio/assistant.mjs', 'core/studio/public/assistant.js', 'core/studio/public/assistant.css',
@@ -54,7 +55,7 @@ export function desktopSources(root, version) {
   if (Object.values(defaults.paths).some(Boolean) || Object.values(defaults.ai).some(item => item.apiKey)) {
     throw new Error('示例配置必须移除本机路径和密钥。');
   }
-  for (const name of extra) if (fs.existsSync(path.join(root, name))) files.set(name, null);
+  for (const name of extra) if (!files.has(name) && fs.existsSync(path.join(root, name))) files.set(name, null);
   for (const name of files.keys()) {
     if (privateFile(name)) throw new Error('发现不可分发的文件。');
     if (name.endsWith('.mjs') || name.startsWith('core/studio/public/') || /^package(-lock)?\.json$/.test(name)) {

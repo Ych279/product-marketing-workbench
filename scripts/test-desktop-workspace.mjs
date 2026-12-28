@@ -37,7 +37,11 @@ try {
   const inRoot = name => path.join(root, name);
   assert.equal(programRoot(root), appRoot);
   assert.equal(listWorkflows(root).length, 5);
-  assert.equal(listWorkflowTemplates(root).length, 4);
+  const templates = listWorkflowTemplates(root);
+  assert.equal(templates.length, 5);
+  const teal = templates.find(t => t.id === 'stage-teal');
+  assert.equal(teal.layout, 'stage-teal');
+  assert.ok(teal.cssPath && fs.existsSync(teal.cssPath));
   assert.equal(listWorkflowTemplates(root, 'ecommerce-detail').length, 4);
   assert.ok(!fs.readdirSync(root, { recursive: true }).some(name => /\.(?:m?js|bat|exe)$/.test(name)));
   assert.equal(fs.existsSync(inRoot('workbench.config.json')), false);
@@ -63,6 +67,15 @@ try {
     assert.equal((await fetch(url + '/api/state')).status, 403);
     const state = await get('/api/state');
     assert.equal(state.desktop.workspace, root);
+    assert.ok(state.templates.some(t => t.id === 'stage-teal'));
+    assert.ok(!state.ecomTemplates.some(t => t.id === 'stage-teal'));
+    const clone = await post('/api/templates/clone', {
+      workflowId: 'pdp-generator', baseId: 'stage-teal', newId: 'my-stage', name: '自定义双栏',
+    });
+    assert.equal(clone.status, 200);
+    const copy = listWorkflowTemplates(root).find(t => t.id === 'my-stage');
+    assert.equal(copy.layout, 'stage-teal');
+    assert.deepEqual(fs.readFileSync(copy.cssPath), fs.readFileSync(teal.cssPath));
     assert.deepEqual(state.products.map(product => product.id), ['studio-demo']);
     const mcp = state.mcpConfig.mcpServers['product-marketing-workbench'];
     assert.equal(mcp.env.PMW_DESKTOP_WORKSPACE, root);
@@ -88,6 +101,12 @@ try {
   // A selected v2 installation can contain arbitrary JS. Never import it.
   put('旧版/package.json', '{"name":"product-marketing-workbench","version":"2.7.0"}');
   put('旧版/workflows/registry.json', fs.readFileSync(inRoot('workflows/registry.json')));
+  const catalog = '旧版/workflows/pdp-generator/templates/registry.json';
+  const v1 = { version: 1, defaultTemplate: 'my-old', templates: [
+    { id: 'my-old' }, { id: 'hifi-flagship' }, { id: 'compact-cards', enabled: false },
+  ] };
+  put(catalog, JSON.stringify(v1));
+  put('旧版/workflows/pdp-generator/templates/my-old/template.yaml', 'id: my-old\nname: 旧模板\n');
   put('旧版/workflows/pdp-generator/steps.mjs', 'throw Error("workspace script executed");');
   put('旧版/scripts/new-sku.mjs', 'throw Error("workspace script executed");');
   put('旧版/workbench.config.json', '{"paths":{"productsDir":"我的产品"}}');
@@ -107,6 +126,17 @@ try {
     return JSON.parse(result.content[0].text);
   };
   assert.equal(rpc('workbench_status').rootDir, legacy);
+  const available = rpc('workbench_list_templates').templates;
+  assert.deepEqual(available.map(t => t.id), ['my-old', 'hifi-flagship', 'stage-teal']);
+  assert.equal(available[0].isDefault, true);
+  assert.equal(fs.readFileSync(file(catalog), 'utf8'), JSON.stringify(v1));
+  for (const changed of [
+    { ...v1, templates: [...v1.templates, { id: 'stage-teal', enabled: false }] },
+    { ...v1, version: 2 },
+  ]) {
+    fs.writeFileSync(file(catalog), JSON.stringify(changed));
+    assert.deepEqual(listWorkflowTemplates(prepare(legacy)).map(t => t.id), ['my-old', 'hifi-flagship']);
+  }
   // Use a disposable copy of the selector so even a regression cannot write
   // workbench.config.json in the developer's program directory.
   const selectorApp = file('测试程序');

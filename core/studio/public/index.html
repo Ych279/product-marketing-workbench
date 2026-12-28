@@ -102,7 +102,7 @@
                 <h3>🎨 详情彩页生成</h3>
                 <span class="pill pill--ok-light">已就绪</span>
               </div>
-              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">面向客户发图与产品画册：产品图 + 带图参数表 + 文字说明 → 4 套彩页模板导出高清长图。</p>
+              <p class="muted-hint" style="margin-top:0;margin-bottom:12px;">用产品图、带图参数表和文字说明制作客户彩页。内置 5 套模板，可导出高清长图。</p>
               <button class="btn btn--primary btn--sm" id="btnEnterPdp">进入详情彩页 →</button>
             </div>
             <div class="card wf-card">
@@ -239,6 +239,18 @@
                     <option value="contain">完整原图</option>
                     <option value="template">沿用模板</option>
                   </select>
+                </div>
+                <div id="flyerExtras" role="group" aria-labelledby="flyerExtrasTitle" hidden>
+                  <div class="flyer-extras-head">
+                    <strong id="flyerExtrasTitle">彩页附加内容</strong>
+                    <button class="link-btn" id="viewFlyerCopy" type="button">查看与编辑文案 ↗</button>
+                  </div>
+                  <div class="flyer-extra-options">
+                    <label><input type="checkbox" id="flyerUsage" value="usage" />适用场景</label>
+                    <label><input type="checkbox" id="flyerNotes" value="notes" />表底附注</label>
+                    <label><input type="checkbox" id="flyerFooter" value="footer" />页脚声明</label>
+                  </div>
+                  <p class="muted-hint">场景和附注有原文才显示。取消勾选不会删除原文。</p>
                 </div>
               </div>
               <div class="card" id="logoCard">
@@ -469,7 +481,7 @@
                     <button class="btn btn--primary btn--sm" id="btnSaveSpecForm" type="button">💾 保存并刷新预览</button>
                   </div>
 
-                  <div class="editor-group-title">基本信息与页脚</div>
+                  <div class="editor-group-title">基本信息</div>
                   <div class="form-grid-2">
                     <label class="field">
                       <span>品牌名称 (meta.brand)</span>
@@ -482,10 +494,6 @@
                     <label class="field">
                       <span>彩页总标题 (meta.title)</span>
                       <input id="edMetaTitle" class="input" placeholder="例如: AMP-K200 桌面 Hi-Fi 功放" />
-                    </label>
-                    <label class="field">
-                      <span>页脚说明 (meta.footer)</span>
-                      <input id="edMetaFooter" class="input" placeholder="参数以出厂实测为准" />
                     </label>
                   </div>
 
@@ -510,7 +518,7 @@
                   </div>
                   <label class="field" style="margin-top:10px;">
                     <span>首屏核心卖点说明 (description)</span>
-                    <textarea id="edHeroDesc" class="input textarea-input" rows="2" placeholder="简明介绍核心结构、功率与适用场景"></textarea>
+                    <textarea id="edHeroDesc" class="input textarea-input" rows="2" placeholder="简明介绍产品结构和主要特点"></textarea>
                   </label>
 
                   <div class="editor-group-title">首屏 4 组关键参数徽章 (badges · 留空则不显示)</div>
@@ -568,10 +576,6 @@
                       <input id="edSpecSheetTitle" class="input" placeholder="例如: 完整技术参数" />
                     </label>
                     <label class="field">
-                      <span>表底注释 (footnote)</span>
-                      <input id="edSpecSheetFootnote" class="input" placeholder="例如: 以上数据为实验室 4Ω 负载实测值" />
-                    </label>
-                    <label class="field">
                       <span>数据源文件（Excel / CSV）</span>
                       <select id="edSpecSheetFile" class="input"></select>
                     </label>
@@ -579,6 +583,23 @@
                       <span>Excel 工作表名称（Sheet，CSV 留空）</span>
                       <input id="edSpecSheetSheet" class="input" list="edSpecSheetSheetList" placeholder="留空默认读第 1 个工作表" />
                       <datalist id="edSpecSheetSheetList"></datalist>
+                    </label>
+                  </div>
+
+                  <div class="editor-group-title" id="extraCopyHeading">彩页附加内容</div>
+                  <p id="extraCopyHelp" class="muted-hint">适用场景和附注跟随规格表。保存后，在左侧勾选要显示的内容。页脚留空时沿用规则包声明。</p>
+                  <div class="form-grid-2" style="margin-top:10px">
+                    <label class="field" id="edSpecUsageField">
+                      <span>适用场景</span>
+                      <input id="edSpecUsage" class="input" placeholder="例如：会议、教学。留空时沿用原附注中的场景" />
+                    </label>
+                    <label class="field">
+                      <span>表底附注</span>
+                      <textarea id="edSpecSheetFootnote" class="input textarea-input" rows="2" placeholder="填写规格表下方的补充说明"></textarea>
+                    </label>
+                    <label class="field" style="grid-column: 1 / -1">
+                      <span>页脚声明</span>
+                      <textarea id="edMetaFooter" class="input textarea-input" rows="2" placeholder="留空时沿用规则包的默认声明"></textarea>
                     </label>
                   </div>
 

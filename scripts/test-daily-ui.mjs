@@ -75,7 +75,12 @@ try {
   const fill = (selector, text) => ui(selector).fill(text);
   const enter = async () => {
     await page.goto(url);
+    // The startup sync can enable platform buttons before entering this view
+    // triggers its own audit. Wait for that refresh before editing the draft.
+    await page.waitForFunction(() => window.workbenchReady);
+    const sync = page.waitForResponse(r => r.url() === url + '/api/daily/state');
     await click('[data-view=daily]');
+    await (await sync).finished();
     await ui('[data-daily-platform=zhihu]:enabled').waitFor();
   };
   const approve = async () => {

@@ -432,6 +432,7 @@ html, body {
   min-width: 0;
 }
 
+.field[hidden] { display: none; }
 .field {
   display: flex;
   flex-direction: column;

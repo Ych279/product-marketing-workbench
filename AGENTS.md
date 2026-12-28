@@ -6,6 +6,12 @@
 
 ---
 
+## v3.5.1 青曜双栏参数版和可选彩页内容
+
+- `stage-teal`（青曜双栏参数版）由模板 YAML 的 `layout` 选择版式。紧邻的 `hero` 和 `highlights` 合为一个图文区，`spec_sheet` 按组排双栏。复制模板时保留布局字段。旧版工作空间在读取 v1 清单时补入新模板，保留用户目录、顺序和停用设置。
+- 详情彩页的“彩页附加内容”支持单独勾选适用场景、表底附注和页脚声明。模板预览、本机、批量和 MCP 使用同一套 `flyerExtras` 规则，默认 `none`，可用 `usage,notes,footer` 的任意组合。MCP 继承当前同步选择，命令行可用 `--flyer-extras`。仅切换显示，不清空原文，不影响电商详情页。
+- 新增内容分别写入 `spec_sheet.usage`、`spec_sheet.footnote` 和 `meta.footer`。旧附注里的“适用”句可单独展示，新填场景优先。页脚勾选后若无自定义内容则沿用规则包。保留实际参数、测量条件和安全注意事项，不把隐藏的文字挪到图片或其他模块。
+
 ## v3.5.0 Windows 安装、维护与个人资料迁移
 
 - 对外主入口固定为 [PMW-Setup-x64.exe](https://github.com/Ych279/product-marketing-workbench/releases/latest/download/PMW-Setup-x64.exe)。同一安装程序可脱机安装、升级、修复、导入导出资料及卸载。Windows 10/11 x64 需 .NET Framework 4.8。安装器内嵌桌面 ZIP 和微软签名的 WebView2 x64 Evergreen 独立安装程序，运行时缺失时先询问。不要宣称工作台或安装器本身已做代码签名。
@@ -95,7 +101,7 @@
    * **未选择输出路径则不工作**：不硬编码任何磁盘路径；每台电脑通过 工作台目录选择器或 Windows 原生文件夹选择弹窗（`core/select-folder.mjs` / `工作台.bat`）或 `--out-root "<目录>"` 自选输出路径，本机配置写入被 `.gitignore` 屏蔽的 `workbench.config.json`。
    * **工作流支持自由修改**：步骤开关/顺序、多平台预设、输出子目录命名格式、行业敏感词库、以及详情彩页版式模板全部外置在 YAML/CSS 中，无需改动核心执行代码即可自定义。
 2. **产品详情彩页工作流 `pdp-generator`（✅ 已完整落地，面向客户发图与资料彩页）**：
-   * 去除电商平台预设干扰，内置 **4 套彩页版式模板**（`hifi-flagship` / `catalog-clean` / `compact-cards` / `retro-acoustic`）+ **3 套配色主题**；
+   * 去除电商平台预设干扰，内置 **5 套彩页版式模板**（`hifi-flagship` / `catalog-clean` / `compact-cards` / `retro-acoustic` / `stage-teal`）+ **3 套配色主题**；
    * 支持产品图片 + 带对应产品图的 **Excel (`.xlsx` / `.xlsm`) / CSV / YAML** 表格 + 文字说明（含 Web UI 内直接上传素材与可视化表单编辑）→ 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
    * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
@@ -196,7 +202,7 @@ product-marketing-workbench/
 │   │   ├── table-loader.mjs                  # 统一 CSV / Excel 表格加载器（支持 sheet 与 #SheetName）
 │   │   ├── power-check.mjs                   # 功率与负载阻抗 / RMS 专项质检
 │   │   ├── paths.mjs                         # 外部目录/平铺图/中文与 # 安全编码 + 跨盘符 URL
-│   │   └── templates/                        # ★ 4 套可选可编辑详情彩页版式模板
+│   │   └── templates/                        # ★ 5 套可选可编辑详情彩页版式模板
 │   ├── ecommerce-detail/                     # ✅ 工作流 2：电商详情页（淘宝/天猫/京东/抖音上架专用）
 │   │   ├── workflow.yaml                     # 含 4 组电商平台预设 + 可修改步骤 + 独立输出规则
 │   │   ├── steps.mjs                         # 复用共享渲染切片引擎

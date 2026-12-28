@@ -13,6 +13,7 @@ export function renderDelivery({ state, workflow, stepLogs }, source = 'studio')
     ok: true, source, workflowId: workflow.id, skuLabel: state.skuLabel, time: new Date().toISOString(),
     skuDir: state.skuDir, outDir: state.outDir, htmlPath: state.htmlPath, reportPath: state.reportPath,
     template: { id: state.template?.id, name: state.template?.name },
+    ...(workflow.id === 'pdp-generator' && { flyerExtras: state.flyerExtras }),
     logo: state.logo?.id, theme: state.theme, width: state.width, sliceReport: state.sliceReport, stepLogs,
   };
 }

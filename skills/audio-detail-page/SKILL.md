@@ -1,6 +1,6 @@
 ---
 name: audio-detail-page
-description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Skill。支持用户自选输出路径（未选路径不运行）、4 套可选可编辑彩页模板与声明式可修改工作流，将产品图片、带对应产品图的 Excel (.xlsx)/CSV/YAML 表格和文字说明转化为 2x 超清 PNG/JPG 长图与电商切片。
+description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Skill。支持用户自选输出路径（未选路径不运行）、5 套可选可编辑彩页模板与声明式可修改工作流，将产品图片、带对应产品图的 Excel (.xlsx)/CSV/YAML 表格和文字说明转化为 2x 超清 PNG/JPG 长图与电商切片。
 ---
 
 # 产品详情彩页生成技能（`pdp-generator` · 项目级 Skill）
@@ -10,11 +10,13 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 ## 核心铁律（严禁违反）
 
 1. **未选择输出路径则不工作**。MCP 先查 `workbench_status`，使用当前工作空间已保存的默认目录。未设置时提示用户在工作台顶部选择。命令行可用用户指定的单次 `--out-root`，未指定时沿用工作台默认目录。不得擅自改用 AI 工作区、当前目录或产品资料目录。
-2. **先选模板再出图**：本工作流内置 4 套可编辑模板（可通过 `node core/registry.mjs templates pdp-generator` 动态查询最新清单）：
+2. **先选模板再出图**：本工作流内置 5 套可编辑模板（可通过 `node core/registry.mjs templates pdp-generator` 动态查询最新清单）：
    - `hifi-flagship`：发烧全屏专业版（深空黑金，默认）
    - `catalog-clean`：商务清单彩页版（清爽浅色网格表格强化）
    - `compact-cards`：紧凑大字卖点彩页版（大标题 + 2×2 超大卖点卡）
    - `retro-acoustic`：复古声学画报版（暖胡桃木衬线画报）
+   - `stage-teal`：青曜双栏参数版。推荐透明底主图，首屏后接编号卖点，规格按组分两栏。没有独立卖点时可以把首屏描述按行写成特点。
+   - 详情彩页的适用场景、表底附注、页脚声明遵循工作台 `flyerExtras` 选项，默认 `none`。MCP 出图自动沿用，只有用户明确指定时才覆盖。命令行用 `--flyer-extras usage,notes,footer` 或仅传其中所需项。资料分别存入 `spec_sheet.usage`、`spec_sheet.footnote`、`meta.footer`。保留原文和技术测量条件，不编造资料，不将隐藏内容转到其他模块或写入图片。电商详情页沿用原设置。
 3. **支持按用户需求修改工作流**：若用户要求调整步骤开关、输出子目录命名格式（`subDirPattern`）、导出预设或违禁词规则，优先编辑 `workflows/pdp-generator/workflow.yaml`、`packs/audio-hifi/rules.yaml` 或对应模板的 `template.yaml` / `override.css`，避免硬改核心引擎代码。
 4. **硬件保真与电商合规**：产品图片必须使用真实文件；禁止让生图模型画中文与参数表；功率（`W`）必标阻抗（`Ω`）并区分 RMS 与峰值。
 5. **Windows 命令规范**：优先直接执行 `node core/...` / `node scripts/...`，避免 PowerShell 拦截 `npm.ps1`。

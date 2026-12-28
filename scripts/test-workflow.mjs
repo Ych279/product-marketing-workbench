@@ -142,9 +142,9 @@ await test('工作台注册表包含彩页、电商详情页、知识库、智�
   assert.equal(map['product-table']?.status, 'active');
 });
 
-await test('彩页与电商详情页可选模板库：各自 4 套模板全部可发现且具备独立 override.css', () => {
+await test('彩页与电商详情页可选模板库：5 套彩页和 4 套电商模板均有独立 override.css', () => {
   const pdpTpls = listWorkflowTemplates(rootDir, 'pdp-generator');
-  for (const expected of ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic']) {
+  for (const expected of ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic', 'stage-teal']) {
     const item = pdpTpls.find((t) => t.id === expected);
     assert.ok(item && item.cssPath && fs.existsSync(item.cssPath), `缺少彩页模板: ${expected}`);
   }
@@ -545,9 +545,97 @@ for (const workflowId of ['pdp-generator', 'ecommerce-detail']) {
       assert.ok(html.includes('Template: ' + template.id));
       assert.ok(html.includes('<table class="img-table">'));
       assert.ok(html.includes('<table class="spec-table">'));
+      assert.ok(html.includes('展示比例') && html.includes('16∶10'));
+      const ecom = workflowId === 'ecommerce-detail';
+      assert.equal(html.includes('<p class="table-footnote">'), ecom);
+      assert.equal(html.includes('<footer class="pdp-footer">'), ecom);
+      assert.equal(html.includes('仅供模板预览。'), ecom);
+      assert.equal(html.includes('此页仅展示设计概念'), ecom);
     });
   }
 }
+
+await test('青曜双栏按原顺序分栏，省略旧表格的场景栏，保留阻抗、接线说明和原数据', () => {
+  const spec = { meta: { model: 'TEST-1' }, sections: [
+    { type: 'hero', image: 'pair.svg', title: '配色样例',
+      description: '结构：圆角；适用场景：展厅；颜色：深灰\n外框：细边',
+      badges: [{ label: '适用', value: '展厅' }] },
+    { type: 'image_table', rows: [{ 型号: 'TEST-1', 推荐场景: '展厅', 说明: '* 适用：展厅' }] },
+    { type: 'spec_sheet', groups: [{ rows: [
+      { label: '类型', value: '测试 <资料>' }, { label: '适用场合', value: '展厅' },
+      { label: '适用阻抗', value: '8Ω' }, { label: '颜色', value: '灰色' }, { label: '外观', value: '圆角' },
+    ] }] },
+    { type: 'notes_and_box', notices: ['接线前断电'] },
+  ] };
+  const saved = structuredClone(spec);
+  const page = { rootDir, skuDir: demoDir, spec, defaultFooter: '默认页脚文本' };
+  const html = renderDetailPageHtml({ ...page, templateId: 'stage-teal' });
+  assert.doesNotMatch(html, /展厅|默认页脚文本|适用场合|推荐场景/);
+  assert.match(html, /结构：圆角；颜色：深灰/);
+  assert.equal(html.match(/class="bento-card"/g).length, 2);
+  assert.equal(html.match(/测试 &lt;资料&gt;/g).length, 1);
+  assert.match(html, /<tr><td><span>适用阻抗：<\/span>8Ω<\/td><td><span>外观：<\/span>圆角<\/td><\/tr>/);
+  assert.match(html, /<tr><td><span>颜色：<\/span>灰色<\/td><td><\/td><\/tr>/);
+  assert.ok(html.includes('接线前断电'));
+  assert.deepEqual(spec, saved);
+  const ecom = renderDetailPageHtml({ ...page, workflowId: 'ecommerce-detail' });
+  assert.ok(ecom.includes('默认页脚文本') && ecom.includes('适用场合') && ecom.includes('展厅'));
+});
+
+await test('五套彩页独立切换适用场景、表底附注、页脚，兼容旧版混合文本', () => {
+  const spec = {
+    meta: { footer: '产品自填页脚 <示例>' },
+    sections: [
+      { type: 'hero', title: '示例', image: 'pair.svg', description: '适用：讲堂。适用阻抗：8Ω',
+        badges: [{ label: '推荐场景', value: '展厅' }] },
+      { type: 'image_table', rows: [{ 型号: 'TEST', 适用场景: '教室', 说明: '适用：大厅；接线前断电' }],
+        footnote: '型号以清单为准。' },
+      { type: 'spec_sheet', groups: [{ rows: [{ label: '适用场合', value: '会场' }, { label: '颜色', value: '深灰' }] }],
+        footnote: '* 适用：KTV、会议、教学、演讲等场合。表中未列项目以原厂说明书为准。' },
+    ],
+  };
+  const saved = structuredClone(spec);
+  const page = { rootDir, skuDir: demoDir, spec, defaultFooter: '规则页脚' };
+  for (const { id } of listWorkflowTemplates(rootDir, 'pdp-generator')) {
+    for (const usage of [false, true]) for (const notes of [false, true]) for (const footer of [false, true]) {
+      const flyerExtras = [usage && 'usage', notes && 'notes', footer && 'footer'].filter(Boolean).join(',') || 'none';
+      const html = renderDetailPageHtml({ ...page, templateId: id, flyerExtras });
+      for (const site of ['讲堂', '展厅', '教室', '大厅', '会场', 'KTV']) {
+        assert.equal(html.includes(site), usage, `${id} ${flyerExtras} 场景 ${site}`);
+      }
+      assert.equal(html.includes('型号以清单为准。'), notes);
+      assert.equal(html.includes('表中未列项目以原厂说明书为准。'), notes);
+      assert.equal(html.includes('<p class="table-footnote">'), usage || notes);
+      assert.equal(html.includes('产品自填页脚 &lt;示例&gt;'), footer);
+      assert.equal(html.includes('<footer class="pdp-footer">'), footer);
+      assert.doesNotMatch(html, /规则页脚/);
+      for (const fact of ['适用阻抗：8Ω', '深灰', '接线前断电']) assert.ok(html.includes(fact));
+    }
+  }
+  assert.deepEqual(spec, saved);
+  const ecom = { ...page, workflowId: 'ecommerce-detail' };
+  assert.equal(renderDetailPageHtml({ ...ecom, flyerExtras: 'none' }), renderDetailPageHtml(ecom));
+});
+
+await test('新录入适用场景覆盖旧表底的适用句，其他附注与默认页脚按需显示', () => {
+  const section = { type: 'spec_sheet', usage: '舞台 <甲>', footnote: '* 适用：旧展厅。\n测试条件以原文为准。' };
+  const page = { rootDir, skuDir: demoDir, templateId: 'stage-teal', defaultFooter: '规则页脚',
+    spec: { sections: [{ type: 'hero', title: '样图' }, section] } };
+  const all = renderDetailPageHtml({ ...page, flyerExtras: 'usage,notes,footer' });
+  assert.match(all, /适用：舞台 &lt;甲&gt;<br>测试条件以原文为准。/);
+  assert.ok(all.includes('规则页脚'));
+  assert.doesNotMatch(all, /旧展厅/);
+  const usage = renderDetailPageHtml({ ...page, flyerExtras: 'usage' });
+  assert.ok(usage.includes('适用：舞台 &lt;甲&gt;'));
+  assert.doesNotMatch(usage, /旧展厅|测试条件以原文为准|规则页脚/);
+  const notes = renderDetailPageHtml({ ...page, flyerExtras: 'notes' });
+  assert.ok(notes.includes('测试条件以原文为准。'));
+  assert.doesNotMatch(notes, /旧展厅|舞台|规则页脚/);
+  const none = renderDetailPageHtml(page);
+  assert.doesNotMatch(none, /旧展厅|舞台|测试条件以原文为准|规则页脚|data-slice="specs-/);
+  const ecom = renderDetailPageHtml({ ...page, templateId: 'ecom-flagship', workflowId: 'ecommerce-detail' });
+  assert.ok(ecom.includes('旧展厅') && !ecom.includes('舞台'));
+});
 
 // 7. Local Studio Web UI Server API tests
 await test('Studio 启动参数：拒绝已移除的共享模式与监听地址参数', () => {
@@ -591,13 +679,28 @@ try {
       assert.equal(await page.locator('#btnRunPdp').isDisabled(), true);
       await page.waitForFunction(() => {
         const frames = [...document.querySelectorAll('#templateGrid iframe')];
-        return frames.length === 4 && frames.every(f => f.contentDocument?.images[0]?.naturalWidth);
+        return frames.length === 5 && frames.every(f => f.contentDocument?.images[0]?.naturalWidth);
       });
+      assert.ok(await page.locator('#flyerExtras').isVisible());
+      assert.equal(await page.locator('#flyerExtras :checked').count(), 0);
+      await page.locator('#templateGrid [data-template="stage-teal"]').click();
+      await expectPreview('stage-teal', 'dark-gold', 750);
+      const flyer = page.frameLocator('#previewFrame');
+      assert.equal(await flyer.locator('.stage-features .bento-card').count(), 3);
+      assert.equal(await flyer.locator('.stage-specs .spec-table tr:first-child td').count(), 4);
+      assert.equal(await flyer.locator('footer, .table-footnote').count(), 0);
+      await page.locator('#flyerUsage').check();
+      await flyer.getByText(/适用：书桌、工作台/).waitFor();
+      assert.equal(await flyer.locator('footer').count(), 0);
+      await page.locator('#flyerUsage').uncheck();
+      await page.locator('#templateGrid [data-template="hifi-flagship"]').click();
+      await expectPreview('hifi-flagship', 'dark-gold', 750);
       await page.locator('#btnRunQa').click();
       await page.locator('#qaBadge').getByText('通过').waitFor();
       await page.locator('[data-view=ecom]').click();
       await page.getByRole('button', { name: /京东 PC/ }).click();
       await expectPreview('ecom-warm-story', 'warm-tube', 990);
+      assert.ok(await page.locator('#flyerExtras').isHidden());
       assert.equal(await page.locator('#formatSelect').inputValue(), 'png');
       for (const [width, height] of [[1280, 720], [1366, 768], [1024, 720], [700, 800]]) {
         await page.setViewportSize({ width, height });
@@ -663,7 +766,7 @@ try {
     const res = await fetch(`${base}/api/state`);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.ok(Array.isArray(data.templates) && data.templates.length >= 4);
+    assert.ok(data.templates.some(t => t.id === 'stage-teal'));
     assert.ok(Array.isArray(data.ecomTemplates) && data.ecomTemplates.length >= 4);
     assert.equal(Object.keys(data.pdpWorkflow?.presets || {}).length, 0, '详情彩页不应再包含电商平台预设');
     assert.ok(Object.keys(data.ecomWorkflow?.presets || {}).length >= 4, '电商详情页应包含平台预设');
@@ -931,6 +1034,9 @@ try {
 
       // Edit hero title in form and save -> switches back to preview with updated title
       await page.locator('#edHeroTitle').fill('浏览器实时编辑标题');
+      await page.locator('#edSpecUsage').fill('会议、演讲');
+      await page.locator('#edSpecSheetFootnote').fill('按资料确认批次。');
+      await page.locator('#edMetaFooter').fill('请核对标牌。');
       await page.locator('#imageUploadInput').setInputFiles({
         name: 'second.png', mimeType: 'image/png', buffer: Buffer.from(TINY_PNG_B64, 'base64'),
       });
@@ -941,6 +1047,23 @@ try {
         const doc = document.querySelector('#previewFrame')?.contentDocument;
         return Boolean(doc?.body?.textContent?.includes('浏览器实时编辑标题'));
       });
+      const flyer = page.frameLocator('#previewFrame');
+      assert.equal(await flyer.locator('footer, .table-footnote').count(), 0);
+      await page.locator('#flyerUsage').check();
+      await flyer.getByText(/适用：会议、演讲/).waitFor();
+      await page.locator('#flyerNotes').check();
+      await flyer.getByText(/按资料确认批次/).waitFor();
+      await page.locator('#flyerFooter').check();
+      await flyer.locator('footer').filter({ hasText: '请核对标牌。' }).waitFor();
+      await page.locator('#flyerNotes').uncheck();
+      await page.waitForFunction(() => {
+        const doc = document.querySelector('#previewFrame')?.contentDocument;
+        return doc?.querySelector('footer') && !doc.body.textContent.includes('按资料确认批次');
+      });
+      await page.locator('#viewFlyerCopy').click();
+      await page.waitForFunction(() => document.querySelector('#edSpecSheetFootnote').value === '按资料确认批次。');
+      assert.equal(await page.locator('#edSpecUsage').inputValue(), '会议、演讲');
+      assert.equal(await page.locator('#edMetaFooter').inputValue(), '请核对标牌。');
       assert.deepEqual(failures, []);
     } finally {
       await browser.close();

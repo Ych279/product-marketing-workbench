@@ -30,6 +30,7 @@ process.chdir(rootDir);
 
 const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 'workbench_run_ecommerce' };
 const exportInstructions = '用户要求交付图片时，先查 workbench_status。读取模板或质检不会生成图片。' +
+  '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
   '每款只传一种来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。' +
   '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。质检通过后，详情彩页调用 workbench_run_pdp，电商详情页调用 workbench_run_ecommerce。' +
   '出图只需同一产品来源，工作台自动读取当前工作流的模板、Logo 和导出参数。不要自行指定版式或把查询结果整包传入。仅在用户明确指定时覆盖相应参数。' +
@@ -90,6 +91,9 @@ function renderSelection(workflowId, config, args = {}) {
     logoPosition: args.logoPosition ?? saved?.logoPosition,
     logoSize: args.logoSize ?? saved?.logoSize,
     imageFit: args.imageFit ?? saved?.imageFit,
+    ...(workflowId === 'pdp-generator' ? {
+      flyerExtras: args.flyerExtras === undefined ? saved?.flyerExtras : args.flyerExtras,
+    } : {}),
   };
   try {
     const workflow = loadWorkflowDefinition(rootDir, workflowId);
@@ -102,6 +106,7 @@ function renderSelection(workflowId, config, args = {}) {
       source, available: true, template: render.template.id, templateName: render.template.name,
       preset: render.presetName, theme: render.theme, width: render.width, format: render.format,
       maxSliceHeight: render.maxSliceHeight, imageFit: render.imageFit.mode,
+      ...(workflowId === 'pdp-generator' ? { flyerExtras: render.flyerExtras } : {}),
       logo: render.logo?.id || '', logoPosition: render.logo?.position || 'left', logoSize: render.logo?.size || 'medium',
       ...(source === 'workflow' ? { note: '尚未保存版式。这里显示工作流默认值，实际出图也会按工作流规则读取产品设置。' } : {}),
     };
@@ -223,7 +228,7 @@ const TOOLS = [
         dir: { type: 'string', description: '外部产品目录绝对路径（与 sku 二选一）' },
         template: {
           type: 'string',
-          description: '初始彩页模板 ID，例如 hifi-flagship / catalog-clean / compact-cards / retro-acoustic',
+          description: '初始彩页模板 ID，例如 hifi-flagship / catalog-clean / compact-cards / retro-acoustic / stage-teal',
         },
       },
       additionalProperties: false,
@@ -247,8 +252,12 @@ const TOOLS = [
       type: 'object',
       properties: {
         ...productFields,
-        template: { type: 'string', description: '彩页模板 ID（hifi-flagship / catalog-clean / compact-cards / retro-acoustic）' },
+        template: { type: 'string', description: '彩页模板 ID（hifi-flagship / catalog-clean / compact-cards / retro-acoustic / stage-teal）' },
         ...designFields,
+        flyerExtras: {
+          type: 'string', enum: ['none', 'usage', 'notes', 'footer', 'usage,notes', 'usage,footer', 'notes,footer', 'usage,notes,footer'],
+          description: '省略时沿用工作台设置。仅按用户要求覆盖。usage 适用场景，notes 表底附注，footer 页脚声明，none 全部隐藏。',
+        },
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
         width: { type: 'number', description: '画布逻辑宽度，如 750 或 990' },
         format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '可选覆盖导出图片格式' },

@@ -119,11 +119,12 @@ function printHelp() {
 详情彩页工作流 (pdp-generator) 常用参数:
   --sku <型号名>            产品型号（如 studio-demo）
   --dir <产品目录>          任意外部产品目录路径
-  --template <模板ID>       选择彩页模板（hifi-flagship | catalog-clean | compact-cards | retro-acoustic）
+  --template <模板ID>       选择彩页模板（hifi-flagship | catalog-clean | compact-cards | retro-acoustic | stage-teal）
   --logo <本机Logo编号>      在首屏使用工作空间中的公司 Logo，省略则保留品牌文字
   --logo-position <位置>   left | center | right（默认 left）
   --logo-size <尺寸>       small | medium | large（默认 medium）
   --image-fit <适配模式>    auto 智能贴合 | contain 完整原图 | template 沿用模板
+  --flyer-extras <内容>     彩页默认 none 全部隐藏，可用英文逗号组合 usage 适用场景、notes 表底附注、footer 页脚声明
   --preset <预设名>         电商详情页专用（ecommerce-detail，如 taobao-mobile | jd-pc-png）
   --out-dir <子目录>        自选输出根目录之内的相对路径，同名自动保留新版本
   --qa-only                仅检查，不写文件
@@ -207,6 +208,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       logoPosition: flags['logo-position'],
       logoSize: flags['logo-size'],
       imageFit: flags['image-fit'],
+      flyerExtras: flags['flyer-extras'],
       preset: flags.preset,
       theme: flags.theme,
       width: flags.width ? Number(flags.width) : undefined,

@@ -22,6 +22,25 @@ const rootDir = fs.mkdtempSync(path.join(parent, '.workbench-brand-'));
 const sku = 'S-02';
 const dir = path.join(rootDir, 'products', sku);
 const png = canvas => canvas.toBuffer('image/png');
+// A shared SKU may still carry notes from an earlier AI draft or local edit.
+const imageNote = '配色以实物为准。';
+const usageText = '会议、教学等场合';
+const specNote = '不同批次请核对铭牌。';
+const footer = '* 本彩页技术参数整理自产品资料，仅用于虚构样品测试。';
+const allExtras = 'usage,notes,footer';
+const localExtras = 'usage,notes';
+const mcpExtras = 'usage,footer';
+
+function assertPageNotes(html, extras) {
+  const body = html.slice(html.indexOf('<body'));
+  assert.ok(body.includes('样品编号') && body.includes('琥珀色 / 深灰色'), '应保留参数表及实际内容');
+  const enabled = new Set(extras.split(','));
+  for (const [key, text] of [['usage', usageText], ['notes', imageNote], ['notes', specNote],
+    ['footer', footer], ['footer', 'class="pdp-footer"']]) {
+    assert.equal(body.includes(text), enabled.has(key), extras + ' 下字段显示错误 ' + text);
+  }
+  if (!enabled.has('notes') && !enabled.has('usage')) assert.ok(!body.includes('class="table-footnote"'));
+}
 
 function mark(color) {
   const canvas = createCanvas(520, 120);
@@ -53,15 +72,15 @@ async function fixture() {
   ctx.drawImage(room, 0, 0, canvas.width, canvas.height);
   fs.writeFileSync(path.join(dir, 'room.jpg'), canvas.toBuffer('image/jpeg'));
   const spec = {
-    meta: { title: '桌面音箱', brand: '虚构品牌', model: sku, footer: '仅用于自动适配测试，图片和型号均为虚构示例。' },
+    meta: { title: '桌面音箱', brand: '虚构品牌', model: sku, footer },
     sections: [
       { type: 'hero', tag: '虚构样品', title: '一对桌面音箱', model: sku, image: 'white.png', image_fit: 'contain' },
       { type: 'highlights', title: '两种配色', items: [{ title: '琥珀色与深灰色', image: 'pair.png' }] },
       { type: 'gallery_story', title: '桌面搭配', image: 'room.jpg' },
-      { type: 'image_table', title: '配色组合', rows: [{ 产品图: 'white.png', 型号: sku, 颜色: '双色' }] },
+      { type: 'image_table', title: '配色组合', footnote: imageNote, rows: [{ 产品图: 'white.png', 型号: sku, 颜色: '双色' }] },
       { type: 'io_diagram', title: '示意图位置测试', image: 'pair.png', ports: [{ num: 1, x: 36.7, y: 46, name: '左侧音箱' }] },
-      { type: 'spec_sheet', title: '样品资料', groups: [{ title: '展示信息', rows: [
-        { label: '样品编号', value: sku }, { label: '配色组合', value: '琥珀色与深灰色' },
+      { type: 'spec_sheet', title: '样品资料', footnote: '* 适用：' + usageText + '。' + specNote, groups: [{ title: '展示信息', rows: [
+        { label: '样品编号', value: sku }, { label: '配色组合', value: '琥珀色 / 深灰色' },
       ] }] },
     ],
   };
@@ -164,8 +183,19 @@ try {
   await rpc('workbench_set_output_root', { outputRoot: '.' }, true);
   await rpc('workbench_set_output_root', {}, true);
   const pdpId = 'pdp-generator', ecomId = 'ecommerce-detail';
+  for (const workflow of [pdpId, ecomId]) {
+    const response = await request('preview?' + new URLSearchParams({ workflow, sku }));
+    assert.equal(response.status, 200);
+    assertPageNotes(await response.text(), workflow === ecomId ? allExtras : 'none');
+  }
+  for (const flyerExtras of ['usage', 'notes', 'footer', allExtras, 'none']) {
+    const response = await request('preview?' + new URLSearchParams({ workflow: pdpId, sku, flyerExtras }));
+    assert.equal(response.status, 200);
+    assertPageNotes(await response.text(), flyerExtras);
+  }
   const selections = async () => (await rpc('workbench_status')).renderSelections;
   assert.equal((await selections())[pdpId].source, 'workflow');
+  assert.equal((await selections())[pdpId].flyerExtras, 'none');
   assert.equal((await (await request('mcp-design', { workflowId: pdpId, followLocal: true })).json()).code, 'OUTPUT_PATH_REQUIRED');
   const upload = { action: 'upload', name: file.name, dataBase64: file.buffer.toString('base64') };
   assert.equal((await (await request('logos', upload)).json()).code, 'OUTPUT_PATH_REQUIRED');
@@ -194,6 +224,13 @@ try {
   const el = selector => page.locator(selector);
   const click = selector => el(selector).click();
   const synced = () => el('#mcpSyncState[data-state="ready"]').waitFor();
+  const assertExtras = async extras => {
+    assert.ok(await el('#flyerExtras').isVisible());
+    const enabled = new Set(extras.split(','));
+    for (const [key, selector] of [['usage', '#flyerUsage'], ['notes', '#flyerNotes'], ['footer', '#flyerFooter']]) {
+      assert.equal(await el(selector).isChecked(), enabled.has(key), selector + ' 选择应与 ' + extras + ' 一致');
+    }
+  };
   const assertExternal = async () => {
     assert.equal(await el('#externalMode').getAttribute('aria-pressed'), 'true');
     assert.ok(await el('#copyAiDesign').isVisible() && await el('#logoCard').isVisible());
@@ -229,6 +266,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => window.workbenchReady);
   await ready('.brand-mark');
+  await assertExtras('none');
   assert.ok(await el('#brandPane').isVisible() && !await el('#outputPane').isVisible());
   assert.ok(!await el('#copyAiDesign').isVisible());
   assert.match(await el('#btnRunPdp').innerText(), /本机生成/);
@@ -320,6 +358,7 @@ try {
     assert.equal(args.outRoot, undefined);
     assert.match(instruction, /workbench_qa_check/);
     assert.match(instruction, /sku.*dir/);
+    assert.equal(args.flyerExtras, name === 'workbench_run_pdp' ? mcpExtras : undefined);
     if (name === 'workbench_run_pdp') assert.ok(!('preset' in args));
     return args;
   };
@@ -358,6 +397,15 @@ try {
   await el('#imageFit').selectOption('auto');
   await ready('.hero-stage [data-product-fit="auto"]');
   await screenshot('智能贴合');
+  await assertExtras('none');
+  await el('#flyerNotes').check();
+  await el('#flyerUsage').check();
+  await assertExtras(localExtras);
+  await page.waitForFunction(({ usageText, specNote }) => {
+    const text = document.getElementById('previewFrame').contentDocument?.body?.textContent;
+    return text?.includes(usageText) && text.includes(specNote);
+  }, { usageText, specNote });
+  assertPageNotes(await preview.locator('body').evaluate(body => body.outerHTML), localExtras);
   assert.equal((await selections())[pdpId].source, 'workflow');
   const saved = page.waitForResponse(r => r.url().endsWith('/api/render-defaults'));
   await click('#saveDesign');
@@ -366,9 +414,12 @@ try {
   const inherited = (await selections())[pdpId];
   assert.equal(inherited.source, 'studio');
   assert.equal(inherited.logo, id);
+  assert.equal(inherited.flyerExtras, localExtras);
   await click('#externalMode');
   await synced();
+  await assertExtras(localExtras);
   await click('[data-template="retro-acoustic"]');
+  await el('#flyerFooter').check();
   await el('#imageFit').selectOption('contain');
   await click('#logoList [data-id=""]');
   await synced();
@@ -377,10 +428,14 @@ try {
   assert.equal(changed.logo, '');
   assert.equal(changed.template, 'retro-acoustic');
   assert.equal(changed.imageFit, 'contain');
+  assert.equal(changed.flyerExtras, allExtras);
   await click('#mcpDesignAction');
   await el('#mcpSyncState').filter({ hasText: '跟随本机默认' }).waitFor();
   assert.deepEqual((await selections())[pdpId], inherited);
+  await assertExtras(localExtras);
   await click('[data-template="catalog-clean"]');
+  await el('#flyerNotes').uncheck();
+  await el('#flyerFooter').check();
   await el('#logoPosition').selectOption('center');
   await el('#logoSize').selectOption('large');
   await synced();
@@ -389,10 +444,12 @@ try {
   assert.equal(activePdp.logoPosition, 'center');
   assert.equal(activePdp.logoSize, 'large');
   assert.equal(activePdp.logo, id);
+  assert.equal(activePdp.flyerExtras, mcpExtras);
   assert.equal(await page.evaluate(() => window.copied), undefined);
   const pdpTask = await copyForAi('workbench_run_pdp');
   await screenshot('外部AI彩页');
   await click('#localMode');
+  await assertExtras(localExtras);
   assert.equal(await el('#skuSelect').inputValue(), sku);
   assert.equal(await el('#logoPosition').inputValue(), 'right');
   assert.equal(await el('#logoSize').inputValue(), 'small');
@@ -401,26 +458,31 @@ try {
   assert.equal(pdpTask.template, 'catalog-clean');
   await click('#copyDesign');
   const command = await page.evaluate(() => window.copied);
+  assert.ok(command.includes('--flyer-extras ' + localExtras));
   assert.ok(command.includes('--logo ' + id) && command.includes('--template catalog-clean') && command.includes('--image-fit auto'));
   assert.ok(!command.includes(sku) && !command.includes(rootDir) && !command.includes(file.name) && !command.includes(outputRoot));
   await page.reload();
   await page.waitForFunction(() => window.workbenchReady);
   assert.equal(await el('#pathDisplay').textContent(), outputRoot);
   await ready('.pdp-logo-row--right .pdp-logo--small');
+  await assertExtras(localExtras);
   assert.equal((await request('logos', { action: 'delete', logo: id })).status, 409);
   await click('[data-view=ecom]');
   await ready('body[data-template="ecom-flagship"] .brand-mark');
+  assert.ok(await el('#flyerExtras').isHidden());
   assert.match(await el('#btnRunPdp').innerText(), /本机生成电商详情页/);
   assert.equal(await preview.locator('.pdp-logo').count(), 0);
   await click('#externalMode');
   await click('#logoList [data-id="' + other.id + '"]');
   await page.getByRole('button', { name: /京东 PC/ }).click();
   await ready('body[data-template="ecom-warm-story"] .pdp-logo');
+  assert.ok(await el('#flyerExtras').isHidden());
   await synced();
   const current = await selections();
   assert.deepEqual(current[pdpId], activePdp);
   assert.equal(current[ecomId].preset, 'jd-pc-png');
   assert.equal(current[ecomId].logo, other.id);
+  assert.equal(current[ecomId].flyerExtras, undefined);
   assert.equal((await request('logos', { action: 'delete', logo: other.id })).status, 409);
   const ecomTask = await copyForAi('workbench_run_ecommerce');
   assert.equal(ecomTask.preset, 'jd-pc-png');
@@ -430,6 +492,7 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.workbenchReady);
   await assertExternal();
+  await assertExtras(mcpExtras);
   assert.equal(await el('#logoPosition').inputValue(), 'center');
   assert.equal(await el('#logoSize').inputValue(), 'large');
   await click('#localMode');
@@ -446,10 +509,10 @@ try {
   await click('#openBatch');
   assert.match(await el('#batchSettings').innerText(), /测试标识/);
   await click('#batchClose');
-  const opts = { sku, workflowId: 'pdp-generator', template: 'catalog-clean', logo: id, logoPosition: 'right', logoSize: 'small' };
+  const opts = { sku, workflowId: 'pdp-generator', template: 'catalog-clean', logo: id, logoPosition: 'right', logoSize: 'small', flyerExtras: localExtras };
   const { review } = await post('qa', opts);
   assert.ok(review);
-  for (const change of [{ logoPosition: 'left' }, { imageFit: 'template' }, { logo: '' }]) {
+  for (const change of [{ logoPosition: 'left' }, { imageFit: 'template' }, { logo: '' }, { flyerExtras: 'none' }]) {
     assert.equal((await request('run', { ...opts, ...change, review, batch: true })).status, 409);
   }
   const tool = includeLogos => rpc('workbench_list_templates', { includeLogos });
@@ -481,7 +544,9 @@ try {
       const receipt = await rpc(name, product);
       assert.equal(receipt.skuDir, sample);
       assert.equal(receipt.width, task.width);
-      if (task === pdpTask) assert.match(fs.readFileSync(receipt.htmlPath, 'utf8'), /pdp-logo-row--center[\s\S]*pdp-logo--large/);
+      const html = fs.readFileSync(receipt.htmlPath, 'utf8');
+      assertPageNotes(html, task === ecomTask ? allExtras : mcpExtras);
+      if (task === pdpTask) assert.match(html, /pdp-logo-row--center[\s\S]*pdp-logo--large/);
       assert.equal(receipt.exportStatus, 'exported');
       assert.equal(receipt.historySaved, true);
       assert.equal(receipt.outputRoot, outputRoot);
@@ -515,7 +580,9 @@ try {
       assert.equal(result.logo, result === ecom ? other.id : id);
       assert.deepEqual(result.qa.errors, []);
       assert.deepEqual(result.qa.warnings, []);
-      assert.match(fs.readFileSync(result.htmlPath, 'utf8'), /class="pdp-logo .*?src="data:image\/png;base64,/);
+      const html = fs.readFileSync(result.htmlPath, 'utf8');
+      assertPageNotes(html, result === ecom ? allExtras : localExtras);
+      assert.match(html, /class="pdp-logo .*?src="data:image\/png;base64,/);
       assert.match(fs.readFileSync(result.reportPath, 'utf8'), /调整 2 张/);
       const first = result.sliceReport.find(s => s.file.startsWith('slices/'));
       console.log('首屏切片', path.join(result.outDir, first.file));
@@ -529,9 +596,10 @@ try {
     await click('[data-subtab=exports]');
     await page.waitForFunction(() => document.querySelectorAll('#exportHistory option').length === 2);
     await click('[data-subtab=preview]');
-    const custom = await rpc('workbench_run_pdp', { dir: sample, template: 'compact-cards', format: 'jpg', logo: '' });
+    const custom = await rpc('workbench_run_pdp', { dir: sample, template: 'compact-cards', format: 'jpg', logo: '', flyerExtras: 'none' });
     assert.equal(custom.logo, undefined);
     assert.equal(custom.template.id, 'compact-cards');
+    assertPageNotes(fs.readFileSync(custom.htmlPath, 'utf8'), 'none');
     assert.deepEqual((await selections())[pdpId], activePdp);
   }
   await click('[data-view=ecom]');

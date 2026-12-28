@@ -1,0 +1,14 @@
+id: stage-teal
+name: "青曜双栏参数版"
+tagline: "深灰底 · 青色标题带 · 左侧编号卖点，右侧产品图"
+description: "型号与品名并排展示，首图和功能特点组成一屏。详细参数按原有分组从左栏读到右栏。建议使用透明底产品图。"
+layout: stage-teal
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

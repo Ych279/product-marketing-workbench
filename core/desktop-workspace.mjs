@@ -8,7 +8,7 @@ const roots = new Map();
 const marker = '.pmw-workspace.json';
 const workflows = ['pdp-generator', 'ecommerce-detail', 'kb-manager', 'daily-content', 'product-table'];
 const templates = {
-  'pdp-generator': ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic'],
+  'pdp-generator': ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic', 'stage-teal'],
   'ecommerce-detail': ['ecom-flagship', 'ecom-conversion', 'ecom-clean-light', 'ecom-warm-story'],
 };
 // Only these public files are seeded. Never copy a whole products, workflows,

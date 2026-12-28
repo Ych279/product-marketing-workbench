@@ -18,6 +18,7 @@ import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath, loa
 import { checkPowerRatings } from './power-check.mjs';
 import { renderWorkflowPage, resolveTableRows } from './renderer.mjs';
 import { imageFitSettings } from './image-fit.mjs';
+import { normalizeFlyerExtras } from './flyer-extras.mjs';
 
 const DEFAULT_RULES = {
   riskyAdWords: [
@@ -327,6 +328,7 @@ export function resolveRenderOptions(rootDir, workflow, spec, options = {}) {
     template, theme, presetName, preset, format,
     logo: resolveLogo(rootDir, options),
     imageFit: imageFitSettings(workflow, options.imageFit),
+    ...(workflow.id === 'pdp-generator' ? { flyerExtras: normalizeFlyerExtras(options.flyerExtras) } : {}),
     width: readNumber('width', 750, 320, 4096),
     scale: readNumber('scale', 2, 1, 4),
     quality: readNumber('quality', 92, 1, 100),
@@ -453,6 +455,7 @@ export const STEP_HANDLERS = {
       templateObj: state.template,
       logo: state.logo,
       imageFit: state.imageFit,
+      flyerExtras: state.flyerExtras,
       themeOverride: state.theme,
       activePack: state.activePack,
       defaultFooter: state.rules?.defaultFooter,
@@ -541,9 +544,13 @@ export const STEP_HANDLERS = {
               return Math.round(r.bottom + window.scrollY + mb / 2);
             }
           );
+          // The side-by-side cover photo can span several feature rows.
+          const photoBottom = el.querySelector('.stage-display .hero-stage')?.getBoundingClientRect().bottom || 0;
           const rowBreaks = Array.from(
-            el.querySelectorAll('.img-table tbody tr, .spec-table tbody tr')
-          ).map((tr) => Math.round(tr.getBoundingClientRect().bottom + window.scrollY));
+            el.querySelectorAll('.img-table tbody tr, .spec-table tbody tr, .stage-features > .bento-card')
+          ).map(row => row.getBoundingClientRect().bottom)
+            .filter(bottom => bottom >= photoBottom)
+            .map(bottom => Math.round(bottom + window.scrollY));
           return {
             idx,
             name: el.getAttribute('data-slice') || `section-${idx + 1}`,

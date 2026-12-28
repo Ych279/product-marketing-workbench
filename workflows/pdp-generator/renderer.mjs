@@ -4,6 +4,7 @@ import { getSectionTableRef, loadTableFile, resolveSectionTablePath, specColumns
 import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 import { fitProductImages } from './image-fit.mjs';
+import { normalizeFlyerExtras } from './flyer-extras.mjs';
 
 const ESC_MAP = {
   '&': '&amp;',
@@ -77,9 +78,8 @@ function renderBrand(logo, brand, tag) {
     ${badge}</div>` : '';
 }
 
-function renderHero(sec, meta, photo, logo) {
-  const fitClass = sec.image_fit === 'contain' ? ' hero-stage--contain' : '';
-  const badges = (sec.badges || [])
+function renderBadges(sec) {
+  return (sec.badges || [])
     .map(
       (b) => `
       <div class="hero-badge">
@@ -88,6 +88,11 @@ function renderHero(sec, meta, photo, logo) {
       </div>`
     )
     .join('');
+}
+
+function renderHero(sec, meta, photo, logo) {
+  const fitClass = sec.image_fit === 'contain' ? ' hero-stage--contain' : '';
+  const badges = renderBadges(sec);
 
   return `
     <section class="pdp-section pdp-section--hero" data-slice="${esc(sec.id || 'hero')}">
@@ -109,9 +114,8 @@ function renderHero(sec, meta, photo, logo) {
   `;
 }
 
-function renderHighlights(sec, idx, photo) {
-  const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
-  const cards = (sec.items || [])
+function renderHighlightCards(sec, photo) {
+  return (sec.items || [])
     .map((item) => {
       const wide = item.wide ? ' bento-card--wide' : '';
       const body = `
@@ -128,6 +132,11 @@ function renderHighlights(sec, idx, photo) {
       return `<div class="bento-card${wide}">${item.wide ? body + thumb : thumb + body}</div>`;
     })
     .join('');
+}
+
+function renderHighlights(sec, idx, photo) {
+  const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
+  const cards = renderHighlightCards(sec, photo);
 
   return `
     <section class="pdp-section${alt}" data-slice="${esc(sec.id || `highlights-${idx}`)}">
@@ -135,6 +144,38 @@ function renderHighlights(sec, idx, photo) {
       <div class="bento-grid">${cards}</div>
     </section>
   `;
+}
+
+// Keep the photo and its adjacent feature list in a single export slice.
+function renderStageHero(sec, meta, photoFor, logo, highlights) {
+  const photo = photoFor(sec);
+  const model = sec.model || meta.model;
+  const title = sec.title || meta.title;
+  const modelLength = String(model || '').trim().replace(/\s+/g, ' ').replace(/[^\x00-\x7F]/g, 'xx').length;
+  const badges = renderBadges(sec);
+  const features = highlights?.items || [];
+  const numberIntro = sec.description && features.length < 3;
+  const intro = numberIntro ? String(sec.description).split(/\r?\n/).filter(line => line.trim()) : [];
+  const cards = renderHighlightCards({ items: intro.map(description => ({ description })) }, photo) +
+    (highlights ? renderHighlightCards(highlights, photoFor(highlights)) : '');
+  const featureTitle = highlights?.title || '功能特点';
+
+  return `
+    <section class="pdp-section pdp-section--hero stage-cover" data-slice="${esc(sec.id || 'hero')}">
+      ${renderBrand(logo, meta.brand, sec.tag)}
+      <h1 class="stage-heading">
+        ${title && title !== model ? `<span>${nl2br(title)}</span>` : ''}
+        ${model ? `<strong class="num" style="--model-length:${Math.max(1, modelLength)}">${esc(model)}</strong>` : ''}
+      </h1>
+      ${sec.description && !numberIntro ? `<p class="stage-intro">${nl2br(sec.description)}</p>` : ''}
+      ${cards ? `<h2 class="stage-label">${nl2br(featureTitle)}</h2>` : ''}
+      ${highlights?.subtitle ? `<p class="stage-intro">${nl2br(highlights.subtitle)}</p>` : ''}
+      <div class="stage-display">
+        ${cards ? `<div class="stage-features">${cards}</div>` : ''}
+        ${sec.image ? `<div class="hero-stage"><img ${photo(sec.image)} alt="${esc(title || model)}" /></div>` : ''}
+      </div>
+      ${badges ? `<div class="hero-badges">${badges}</div>` : ''}
+    </section>`;
 }
 
 function renderGalleryStory(sec, idx, photo) {
@@ -203,7 +244,51 @@ export function resolveTableRows(sec, skuDir) {
   return { headers, rows };
 }
 
-function renderImageTable(sec, idx, photo, table) {
+// Older AI and spreadsheet inputs can encode the same sales note as a field.
+// Match exact labels only. "适用阻抗" and other technical limits must survive.
+function isUsageField(label) {
+  return /^[*＊]?\s*(?:适用|适用场景|适用场合|适用范围|推荐场景)\s*[：:]?$/.test(String(label).trim());
+}
+
+function startsWithUsage(text) {
+  const colon = text.search(/[：:]/);
+  return colon >= 0 && isUsageField(text.slice(0, colon));
+}
+
+// Earlier products can have "* 适用：…。表中未列…" in one footnote.
+// Keep sentence boundaries and Excel's "label：value；label：value" separators.
+function selectUsageText(text, keepUsage) {
+  if (typeof text !== 'string') return text;
+  const parts = text.split(/(?<=[。！？；;\n])/);
+  const kept = parts.filter(part => startsWithUsage(part) === keepUsage);
+  return kept.length === parts.length ? text : kept.join('').trim().replace(/[；;]$/, '');
+}
+
+function renderTableFootnote(sec, display) {
+  let note = sec.footnote;
+  if (display.flyer) {
+    // An explicit usage field replaces the old embedded usage sentence only.
+    const usage = display.usage ? String(sec.usage ?? '').trim() : '';
+    const keepLegacyUsage = display.usage && !usage;
+    if (keepLegacyUsage !== display.notes) note = selectUsageText(note, keepLegacyUsage);
+    else if (!display.notes) note = '';
+    if (usage) {
+      const label = startsWithUsage(usage) ? usage : `适用：${usage}`;
+      note = [label, note].filter(Boolean).join('\n');
+    }
+  }
+  return note ? `<p class="table-footnote">${nl2br(note)}</p>` : '';
+}
+
+function flyerHero(sec) {
+  return {
+    ...sec,
+    description: selectUsageText(sec.description, false),
+    badges: sec.badges?.filter(b => !isUsageField(b.label)),
+  };
+}
+
+function renderImageTable(sec, idx, photo, table, display) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   const mode = sec.mode || 'rows';
   const { headers, rows } = table;
@@ -216,8 +301,14 @@ function renderImageTable(sec, idx, photo, table) {
   const fitContain = sec.image_fit === 'contain';
 
   const reserved = new Set([imageCol, nameCol, badgeCol, highlightCol, noteCol]);
-  const dataCols =
+  const columns =
     sec.columns && sec.columns.length > 0 ? sec.columns : headers.filter((h) => !reserved.has(h));
+  const dataCols = display.usage ? columns : columns.filter(col => !isUsageField(col));
+  const rowNote = row => {
+    const note = row[noteCol] || '';
+    if (display.usage) return note;
+    return isUsageField(noteCol) ? '' : selectUsageText(note, false);
+  };
 
   let bodyHtml = '';
 
@@ -228,7 +319,7 @@ function renderImageTable(sec, idx, photo, table) {
         const img = row[imageCol] || '';
         const name = row[nameCol] || '';
         const badge = row[badgeCol] || '';
-        const note = row[noteCol] || '';
+        const note = rowNote(row);
         const kvHtml = dataCols
           .map(
             (col) => `
@@ -248,7 +339,7 @@ function renderImageTable(sec, idx, photo, table) {
             <div>
               <div class="card-table-item__title">
                 <span>${esc(name)}</span>
-                ${sec.sub_col && row[sec.sub_col] ? `<span class="card-table-item__sub">${esc(row[sec.sub_col])}</span>` : ''}
+                ${sec.sub_col && row[sec.sub_col] && (display.usage || !isUsageField(sec.sub_col)) ? `<span class="card-table-item__sub">${esc(row[sec.sub_col])}</span>` : ''}
               </div>
               <div class="mini-kv-grid">${kvHtml}</div>
               ${note ? `<p class="card-table-item__desc">${nl2br(note)}</p>` : ''}
@@ -275,7 +366,7 @@ function renderImageTable(sec, idx, photo, table) {
         const img = row[imageCol] || '';
         const name = row[nameCol] || '';
         const badge = row[badgeCol] || '';
-        const note = row[noteCol] || '';
+        const note = rowNote(row);
 
         const mainRow = `
           <tr class="${hl.trim()}">
@@ -319,7 +410,7 @@ function renderImageTable(sec, idx, photo, table) {
     <section class="pdp-section${alt}" data-slice="${esc(sec.id || `image-table-${idx}`)}">
       ${renderSectionHeader(sec)}
       ${bodyHtml}
-      ${sec.footnote ? `<p class="table-footnote">${nl2br(sec.footnote)}</p>` : ''}
+      ${renderTableFootnote(sec, display)}
     </section>
   `;
 }
@@ -395,7 +486,37 @@ function renderAcousticMetrics(sec, idx) {
   `;
 }
 
-function renderSpecSheet(sec, idx, skuDir) {
+function renderStageSpecs(sec, idx, groups, footnote) {
+  // Lift only a supplied type into the ribbon. Other rows retain their group
+  // and reading order. Paired cells share a physical row for safe slice cuts.
+  const type = groups.flatMap(g => g.rows || []).find(r =>
+    /^(类型|产品类型|音箱类型|产品类别|类别)$/.test(String(r.label).trim()) && r.value);
+  const caption = type ? `${esc(type.label)}：${nl2br(type.value)}` : nl2br(sec.subtitle || sec.title);
+  const groupTables = groups.map(g => {
+    const rows = (g.rows || []).filter(r => r !== type);
+    if (!rows.length) return '';
+    const half = Math.ceil(rows.length / 2);
+    const pair = r => r
+      ? `<td><span>${esc(r.label)}：</span>${nl2br(r.value)}</td>`
+      : '<td></td>';
+    const heading = g.title && g.title !== '核心规格参数' && g.title !== sec.title;
+    return `<div class="spec-group">
+      ${heading ? `<h3 class="spec-group__head">${esc(g.title)}</h3>` : ''}
+      <table class="spec-table"><tbody>${rows.slice(0, half).map((r, i) =>
+        `<tr>${pair(r)}${pair(rows[half + i])}</tr>`).join('')}</tbody></table>
+    </div>`;
+  }).join('');
+  return `<section class="pdp-section stage-specs" data-slice="${esc(sec.id || `specs-${idx}`)}">
+    <div class="stage-ribbon"><h2>详细参数</h2>
+      <div>${caption !== '详细参数' ? caption : ''}</div>
+    </div>
+    ${type && sec.subtitle ? `<p class="stage-intro">${nl2br(sec.subtitle)}</p>` : ''}
+    ${groupTables}
+    ${footnote}
+  </section>`;
+}
+
+function renderSpecSheet(sec, idx, skuDir, display, stage) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   let groups = sec.groups || [];
 
@@ -416,6 +537,15 @@ function renderSpecSheet(sec, idx, skuDir) {
     groups = [...map.entries()].map(([title, rows]) => ({ title, rows }));
   }
 
+  const footnote = renderTableFootnote(sec, display);
+  if (display.flyer) {
+    if (!display.usage) {
+      groups = groups.map(g => ({ ...g, rows: (g.rows || []).filter(r => !isUsageField(r.label)) }));
+    }
+    groups = groups.filter(g => g.rows?.length);
+    if (!groups.length && !footnote) return '';
+  }
+  if (stage) return renderStageSpecs(sec, idx, groups, footnote);
   const groupsHtml = groups
     .map(
       (g) => `
@@ -442,7 +572,7 @@ function renderSpecSheet(sec, idx, skuDir) {
     <section class="pdp-section${alt}" data-slice="${esc(sec.id || `specs-${idx}`)}">
       ${renderSectionHeader(sec)}
       ${groupsHtml}
-      ${sec.footnote ? `<p class="table-footnote">${nl2br(sec.footnote)}</p>` : ''}
+      ${footnote}
     </section>
   `;
 }
@@ -574,6 +704,7 @@ export function renderDetailPageHtml({
   themeOverride,
   activePack = 'audio-hifi',
   defaultFooter,
+  flyerExtras,
   width,
   imgUrlTransform,
 }) {
@@ -596,42 +727,61 @@ export function renderDetailPageHtml({
   const templateCss = template?.cssPath ? fs.readFileSync(template.cssPath, 'utf8') : '';
 
   const meta = spec.meta || {};
+  // E-commerce keeps the original data and ignores flyer-only preferences.
+  const flyer = workflowId === 'pdp-generator';
+  const extras = flyer ? normalizeFlyerExtras(flyerExtras).split(',') : [];
+  const display = {
+    flyer,
+    usage: !flyer || extras.includes('usage'),
+    notes: !flyer || extras.includes('notes'),
+    footer: !flyer || extras.includes('footer'),
+  };
+  const stage = flyer && template?.layout === 'stage-teal';
   const sections = applyTemplateSectionRules(spec.sections || [], template);
   const resolveUrl = imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
   const imgUrl = (filename) => esc(resolveUrl(filename));
 
+  const photoFor = sec => filename => {
+    const src = `src="${imgUrl(filename)}"`;
+    if (!imageFit || imageFit.mode === 'template' || sec.image_fit === 'template') return src;
+    const fit = fits?.get(filename);
+    if (!fit) return src + ' data-product-fit="contain"';
+    const style = `object-view-box:inset(${fit.inset});--photo-ratio:${fit.ratio};` +
+      (fit.transparent ? '' : 'background-color:white;');
+    return src + ` data-product-fit="auto" style="${esc(style)}"`;
+  };
   const bodySections = sections
     .map((sec, idx) => {
-      const photo = filename => {
-        const src = `src="${imgUrl(filename)}"`;
-        if (!imageFit || imageFit.mode === 'template' || sec.image_fit === 'template') return src;
-        const fit = fits?.get(filename);
-        if (!fit) return src + ' data-product-fit="contain"';
-        const style = `object-view-box:inset(${fit.inset});--photo-ratio:${fit.ratio};` +
-          (fit.transparent ? '' : 'background-color:white;');
-        return src + ` data-product-fit="auto" style="${esc(style)}"`;
-      };
+      const photo = photoFor(sec);
       switch (sec.type) {
-        case 'hero':
-          return renderHero(sec, meta, photo, idx === 0 ? logo : null);
+        case 'hero': {
+          const hero = display.usage ? sec : flyerHero(sec);
+          if (stage) {
+            const next = sections[idx + 1];
+            const highlights = next?.type === 'highlights' ? next : null;
+            return renderStageHero(hero, meta, photoFor, idx === 0 ? logo : null, highlights);
+          }
+          return renderHero(hero, meta, photo, idx === 0 ? logo : null);
+        }
         case 'highlights':
+          if (stage && sections[idx - 1]?.type === 'hero') return '';
           return renderHighlights(sec, idx, photo);
         case 'gallery_story':
           return renderGalleryStory(sec, idx, photo);
         case 'image_table':
-          return renderImageTable(sec, idx, photo, tables?.get(sec) || resolveTableRows(sec, skuDir));
+          return renderImageTable(sec, idx, photo, tables?.get(sec) || resolveTableRows(sec, skuDir), display);
         case 'io_diagram':
           return renderIoDiagram(sec, idx, imgUrl);
         case 'acoustic_metrics':
           return renderAcousticMetrics(sec, idx);
         case 'spec_sheet':
-          return renderSpecSheet(sec, idx, skuDir);
+          return renderSpecSheet(sec, idx, skuDir, display, stage);
         case 'notes_and_box':
           return renderNotesAndBox(sec, idx);
         default:
           throw new Error(`不支持的模块类型: "${sec.type}"`);
       }
-    });
+    }).filter(Boolean);
 
   // Attach to the first visible slice even when the template hides/reorders the hero.
   if (logo && sections[0]?.type !== 'hero') {
@@ -663,7 +813,7 @@ export function renderDetailPageHtml({
 <body data-template="${esc(template?.id || 'default')}" data-theme="${esc(themeName)}">
   <main class="pdp-canvas">
     ${bodySections.join('\n')}
-    <footer class="pdp-footer">${nl2br(footerText)}</footer>
+    ${display.footer ? `<footer class="pdp-footer">${nl2br(footerText)}</footer>` : ''}
   </main>
 </body>
 </html>

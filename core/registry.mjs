@@ -84,6 +84,14 @@ export function listWorkflowTemplates(rootDir, workflowId = 'pdp-generator') {
   if (!fs.existsSync(regPath)) return [];
 
   const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+  // Desktop and ZIP upgrades preserve a user's v1 registry. Add the new
+  // built-in only in memory, respecting custom registrations and opt-outs.
+  if (workflowId === 'pdp-generator' && (reg.version ?? 1) < 2 && reg.templates?.length &&
+      !reg.templates.some(t => t.id === 'stage-teal' || t.dir === 'stage-teal') &&
+      fs.existsSync(path.join(tplRoot, 'stage-teal/template.yaml')) &&
+      fs.existsSync(path.join(tplRoot, 'stage-teal/override.css'))) {
+    reg.templates.push({ id: 'stage-teal' });
+  }
   return (reg.templates || [])
     .filter((t) => t.enabled !== false)
     .map((entry) => {
@@ -97,6 +105,7 @@ export function listWorkflowTemplates(rootDir, workflowId = 'pdp-generator') {
         name: meta.name || entry.id,
         tagline: meta.tagline || '',
         description: meta.description || '',
+        layout: meta.layout || '',
         isDefault: reg.defaultTemplate === (meta.id || entry.id),
         defaults: meta.defaults || {},
         sectionOrder: meta.sectionOrder || [],

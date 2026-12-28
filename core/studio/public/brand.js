@@ -3,6 +3,12 @@ const endpoint = '/api/pdp/logos';
 const positions = { left: '左上', center: '居中', right: '右上' };
 const sizes = { small: '小', medium: '中', large: '大' };
 
+export function describeFlyerExtras(value) {
+  const labels = { usage: '适用场景', notes: '表底附注', footer: '页脚声明' };
+  const selected = (value || 'none').split(',').map(k => labels[k]).filter(Boolean);
+  return selected.length ? '显示' + selected.join('、') : '不显示附加内容';
+}
+
 export function logoParams(cfg) {
   return cfg.logo ? { logo: cfg.logo, logoPosition: cfg.logoPosition || 'left', logoSize: cfg.logoSize || 'medium' } : {};
 }
@@ -198,10 +204,12 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, imageFit, width, format, maxSliceHeight } = request;
     const ecom = workflowId === 'ecommerce-detail';
     const tool = ecom ? 'workbench_run_ecommerce' : 'workbench_run_pdp';
-    const args = { outputId, template, preset: ecom ? preset : undefined, theme, logo: logo || '', logoPosition, logoSize, imageFit, width, format, maxSliceHeight };
+    const args = { outputId, template, preset: ecom ? preset : undefined, theme, logo: logo || '', logoPosition, logoSize, imageFit,
+      flyerExtras: request.flyerExtras, width, format, maxSliceHeight };
     const text = [
       '请使用产品营销工作台 MCP 为我指定的产品生成' + (ecom ? '电商详情页' : '高清彩页') + '。先用空参数 {} 调用 workbench_status，核对 outputRoot 已设置且 outputId 与下方一致。',
       '逐款确认产品来源，工作台内的型号用 sku，外部产品用我指定的含 spec.yaml 的绝对目录 dir，二选一。缺少资料请先问我，不要用演示产品代替。',
+      ...(ecom ? [] : ['详情彩页' + describeFlyerExtras(request.flyerExtras) + '。适用场景、表底附注和页脚声明按 flyerExtras 选择，由工作台排版。保留原始参数和测量条件，勿编造或移入其他模块。']),
       '只传该来源给 workbench_qa_check。质检通过后，将同一来源加入下列参数，实际调用 ' + tool + ' 出图。',
       JSON.stringify(args),
       '成品只交由工作台输出。不传 outRoot，不修改默认目录，不在 AI 工作区另行渲染。缺少产品、工具、目录或标识不一致时请停下说明。',
@@ -215,11 +223,12 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     if (!request) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, width, format, maxSliceHeight } = request;
     const args = { template, preset, theme, logo, 'logo-position': logoPosition, 'logo-size': logoSize, 'image-fit': request.imageFit,
-      width, format, 'max-slice-height': maxSliceHeight };
+      'flyer-extras': request.flyerExtras, width, format, 'max-slice-height': maxSliceHeight };
     const parts = ['node core/runner.mjs run', workflowId];
     for (const [name, value] of Object.entries(args)) {
       if (!value) continue;
-      if (!/^[a-zA-Z0-9_][\w.-]*$/.test(value)) return showToast('当前模板或预设的编号无法安全复制到命令行。', 'err');
+      const safe = name === 'flyer-extras' ? /^(?:none|(?:usage|notes|footer)(?:,(?:notes|footer)){0,2})$/ : /^[a-zA-Z0-9_][\w.-]*$/;
+      if (!safe.test(value)) return showToast('当前模板或预设的编号无法安全复制到命令行。', 'err');
       parts.push('--' + name, value);
     }
     await copy(parts.join(' '), '已复制命令行参数，使用时请补充型号并核对输出目录。');

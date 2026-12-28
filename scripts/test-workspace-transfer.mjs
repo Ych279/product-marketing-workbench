@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { exportWorkspace, importWorkspace } from '../core/workspace-transfer.mjs';
 import { prepareDesktopWorkspace } from '../core/desktop-workspace.mjs';
+import { loadWorkflowTemplate } from '../core/registry.mjs';
 import { loadWorkbenchConfig, requireOutputRoot, saveWorkbenchConfig } from '../core/config.mjs';
 import { hash, withLibrary, remember, overview, setting, verifiedBytes } from '../workflows/kb-manager/store.mjs';
 
@@ -28,13 +29,14 @@ try {
   const transfer = () => exportWorkspace({workspace,outRoot});
   const logo = '0123456789abcdef01234567';
   const template = 'workflows/pdp-generator/templates/catalog-clean/override.css';
-  const custom = { template:'catalog-clean', preset:'', logo, logoPosition:'left', logoSize:'small',
+  const custom = { template:'catalog-clean', preset:'', logo, logoPosition:'left', logoSize:'small', flyerExtras:'usage,footer',
     imageFit:'auto', options:{ width:750, format:'png', theme:'studio-silver', maxSliceHeight:1500 } };
+  const external = { ...custom, template:'stage-teal', flyerExtras:'notes' };
   saveWorkbenchConfig(workspace,{
     paths:{ kbDir:path.join(workspace,'kb'), outputRoot:path.join(workspace,'inbox','成品') },
     ai:{ text:{apiKey:'test-secret-value', baseUrl:'test-secret-value'} },
     renderDefaults:{'pdp-generator':custom},
-    mcpDesigns:{'pdp-generator':{ ...custom, apiKey:'test-secret-value' }},
+    mcpDesigns:{'pdp-generator':{ ...external, apiKey:'test-secret-value' }},
     unknown:'test-secret-value',
   });
   const before = read(workspace,'workbench.config.json');
@@ -96,7 +98,8 @@ try {
   assert.match(read(dest,template),/自定义/);
   const {config} = loadWorkbenchConfig(dest);
   assert.deepEqual(config.renderDefaults['pdp-generator'],custom);
-  assert.deepEqual(config.mcpDesigns['pdp-generator'],custom);
+  assert.deepEqual(config.mcpDesigns['pdp-generator'],external);
+  assert.equal(loadWorkflowTemplate(dest,'pdp-generator',config.mcpDesigns['pdp-generator'].template).layout,'stage-teal');
   assert.equal(config.ai.text.apiKey,'');
   assert.throws(() => requireOutputRoot({rootDir:dest}),{code:'OUTPUT_PATH_REQUIRED'});
   withLibrary(dest,false,db => {

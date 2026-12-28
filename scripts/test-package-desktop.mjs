@@ -18,12 +18,23 @@ assert.match(noRoot.stderr, /未选择输出路径/);
 
 if (fs.existsSync(path.join(rootDir, '.git'))) {
   const files = desktopSources(rootDir, version);
+  for (const [name, bytes] of files) assert.ok(Buffer.isBuffer(bytes), '桌面包缺少文件内容 ' + name);
+  for (const workflow of ['pdp-generator', 'ecommerce-detail']) {
+    const folder = 'workflows/' + workflow + '/templates/';
+    for (const entry of JSON.parse(files.get(folder + 'registry.json')).templates) {
+      if (entry.enabled === false) continue;
+      for (const file of ['template.yaml', 'override.css']) {
+        const name = folder + (entry.dir || entry.id) + '/' + file;
+        assert.ok(files.get(name)?.length, '桌面包缺少模板文件 ' + name);
+      }
+    }
+  }
   assert.deepEqual([...files.keys()].filter(name => name.startsWith('products/')).sort(), [...demoFiles].sort());
   assert.deepEqual([...files.keys()].filter(privateFile), []);
   for (const name of ['core/desktop.mjs', 'core/desktop-workspace.mjs', 'core/studio/public/index.html',
     'core/studio/assistant.mjs', 'core/studio/public/assistant.js', 'core/studio/public/assistant.css',
     'core/desktop-payload.mjs','core/desktop-update.mjs','core/desktop-bridge.mjs','core/desktop-shortcuts.mjs',
-    'core/studio/server.mjs', 'scripts/new-sku.mjs', 'LICENSE', '.gitignore']) {
+    'core/studio/server.mjs', 'workflows/pdp-generator/flyer-extras.mjs', 'scripts/new-sku.mjs', 'LICENSE', '.gitignore']) {
     assert.ok(files.get(name)?.length, name);
   }
   const config = JSON.parse(files.get('workbench.config.example.json'));

@@ -43,4 +43,5 @@ sections:
     title: "设计资料"
     eyebrow: "SPECIFICATION"
     csv: tables/specs.csv
+    usage: "书桌、工作台等桌面空间"
     footnote: "此页仅展示设计概念，无实测性能参数。"

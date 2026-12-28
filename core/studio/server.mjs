@@ -43,6 +43,7 @@ import {
 } from '../../workflows/pdp-generator/paths.mjs';
 import { renderWorkflowPage } from '../../workflows/pdp-generator/renderer.mjs';
 import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
+import { normalizeFlyerExtras } from '../../workflows/pdp-generator/flyer-extras.mjs';
 import {
   getSectionTableRef,
   loadTableFile,
@@ -452,14 +453,18 @@ function applySpecFormUpdate(spec, skuDir, form) {
       sec = { id: 'specs', type: 'spec_sheet', title: '完整技术参数', eyebrow: 'SPECIFICATION' };
       next.sections.push(sec);
     }
+    for (const key of ['usage', 'footnote']) {
+      if (typeof form.specSheet[key] !== 'string') continue;
+      const text = form.specSheet[key].trim();
+      if (!sec && text) {
+        throw Object.assign(new Error('请先绑定规格表，再添加适用场景或表底附注。'), { status: 400 });
+      }
+      if (text) sec[key] = text;
+      else if (sec) delete sec[key];
+    }
     if (sec) {
       if (typeof form.specSheet.title === 'string' && form.specSheet.title.trim()) {
         sec.title = form.specSheet.title.trim();
-      }
-      if (typeof form.specSheet.footnote === 'string') {
-        const fn = form.specSheet.footnote.trim();
-        if (fn) sec.footnote = fn;
-        else delete sec.footnote;
       }
       if (fileVal !== undefined) {
         applySectionTableBinding(sec, skuDir, {
@@ -963,6 +968,7 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
         const settings = { template, preset, options: null };
+        if (workflowId === 'pdp-generator') settings.flyerExtras = normalizeFlyerExtras(body.flyerExtras);
         if (body.imageFit !== undefined) {
           settings.imageFit = imageFitSettings(definition, body.imageFit).mode;
         }
@@ -1096,6 +1102,7 @@ export function createStudioServer({
           template: templateId, theme, width, preset: url.searchParams.get('preset') || undefined,
           logo: url.searchParams.get('logo') ?? undefined,
           imageFit: url.searchParams.get('imageFit') ?? undefined,
+          flyerExtras: url.searchParams.get('flyerExtras') ?? undefined,
           logoPosition: url.searchParams.get('logoPosition') ?? undefined,
           logoSize: url.searchParams.get('logoSize') ?? undefined,
         });
@@ -1110,6 +1117,7 @@ export function createStudioServer({
           templateObj: render.template,
           logo: render.logo,
           imageFit: render.imageFit,
+          flyerExtras: render.flyerExtras,
           themeOverride: render.theme,
           activePack: config.activePack || 'audio-hifi',
           defaultFooter: rules.defaultFooter,
@@ -1367,6 +1375,7 @@ export function createStudioServer({
               dir: body.dir || undefined,
               template: body.template || undefined,
               imageFit: body.imageFit,
+              flyerExtras: body.flyerExtras,
               logo: body.logo,
               logoPosition: body.logoPosition,
               logoSize: body.logoSize,
@@ -1389,7 +1398,7 @@ export function createStudioServer({
           }
           return sendJson(res, 200, { ...delivery, qa: ctx.state.qa });
         } catch (err) {
-          const status = err.code === 'OUTPUT_PATH_REQUIRED' ? 400 : 500;
+          const status = err.code === 'OUTPUT_PATH_REQUIRED' || err.code === 'INVALID_FLYER_EXTRAS' ? 400 : 500;
           return sendJson(res, status, {
             ok: false,
             code: err.code || 'WORKFLOW_ERROR',
