@@ -3,7 +3,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadWorkflowDefinition, listWorkflows, listWorkflowTemplates } from './registry.mjs';
 import { loadWorkbenchConfig } from './config.mjs';
-import { workflowEntry } from './desktop-workspace.mjs';
+import { desktopChildRoot, workflowEntry } from './desktop-workspace.mjs';
+import { listLogos } from './brand-logos.mjs';
 
 export function parseCliArgs(argv) {
   const positional = [];
@@ -106,6 +107,7 @@ function printHelp() {
 用法:
   node core/runner.mjs list
   node core/runner.mjs templates [pdp-generator]
+  node core/runner.mjs logos
   node core/runner.mjs inspect <workflow-id>
   node core/runner.mjs run <workflow-id> [参数...]
   node core/runner.mjs run daily-content --demo --platform xiaohongshu --out-root "<输出目录>"
@@ -118,6 +120,10 @@ function printHelp() {
   --sku <型号名>            产品型号（如 studio-demo）
   --dir <产品目录>          任意外部产品目录路径
   --template <模板ID>       选择彩页模板（hifi-flagship | catalog-clean | compact-cards | retro-acoustic）
+  --logo <本机Logo编号>      在首屏使用工作空间中的公司 Logo，省略则保留品牌文字
+  --logo-position <位置>   left | center | right（默认 left）
+  --logo-size <尺寸>       small | medium | large（默认 medium）
+  --image-fit <适配模式>    auto 智能贴合 | contain 完整原图 | template 沿用模板
   --preset <预设名>         电商详情页专用（ecommerce-detail，如 taobao-mobile | jd-pc-png）
   --out-dir <子目录>        自选输出根目录之内的相对路径，同名自动保留新版本
   --qa-only                仅检查，不写文件
@@ -130,7 +136,7 @@ function printHelp() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
-  const rootDir = path.resolve(import.meta.dirname, '..');
+  const rootDir = desktopChildRoot(path.resolve(import.meta.dirname, '..'));
   const { positional, flags } = parseCliArgs(process.argv.slice(2));
   const cmd = positional[0];
 
@@ -144,6 +150,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     items.forEach((w) => {
       console.log(`${w.status === 'active' ? '✅' : '🚧'} ${w.id.padEnd(16)} ${w.name} (${w.configFile})`);
     });
+    process.exit(0);
+  }
+
+  if (cmd === 'logos') {
+    const items = listLogos(rootDir);
+    if (!items.length) console.log('请先在工作台「模板与 Logo」中上传公司 Logo。');
+    for (const item of items) console.log(item.id + '  ' + item.name);
     process.exit(0);
   }
 
@@ -190,6 +203,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       goal: flags.goal,
       confirmImport: flags['confirm-import'] === true,
       template: flags.template,
+      logo: flags.logo,
+      logoPosition: flags['logo-position'],
+      logoSize: flags['logo-size'],
+      imageFit: flags['image-fit'],
       preset: flags.preset,
       theme: flags.theme,
       width: flags.width ? Number(flags.width) : undefined,

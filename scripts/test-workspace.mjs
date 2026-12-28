@@ -131,6 +131,7 @@ try {
   await click('[data-view=settings]');
   await fill('#aiTextModel', '仅测试未保存的输入');
   await click('[data-view=pdp]');
+  await click('#editOutput');
   await sel('#themeSelect').selectOption('studio-silver');
   await sel('#widthSelect').selectOption('990');
   await sel('#formatSelect').selectOption('png');

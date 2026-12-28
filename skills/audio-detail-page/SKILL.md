@@ -5,15 +5,15 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 
 # 产品详情彩页生成技能（`pdp-generator` · 项目级 Skill）
 
-本技能属于当前工作台，指导 Agent 通过统一工作流执行器 `core/runner.mjs` 运行可修改的详情彩页工作流。
+本技能指导 Agent 通过工作台 MCP 或命令行运行详情彩页工作流，两者共用本机执行器 `core/runner.mjs`。
 
 ## 核心铁律（严禁违反）
 
-1. **未选择输出路径则不工作**：严禁私自向未指定的路径落盘。运行前先检查 `workbench.config.json -> paths.outputRoot`；若未配置且用户当次未提供路径，**必须先询问用户输出目录**（或提示用户运行 `node core/select-folder.mjs --save-output` / `工作台.bat` 弹窗选择），再通过 `--out-root "<用户指定路径>"` 执行。
+1. **未选择输出路径则不工作**。MCP 先查 `workbench_status`，使用当前工作空间已保存的默认目录。未设置时提示用户在工作台顶部选择。命令行可用用户指定的单次 `--out-root`，未指定时沿用工作台默认目录。不得擅自改用 AI 工作区、当前目录或产品资料目录。
 2. **先选模板再出图**：本工作流内置 4 套可编辑模板（可通过 `node core/registry.mjs templates pdp-generator` 动态查询最新清单）：
    - `hifi-flagship`：发烧全屏专业版（深空黑金，默认）
    - `catalog-clean`：商务清单彩页版（清爽浅色网格表格强化）
-   - `compact-cards`：电商快节奏种草版（大标题 + 2×2 超大卖点卡）
+   - `compact-cards`：紧凑大字卖点彩页版（大标题 + 2×2 超大卖点卡）
    - `retro-acoustic`：复古声学画报版（暖胡桃木衬线画报）
 3. **支持按用户需求修改工作流**：若用户要求调整步骤开关、输出子目录命名格式（`subDirPattern`）、导出预设或违禁词规则，优先编辑 `workflows/pdp-generator/workflow.yaml`、`packs/audio-hifi/rules.yaml` 或对应模板的 `template.yaml` / `override.css`，避免硬改核心引擎代码。
 4. **硬件保真与电商合规**：产品图片必须使用真实文件；禁止让生图模型画中文与参数表；功率（`W`）必标阻抗（`Ω`）并区分 RMS 与峰值。
@@ -22,6 +22,19 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 ---
 
 ## 标准执行步骤
+
+### 按用户选择的方式出图（v3.4.0）
+
+* **本机制作**可直接提取 Excel 图文、使用模板和 Logo、智能贴合、质检，再点「本机生成高清彩页」或「本机生成电商详情页」。全程无需 MCP 或 API Key。
+* **内置 AI（API Key）** 可辅助文案。Excel 的「内置 AI 起草首屏」只在预览并单次确认后向内置文字模型发送指令和勾选的字段文字，供用户核对标签、标题和描述。禁止附加图片、原表或本机路径。「AI 工作助手」的问答使用内置文字模型，本机操作和业务记忆无需模型。
+* **外部 AI（MCP）** 由客户端管理账号和模型。MCP 工具不调用内置模型。选这个模式后使用示例预览模板和 Logo，隐藏本机生成、批量和产品编辑。选择默认输出目录后，模板、Logo、位置、大小、贴合和平台预设可按工作流自动同步。显示「已同步」后，连接同一工作空间的助手可直接使用当前设置，无需用户反复复制指令。同步与复制均不启动出图，需由客户端调用 MCP，完成后在「MCP 导出」核对。手动向网页 AI 复制提示词、粘回文案时，仍需在工作台核对和出图。
+
+### 使用 MCP 交付图片
+
+* 先查 `workbench_status`，核对工作空间、默认 `outputRoot` 与对应的 `renderSelections[workflowId]`。也可查 `workbench_list_templates` 的 `selection`。按 `source` 区分外部模式已同步的选择（`mcp`）、本机已保存的默认设置（`studio`）和原工作流规则（`workflow`）。「跟随本机默认」可取消当前工作流的单独选择。若当前选择的 `available` 为 `false`，告知用户原因，不得自行换用其他模板或移除 Logo。
+* 准备好真实产品资料。工作台内的产品使用 `workbench_status` 列出的目录名 `sku`，外部产品使用用户授权且含 `spec.yaml` 的绝对目录 `dir`。逐款用 `workbench_qa_check` 检查，仅传一种来源。质检通过后，详情彩页调用 `workbench_run_pdp`，电商调用 `workbench_run_ecommerce`。出图只需传相同来源，建议同时带上本次查询的 `outputId`。省略 `outRoot` 和版式参数，工具将读取同一工作空间的最新设置。读取工作流、模板、素材和质检结果都不会生成图片。
+* 用户明确要求手动覆盖时才传相应版式参数，显式参数优先。用户指定使用复制指令时，核对 `workbench_status` 的 `outputId` 与指令一致，保留指令中的标识、模板、Logo 和导出参数。工作空间或路径不匹配时请停止并说明。禁止丢弃或替换标识重试。只有用户明确要求修改默认位置时才调用 `workbench_set_output_root`。
+* 确认回执中 `exportStatus` 为 `exported`，`exportedImages` 包含图片，向用户报告 `outDir`、完整长图路径和数量。若 `historySaved` 为 `false`，请告知用户按回执路径查看。MCP 没有连接、出图工具缺失或调用失败时，如实说明，不能自行渲染后当作工作台交付。
 
 ### 第 1 步：确认输出目录与所选模板
 * 检查环境与当前路径配置：`node core/doctor.mjs`
@@ -41,7 +54,13 @@ node scripts/new-sku.mjs --dir "<外部产品目录>" --template <模板ID>
 * `tables/*.xlsx` 或 `tables/specs.csv` 的完整规格表推荐使用 `分组,参数项,参数值`。`分组`（group）可选。参数项支持「参数名称、参数名、参数、label」，参数值支持「数值、值、value」。每类只能选一个表头。缺列、列名有歧义或没有完整的数据行时先修正原表，禁止猜列。部分数据缺失时请核对质检提示。
 * `spec.yaml`：可设置 `template: <模板ID>`、8 种模块（`hero` | `highlights` | `image_table` | `io_diagram` | `acoustic_metrics` | `gallery_story` | `spec_sheet` | `notes_and_box`）；非技术用户也可直接在工作台 UI「素材与文案」标签页上传图片/Excel 并可视化编辑。
 
-### 第 4 步：执行质检与高清出图
+### 第 4 步：选择公司 Logo 和产品图大小
+
+* 命令行不自动套用 Studio 或 MCP 的选择。用户指定 Logo 时用 `node core/runner.mjs logos` 查本机编号，按需追加 `--logo <编号> --logo-position left --logo-size medium`，位置支持 `left/center/right`，大小支持 `small/medium/large`。未指定时保留产品品牌文字。
+* MCP 出图沿用工作台选择，不要自行挑选公司标识。用户需要浏览图库时可为 `workbench_list_templates` 传 `includeLogos: true`。按用户要求可用 `logo`、`logoPosition`、`logoSize`、`imageFit` 覆盖本次设置。明确传 `logo: ""` 表示本次不加 Logo。指令只包含 Logo 编号等参数，不附带图片或路径。MCP 状态和出图回执会向已连接的客户端返回本机路径，避免将其另行转发给外部模型。
+* 默认使用 `--image-fit auto`。直接提供原始产品图片，工作流会在本机检测白底和透明底多余留白，保护整组产品，按模板等比居中。不要提前合成固定尺寸首屏。需要完整留白可用 `contain`，需要沿用旧模板可用 `template`。接口图保持原图及原坐标。
+
+### 第 5 步：执行质检与高清出图
 ```powershell
 # 仅跑素材与规则质检（不依赖输出目录）
 node scripts/qa-check.mjs <SKU>
@@ -52,9 +71,9 @@ node core/runner.mjs run pdp-generator --sku <SKU> --template <模板ID> --out-r
 node core/runner.mjs run pdp-generator --sku <SKU> --template <模板ID>
 ```
 
-### 第 5 步：验收与交付
+### 第 6 步：验收与交付
 1. 检查生成的 `qa-report.md` 确认 0 阻断错误。
-2. 抽检导出的 `slices/` 图片确认版式、表格列宽、对比度与切分边界无异常。
+2. 抽检导出的 `slices/` 图片，核对 Logo、产品大小、配件和标注是否完整，确认版式、表格列宽、对比度与切分边界无异常。
 3. 向用户返回输出目录中的 `full/`（完整长图）、`slices/`（电商切片）、`preview.html` 与 `qa-report.md`。
 
 ## 发布示例

@@ -58,6 +58,15 @@ try {
   await p.keyboard.press('Alt+j');
   await text('#asTitle','详情彩页');
   await text('#asAiState','mock-v1');
+  await click('[data-view=mcp]');
+  await text('#asTitle','外部 AI');
+  await click('#asModel');
+  await ui('#view-settings.is-active #aiTextModel').waitFor();
+  assert.ok(!await ui('#mcpConfigTextarea').isVisible());
+  assert.equal(calls.length,0);
+  await click('[data-view=pdp]');
+  await p.keyboard.press('Alt+j');
+  await text('#asTitle','详情彩页');
   await task('帮我质检当前产品');
   await text('#asNotice','阻断错误');
   assert.equal(fs.existsSync(memory),false);

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { assertPersonalPath, programRoot } from './desktop-workspace.mjs';
 
 export const CONFIG_FILENAME = 'workbench.config.json';
@@ -12,6 +12,20 @@ export function getConfigPath(rootDir) {
 
 export function resolveConfiguredPath(rootDir, value) {
   return programRoot(rootDir) === rootDir ? path.resolve(value) : path.resolve(rootDir, value);
+}
+
+// Old workspaces may store relative paths. An MCP client can start Node with
+// its own working directory, which must never change a saved destination.
+export function configuredOutputRoot(rootDir, config) {
+  const value = config.paths?.outputRoot;
+  return typeof value === 'string' && value.trim() ? path.resolve(rootDir, value.trim()) : '';
+}
+
+// A check against stale copied instructions, not an authorization credential.
+export function outputId(rootDir, outputRoot) {
+  if (!outputRoot) return '';
+  const locations = JSON.stringify([path.resolve(rootDir), path.resolve(outputRoot)]);
+  return createHash('sha256').update(process.platform === 'win32' ? locations.toLowerCase() : locations).digest('hex').slice(0, 24);
 }
 
 export function loadWorkbenchConfig(rootDir) {
@@ -68,7 +82,7 @@ export function saveWorkbenchConfig(rootDir, patch) {
  */
 export function requireOutputRoot({ rootDir, outRootOverride }) {
   const { config, configPath } = loadWorkbenchConfig(rootDir);
-  const selected = outRootOverride ?? config.paths?.outputRoot;
+  const selected = outRootOverride ?? configuredOutputRoot(rootDir, config);
   const raw = typeof selected === 'string' ? selected.trim() : '';
 
   if (!raw) {

@@ -32,7 +32,7 @@ function settings(rootDir) {
       }
     }
   } catch { /* Do not send raw JSON parse errors or a credential back to Studio. */ }
-  no('请先在「MCP 与 AI 接入」配置文字模型。');
+  no('请先在「内置 AI（API Key）」配置文字模型。');
 }
 
 function selected(fields, config) {

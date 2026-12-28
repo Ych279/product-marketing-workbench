@@ -27,6 +27,45 @@
 #workspaceSettings { margin-bottom: 18px; }
 #workspaceFullPath { color: #3a4b64; font-size: 14px; overflow-wrap: anywhere; user-select: all; }
 #workspaceSettings p { margin: 6px 0 0; }
+.ai-access { line-height: 1.65; }
+.ai-access .page-header p { max-width: 72em; }
+.access-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px;
+}
+.access-grid .card { min-width: 0; padding: 20px; }
+.access-grid .card__head { min-height: 30px; margin-bottom: 8px; }
+.access-grid .card__head h3 { font-size: 16px; }
+.access-grid p, .model-save p, .local-note { color: #50627a; font-size: 13px; overflow-wrap: anywhere; }
+.ai-access code { font-family: Consolas, monospace; color: var(--text-primary); }
+.mcp-config { display: flex; flex-direction: column; }
+#mcpConfigTextarea { flex: 1; min-height: 232px; margin-top: 14px; }
+.mcp-steps { list-style: none; counter-reset: client-step; }
+.mcp-steps li { counter-increment: client-step; position: relative; padding: 14px 0 14px 36px; }
+.mcp-steps li + li { border-top: 1px solid var(--border); }
+.mcp-steps li:last-child { padding-bottom: 0; }
+.mcp-steps li::before {
+  content: counter(client-step); position: absolute; left: 0; top: 14px; width: 24px; height: 24px;
+  display: grid; place-items: center; border-radius: 50%; font: 700 13px system-ui; color: var(--accent); background: #edf3ff;
+}
+.mcp-steps strong { color: var(--text-strong); }
+.mcp-step-head, .mcp-links { display: flex; gap: 12px; flex-wrap: wrap; }
+.mcp-step-head { justify-content: space-between; }
+.mcp-links { margin-top: 8px; }
+#mcpOutputPath { display: block; font-size: 13px; overflow-wrap: anywhere; user-select: all; margin: 4px 0; }
+.mcp-tools summary { font-weight: 650; cursor: pointer; }
+.mcp-tools .planned-step { overflow-wrap: anywhere; }
+.model-purpose { min-height: 3.3em; margin-bottom: 15px; }
+.model-state { font-size: 12px; color: var(--text-muted); }
+.model-state.is-ready { color: var(--ok-text); }
+.model-save { display: flex; gap: 14px; align-items: center; }
+.local-note { margin-top: 18px; padding: 12px 16px; border-left: 3px solid #93b2ff; background: #ecf2fe; }
+.local-note strong { color: #214393; margin-right: 12px; }
+@media (max-width: 810px) {
+  .access-grid { grid-template-columns: minmax(0, 1fr); }
+  .access-grid .card { padding: 14px; }
+  .model-purpose { min-height: 0; }
+  .model-save { flex-wrap: wrap; }
+}
 .quick-open kbd, .q-close { font: inherit; font-size: 11px; border: 1px solid #46546a; padding: 1px 5px; border-radius: 5px; color: #ced9eb; margin-left: auto; }
 .sku-actions, .q-search, .q-tabs, .q-tip, .batch-actions, #batchTools { display: flex; align-items: center; gap: 10px; }
 .render-summary, #pdpGateNotice:not([hidden]) { display: flex; align-items: center; justify-content: space-between; }

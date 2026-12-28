@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getSectionTableRef, loadTableFile, resolveSectionTablePath, specColumns } from './table-loader.mjs';
 import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
+import { fitProductImages } from './image-fit.mjs';
 
 const ESC_MAP = {
   '&': '&amp;',
@@ -50,7 +51,33 @@ function renderSectionHeader(sec) {
   `;
 }
 
-function renderHero(sec, meta, imgUrl) {
+// This header is also available in older workspaces with a customized base.css.
+const logoCss = `
+  .pdp-logo-row { display:flex; align-items:center; gap:16px; margin-bottom:26px; }
+  .pdp-logo-row .hero-tag { margin-left:auto; min-width:0; overflow-wrap:anywhere; }
+  .pdp-logo-row--right { flex-direction:row-reverse; }
+  .pdp-logo-row--right .hero-tag { margin:0 auto 0 0; }
+  .pdp-logo-row--center { flex-direction:column; }
+  .pdp-logo-row--center .hero-tag { margin:0; }
+  .pdp-logo { display:block; flex:none; max-width:48%; object-fit:contain; object-position:left center; }
+  .pdp-logo-row--right .pdp-logo { object-position:right center; }
+  .pdp-logo-row--center .pdp-logo { object-position:center; max-width:100%; }
+  .pdp-logo--small { width:128px; height:36px; }
+  .pdp-logo--medium { width:180px; height:52px; }
+  .pdp-logo--large { width:244px; height:76px; }
+`;
+
+function renderBrand(logo, brand, tag) {
+  const badge = tag ? `<div class="hero-tag">${esc(tag)}</div>` : '';
+  if (logo) return `<div class="pdp-logo-row pdp-logo-row--${esc(logo.position)}">
+    <img class="pdp-logo pdp-logo--${esc(logo.size)}" src="${esc(logo.src)}" alt="公司 Logo" />
+    ${badge}</div>`;
+  return brand || tag ? `<div class="hero-top">
+    ${brand ? `<div class="brand-mark"><span class="brand-dot"></span>${esc(brand)}</div>` : ''}
+    ${badge}</div>` : '';
+}
+
+function renderHero(sec, meta, photo, logo) {
   const fitClass = sec.image_fit === 'contain' ? ' hero-stage--contain' : '';
   const badges = (sec.badges || [])
     .map(
@@ -64,10 +91,7 @@ function renderHero(sec, meta, imgUrl) {
 
   return `
     <section class="pdp-section pdp-section--hero" data-slice="${esc(sec.id || 'hero')}">
-      ${meta.brand || sec.tag ? `<div class="hero-top">
-        ${meta.brand ? `<div class="brand-mark"><span class="brand-dot"></span>${esc(meta.brand)}</div>` : ''}
-        ${sec.tag ? `<div class="hero-tag">${esc(sec.tag)}</div>` : ''}
-      </div>` : ''}
+      ${renderBrand(logo, meta.brand, sec.tag)}
       <div class="hero-copy">
         ${sec.model ? `<div class="hero-model num">${esc(sec.model)}</div>` : ''}
         <h1 class="hero-title">${nl2br(sec.title || meta.title || meta.model || '')}</h1>
@@ -76,7 +100,7 @@ function renderHero(sec, meta, imgUrl) {
       ${
         sec.image
           ? `<div class="hero-stage${fitClass}">
-              <img src="${imgUrl(sec.image)}" alt="${esc(sec.title || meta.model)}" />
+              <img ${photo(sec.image)} alt="${esc(sec.title || meta.model)}" />
             </div>`
           : ''
       }
@@ -85,7 +109,7 @@ function renderHero(sec, meta, imgUrl) {
   `;
 }
 
-function renderHighlights(sec, idx, imgUrl) {
+function renderHighlights(sec, idx, photo) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   const cards = (sec.items || [])
     .map((item) => {
@@ -99,7 +123,7 @@ function renderHighlights(sec, idx, imgUrl) {
         </div>
       `;
       const thumb = item.image
-        ? `<img class="bento-card__thumb" src="${imgUrl(item.image)}" alt="${esc(item.title || '')}" />`
+        ? `<img class="bento-card__thumb" ${photo(item.image)} alt="${esc(item.title || '')}" />`
         : '';
       return `<div class="bento-card${wide}">${item.wide ? body + thumb : thumb + body}</div>`;
     })
@@ -113,7 +137,7 @@ function renderHighlights(sec, idx, imgUrl) {
   `;
 }
 
-function renderGalleryStory(sec, idx, imgUrl) {
+function renderGalleryStory(sec, idx, photo) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   const layout = sec.layout || 'full';
   const pointsHtml = (sec.points || []).length
@@ -129,7 +153,7 @@ function renderGalleryStory(sec, idx, imgUrl) {
   let content = '';
   if (layout === 'split-left' || layout === 'split-right') {
     const imgEl = sec.image
-      ? `<img class="story-split__img" src="${imgUrl(sec.image)}" alt="${esc(sec.title || '')}" />`
+      ? `<img class="story-split__img" ${photo(sec.image)} alt="${esc(sec.title || '')}" />`
       : '';
     const textEl = `<div>${
       sec.body ? `<p class="sec-subtitle" style="margin-bottom:14px;">${nl2br(sec.body)}</p>` : ''
@@ -146,7 +170,7 @@ function renderGalleryStory(sec, idx, imgUrl) {
         ${
           sec.image
             ? `<div class="story-media${containClass}">
-                <img src="${imgUrl(sec.image)}" alt="${esc(sec.title || '')}" />
+                <img ${photo(sec.image)} alt="${esc(sec.title || '')}" />
                 ${sec.caption ? `<div class="story-caption">${nl2br(sec.caption)}</div>` : ''}
               </div>`
             : ''
@@ -179,10 +203,10 @@ export function resolveTableRows(sec, skuDir) {
   return { headers, rows };
 }
 
-function renderImageTable(sec, idx, skuDir, imgUrl) {
+function renderImageTable(sec, idx, photo, table) {
   const alt = idx % 2 === 1 ? ' pdp-section--alt' : '';
   const mode = sec.mode || 'rows';
-  const { headers, rows } = resolveTableRows(sec, skuDir);
+  const { headers, rows } = table;
 
   const imageCol = sec.image_col || '产品图';
   const nameCol = sec.name_col || '型号';
@@ -218,7 +242,7 @@ function renderImageTable(sec, idx, skuDir, imgUrl) {
         return `
           <div class="card-table-item${hl}">
             <div class="card-table-item__media${fitContain ? ' card-table-item__media--contain' : ''}">
-              ${img ? `<img src="${imgUrl(img)}" alt="${esc(name)}" />` : ''}
+              ${img ? `<img ${photo(img)} alt="${esc(name)}" />` : ''}
               ${badge ? `<span class="card-table-item__tag">${esc(badge)}</span>` : ''}
             </div>
             <div>
@@ -260,7 +284,7 @@ function renderImageTable(sec, idx, skuDir, imgUrl) {
                 ${
                   img
                     ? `<div class="prod-mini__img-box${fitContain ? ' prod-mini__img-box--contain' : ''}">
-                        <img src="${imgUrl(img)}" alt="${esc(name)}" />
+                        <img ${photo(img)} alt="${esc(name)}" />
                       </div>`
                     : ''
                 }
@@ -491,6 +515,50 @@ function applyTemplateSectionRules(sections, template) {
   return list;
 }
 
+// Analyze exactly the visible product photos. Interface diagrams have pin
+// coordinates in the original image and must never pass through this path.
+export async function renderWorkflowPage(options) {
+  const { skuDir, spec, templateObj, imageFit } = options;
+  const tables = new Map(), files = new Set();
+  if (imageFit.mode === 'auto') {
+    for (const sec of applyTemplateSectionRules(spec.sections || [], templateObj)) {
+      if (sec.image_fit === 'template') continue;
+      if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
+      if (sec.type === 'highlights') {
+        for (const item of sec.items || []) if (item.image) files.add(item.image);
+      }
+      if (sec.type === 'image_table') {
+        const table = resolveTableRows(sec, skuDir);
+        tables.set(sec, table);
+        const col = sec.image_col || '产品图';
+        for (const row of table.rows) if (row[col]) files.add(row[col]);
+      }
+    }
+  }
+  const fits = await fitProductImages(skuDir, files, imageFit);
+  const html = renderDetailPageHtml({ ...options, fits, tables });
+  return { html, adjusted: fits.size, total: files.size };
+}
+
+const fitCss = `
+  .pdp-canvas img[data-product-fit] { object-fit:contain; object-position:center; padding:0; }
+  .pdp-canvas .hero-stage img[data-product-fit] {
+    height:auto; aspect-ratio:var(--photo-ratio, auto); min-height:calc(var(--page-width) * .36);
+    max-height:calc(var(--page-width) * .90);
+  }
+  .pdp-canvas .story-media img[data-product-fit="auto"] { aspect-ratio:var(--photo-ratio); }
+  .pdp-canvas .bento-card:has(> img[data-product-fit]) { min-width:0; }
+  .pdp-canvas .bento-card__thumb[data-product-fit] {
+    width:100%; height:auto; aspect-ratio:var(--photo-ratio, auto); max-height:calc(var(--page-width) * .34);
+  }
+  .pdp-canvas .bento-card:only-child:has(> img[data-product-fit]) {
+    grid-column:1 / -1; flex-direction:row; gap:24px; align-items:center;
+  }
+  .pdp-canvas :is(.bento-card--wide, .bento-card:only-child) .bento-card__thumb[data-product-fit] {
+    width:48%;
+  }
+`;
+
 export function renderDetailPageHtml({
   spec,
   skuDir,
@@ -499,6 +567,10 @@ export function renderDetailPageHtml({
   workflowId = 'pdp-generator',
   templateId,
   templateObj,
+  logo,
+  imageFit,
+  fits,
+  tables,
   themeOverride,
   activePack = 'audio-hifi',
   defaultFooter,
@@ -530,15 +602,24 @@ export function renderDetailPageHtml({
 
   const bodySections = sections
     .map((sec, idx) => {
+      const photo = filename => {
+        const src = `src="${imgUrl(filename)}"`;
+        if (!imageFit || imageFit.mode === 'template' || sec.image_fit === 'template') return src;
+        const fit = fits?.get(filename);
+        if (!fit) return src + ' data-product-fit="contain"';
+        const style = `object-view-box:inset(${fit.inset});--photo-ratio:${fit.ratio};` +
+          (fit.transparent ? '' : 'background-color:white;');
+        return src + ` data-product-fit="auto" style="${esc(style)}"`;
+      };
       switch (sec.type) {
         case 'hero':
-          return renderHero(sec, meta, imgUrl);
+          return renderHero(sec, meta, photo, idx === 0 ? logo : null);
         case 'highlights':
-          return renderHighlights(sec, idx, imgUrl);
+          return renderHighlights(sec, idx, photo);
         case 'gallery_story':
-          return renderGalleryStory(sec, idx, imgUrl);
+          return renderGalleryStory(sec, idx, photo);
         case 'image_table':
-          return renderImageTable(sec, idx, skuDir, imgUrl);
+          return renderImageTable(sec, idx, photo, tables?.get(sec) || resolveTableRows(sec, skuDir));
         case 'io_diagram':
           return renderIoDiagram(sec, idx, imgUrl);
         case 'acoustic_metrics':
@@ -550,8 +631,13 @@ export function renderDetailPageHtml({
         default:
           throw new Error(`不支持的模块类型: "${sec.type}"`);
       }
-    })
-    .join('\n');
+    });
+
+  // Attach to the first visible slice even when the template hides/reorders the hero.
+  if (logo && sections[0]?.type !== 'hero') {
+    if (!bodySections.length) throw new Error('当前模板没有可放置公司 Logo 的可见模块。');
+    bodySections[0] = bodySections[0].replace(/<section\b[^>]*>/, start => start + renderBrand(logo));
+  }
 
   const footerText =
     meta.footer ||
@@ -562,19 +648,21 @@ export function renderDetailPageHtml({
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:${logo ? ' data:' : ''}; style-src 'unsafe-inline'; base-uri 'none'" />
   <meta name="viewport" content="width=${effectiveWidth}, initial-scale=1.0" />
   <title>${esc(meta.title || meta.model || '产品详情彩页')}</title>
   <style>
     :root { --page-width: ${effectiveWidth}px; }
     ${themeCss}
     ${baseCss}
+    ${logo ? logoCss : ''}
     ${templateCss}
+    ${imageFit && imageFit.mode !== 'template' ? fitCss : ''}
   </style>
 </head>
 <body data-template="${esc(template?.id || 'default')}" data-theme="${esc(themeName)}">
   <main class="pdp-canvas">
-    ${bodySections}
+    ${bodySections.join('\n')}
     <footer class="pdp-footer">${nl2br(footerText)}</footer>
   </main>
 </body>

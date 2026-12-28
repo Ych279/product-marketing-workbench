@@ -20,6 +20,7 @@ const buttons = {
   kb: [['kb.products','看产品档案'],['kb.conflicts','核对冲突'],['kb.search','检索原文']],
   daily: [['daily.review','检查当前稿件'],['daily.queue','查看发布队列'],['kb.search','查找引文']],
   workflows: [['pdp','预览彩页'],['ecom','预览电商页']],
+  mcp: [['pdp.mcp','彩页模板与 Logo'],['ecom.mcp','电商模板与 Logo']],
   settings: [['settings.model','定位文字模型'],['kb','打开知识库']],
 };
 buttons.ecom = buttons.pdp.map(([key,title]) => [key.replace('pdp.', 'ecom.'),title]);
@@ -45,6 +46,7 @@ function intent(text, c) {
   if (/核对已选|选中.*列|隐藏行/.test(q)) return ['table.review','核对表格选择'];
   if (/审稿|审核文章|检查.*(稿|文章|次数|关键词)|限制词|关键词.*几次/.test(q)) return ['daily.review','在本机检查稿件'];
   if (/排期|发布队列/.test(q)) return ['daily.queue','查看发布队列'];
+  if (c.externalMode && /质检|出图|生成.*(彩页|详情页)/.test(q)) return ['mcp','查看外部 AI 调用说明'];
   if (/批量.*(质检|出图)/.test(q)) return [active+'.batch','打开批量质检'];
   if (/质检|检查.*(产品|彩页|素材)/.test(q)) return [active+'.qa','在本机质检产品'];
   if (/档案/.test(q)) return ['kb.products','查看产品档案'];
@@ -93,9 +95,9 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
           <div id="asSources"></div><div id="asChoices"></div>
         </details>
         <div class="as-row as-bottom"><button class="as-main" id="asPreview">预览发送内容</button>
-          <button id="asModel">模型设置</button></div>
+          <button id="asModel">内置 AI 设置</button></div>
         <p id="asAiState" class="as-small"></p>
-        <p class="as-small">云端只收到本次确认的内容。当前页面、原文件和历史问答不会自动附上。</p>
+        <p class="as-small">助手问答会把本次确认的内容发给配置的模型服务。当前页面、原文件和历史问答不会自动附上。</p>
       </section>
       <section id="asMemoryBody" hidden>
         <p class="as-small">偏好保存在本机工作空间。应用时仍须核对来源、外发权限和稿件。</p>
@@ -114,7 +116,7 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
         <div class="as-row"><button id="asSave" class="as-main" type="submit">确认记住</button><button id="asOnce" type="button">仅本次应用</button><button id="asCancel" type="button">取消</button></div>
       </form>
       <section id="asReview" hidden>
-        <h3>本次云端请求</h3><p class="as-small" id="asEndpoint"></p>
+        <h3>本次内置 AI 请求</h3><p class="as-small" id="asEndpoint"></p>
         <div id="asPayload"></div>
         <details><summary>查看请求原文</summary><div class="as-verbatim" id="asRaw"></div></details>
         <details><summary>查看助手指令</summary><div class="as-verbatim" id="asInstructions"></div></details>
@@ -195,7 +197,7 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
     $('asChoices').innerHTML = shareable.length?'<h4>附上当前适用的偏好</h4>'+shareable.map(m=>
       `<label class="as-check"><input type="checkbox" value="${h(m.id)}" ${picked.includes(m.id)?'checked':''}><span><b>${h(m.label)}</b>${h(m.value)}</span></label>`).join(''):'';
     updateCount();
-    $('asAiState').textContent = memory.aiReady ? '文字模型 · '+ memory.model : '未配置文字模型，仍可用本机操作和业务记忆。';
+    $('asAiState').textContent = memory.aiReady ? '内置文字模型 · '+ memory.model : '未配置文字模型，仍可用本机操作和业务记忆。';
     $('asPreview').disabled = !memory.aiReady;
   }
   function render(c = context(),force=false) {
@@ -216,13 +218,15 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
     $('asTitle').textContent = c.title;
     $('asSummary').textContent = c.summary || '';
     if (edit) $('asOnce').hidden = Boolean(edit.id) || !canApply($('asScope').value);
-    const actions = c.queueMode ? [['kb.products','产品档案'],['table','智能选表']] : buttons[c.view];
+    const actions = c.externalMode ? [['mcp','连接说明'],[c.view+'.exports','查看 MCP 导出']] :
+      c.queueMode ? [['kb.products','产品档案'],['table','智能选表']] : buttons[c.view];
     $('asQuick').innerHTML = (actions||[]).map(([id,title])=>`<button data-local="${id}">${title}</button>`).join('');
-    $('asQuestion').placeholder = ({
+    $('asQuestion').placeholder = c.externalMode ? '例如，如何让外部 AI 出图' : ({
       kb:'例如，查找桌面音箱，或核对参数冲突',
       table:'例如，筛选蓝牙，或帮我核对已选',
       daily:'例如，检查限制词，或记住以后少用形容词',
       workflows:'例如，打开电商详情页',
+      mcp:'例如，如何使用外部 AI 调用彩页工作流',
       settings:'例如，选表，或问如何设置文字模型',
     })[c.view] || '例如，质检当前产品，或查找桌面音箱';
     updateIntent(c);

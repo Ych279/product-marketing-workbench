@@ -601,6 +601,7 @@ html, body {
 #btnSaveRenderDefaults { display: block; margin-top: 10px; }
 #savedRenderHint { display: block; margin: 4px 0 0; overflow-wrap: anywhere; }
 .temp-out-label {
+  display: block;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
@@ -1757,7 +1758,6 @@ html, body {
   .nav-item .pill--plan { display: inline; }
   .main-col { flex: 1; min-height: 0; }
   .topbar { padding: 0 10px; gap: 6px; height: 52px; }
-  .path-text { display: none; }
   .page-scroll { padding: 14px; }
 }
 @media (max-width: 740px) {
@@ -1768,7 +1768,7 @@ html, body {
   .topbar { flex-wrap: wrap; height: auto; padding: 8px; }
   .topbar__actions { gap: 4px; }
   .topbar__actions .btn { padding: 0 8px; }
-  .path-status { flex: 0 0 auto; }
+  .path-status { flex: 1 1 100%; }
   .form-grid-2, .badges-edit-grid { grid-template-columns: 1fr; }
   .page-header h2 { flex-wrap: wrap; }
   .modal-card { overflow: auto; max-height: 90vh; }

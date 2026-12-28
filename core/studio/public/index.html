@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/workspace.css" />
   <link rel="stylesheet" href="/assistant.css" />
   <link rel="stylesheet" href="/sheet-fill.css" />
+  <link rel="stylesheet" href="/brand.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -40,7 +41,8 @@
         <div class="nav-group">
           <span class="nav-caption">管理与设置</span>
           <button type="button" class="nav-item" data-view="workflows"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zm6 12h4v6h-4z"/></svg><span class="nav-item__label">工作流与模板编辑</span></button>
-          <button type="button" class="nav-item" data-view="settings"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg><span class="nav-item__label">MCP 与 AI 接入</span></button>
+          <button type="button" class="nav-item" data-view="mcp"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg><span class="nav-item__label">外部 AI（MCP）</span></button>
+          <button type="button" class="nav-item" data-view="settings"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10 10a6 6 0 1 1 4 4l-3 3H8v3H3v-4z"/><circle cx="16" cy="8" r="1.2"/></svg><span class="nav-item__label">内置 AI（API Key）</span></button>
         </div>
       </nav>
 
@@ -79,7 +81,7 @@
           <span class="path-text" id="pathDisplay">未选择输出路径时，工作流将按规则阻止运行（跨电脑不写死盘符）</span>
         </div>
         <div class="topbar__actions">
-          <button class="btn btn--primary" id="btnPickOutput">选择输出目录</button>
+          <button class="btn btn--primary" id="btnPickOutput" title="保存为当前工作空间的默认输出目录并立即使用">选择输出目录</button>
           <button class="btn btn--ghost" id="btnOpenOutput" disabled>打开目录</button>
           <button class="btn btn--ghost" id="btnClearOutput" title="仅取消默认目录设置，保留已导出的文件" disabled>取消默认</button>
         </div>
@@ -210,38 +212,107 @@
       <main class="view-pane is-active" id="view-pdp">
         <div class="pdp-layout">
           <!-- Left Controls Panel -->
-          <section class="panel panel--controls">
+          <section class="panel panel--controls" id="designPanel" aria-label="出图设置">
+            <div class="design-switch" role="group" aria-label="出图方式">
+              <button type="button" id="localMode" aria-pressed="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="17" width="8" height="4" rx="1.5"/><rect x="15" y="13" width="6" height="8" rx="1.5"/></svg>
+                本机制作
+              </button>
+              <button type="button" id="externalMode" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg>
+                外部 AI（MCP）
+              </button>
+            </div>
+            <div class="design-scroll" id="brandPane">
+              <div class="card">
+                <div class="card__head">
+                  <h3 id="tplCardHeading">彩页版式模板</h3>
+                  <button type="button" class="link-btn" id="btnJumpTemplates">编辑模板 ↗</button>
+                </div>
+                <div class="template-grid" id="templateGrid"></div>
+                <div class="preset-chips" id="presetChips" hidden></div>
+                <div class="fit-control">
+                  <label for="imageFit">产品图大小</label>
+                  <span id="fitSummary" role="status"></span>
+                  <select class="input" id="imageFit" title="智能贴合按白底或透明底图片的主体范围等比放大，不改原文件">
+                    <option value="auto">智能贴合</option>
+                    <option value="contain">完整原图</option>
+                    <option value="template">沿用模板</option>
+                  </select>
+                </div>
+              </div>
+              <div class="card" id="logoCard">
+                <div class="card__head">
+                  <h3>公司 Logo</h3>
+                  <button class="link-btn" id="addLogo" type="button" hidden>＋ 上传 Logo</button>
+                  <span class="logo-scope" id="logoScope">本机共享</span>
+                </div>
+                <input id="logoFile" type="file" accept=".png,.jpg,.jpeg,.webp" hidden />
+                <button id="logoDrop" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+                  <span>点击上传或拖入 Logo<small>PNG、JPG、WebP · 最大 5 MB</small></span>
+                </button>
+                <div id="logoList" role="group" aria-label="选择公司 Logo" hidden></div>
+                <div id="logoOptions" hidden>
+                  <div class="logo-config">
+                    <label>首屏位置
+                      <select class="input" id="logoPosition">
+                        <option value="left">左上</option>
+                        <option value="center">居中</option>
+                        <option value="right">右上</option>
+                      </select>
+                    </label>
+                    <label>大小
+                      <select class="input" id="logoSize">
+                        <option value="small">小</option>
+                        <option value="medium" selected>中</option>
+                        <option value="large">大</option>
+                      </select>
+                    </label>
+                    <button id="deleteLogo" type="button" class="btn btn--danger-ghost btn--xs" title="从本机 Logo 库删除所选图片" aria-label="从本机 Logo 库删除所选图片">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m-10 0 1.5 14h11L19 6m-9 4v6m4-6v6"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <p id="logoHint" role="status">未选 Logo 时保留产品的品牌文字。</p>
+                <button type="button" class="link-btn" id="reloadLogos" hidden>重新载入 Logo 库</button>
+              </div>
+              <div class="design-actions" id="localDesign">
+                <button type="button" class="btn btn--outline btn--sm" id="editOutput" aria-controls="outputPane">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+                  产品与导出
+                </button>
+                <button type="button" class="btn btn--outline btn--sm" id="saveDesign" title="保存此工作流的模板、Logo 和导出参数，不更改输出目录">设为本机默认</button>
+                <button type="button" class="link-btn" id="copyDesign" title="复制模板和 Logo 的命令行参数，不含本机路径">复制命令行</button>
+              </div>
+              <textarea id="designText" aria-label="可手动复制的工作流参数" class="input" readonly hidden></textarea>
+            </div>
+            <div class="design-scroll" id="outputPane" hidden>
+            <button type="button" class="link-btn" id="showBrand" aria-controls="brandPane">← 返回模板与 Logo</button>
             <div class="card">
               <div class="card__head">
-                <h3>1. 选择产品资料</h3>
+                <h3>产品资料</h3>
                 <div class="card-head-btns">
                   <button class="btn btn--xs btn--outline" id="btnOpenEditor" title="编辑产品图片、文案与表格" type="button">素材与文案</button>
                   <button class="btn btn--xs btn--outline" id="btnNewSku" type="button">+ 新建型号</button>
                 </div>
               </div>
-              <div class="field-row">
-                <select id="skuSelect" aria-label="产品型号" class="input"></select>
-                <button class="btn btn--outline" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">外部目录</button>
-              </div>
+              <div id="productSlot"></div>
               <div class="muted-hint" id="activeSkuHint">当前来源</div>
-              <div class="sku-actions"><button id="findProduct" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg> 查找型号</button><button id="openBatch" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h13v13H3zM8 21h13V8M6 10l3 3 4-5"/></svg> 批量质检与出图</button></div>
+              <div class="sku-actions">
+                <button id="findProduct" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg>查找型号</button>
+                <button class="link-btn" id="btnPickExternalSku" title="从电脑任意位置选择包含 spec.yaml 的文件夹">外部目录</button>
+              </div>
                 <button type="button" id="openSheetFill" class="sf-entry"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></svg>从 Excel 提取图片与文案 <span aria-hidden="true">→</span></button>
                 <p id="demoHint" class="demo-hint" hidden>只读演示 · 从 Excel 选一行即可新建自己的型号。</p>
             </div>
 
             <div class="card">
               <div class="card__head">
-                <h3 id="tplCardHeading">2. 选择彩页版式模板</h3>
-                <button class="link-btn" id="btnJumpTemplates">编辑模板 →</button>
+                <h3>导出参数</h3>
+                <span id="outputSummary"></span>
               </div>
-              <div class="template-grid" id="templateGrid"></div>
-            </div>
-
-            <div class="card">
-              <div class="card__head">
-                <h3 id="paramsCardHeading">3. 导出参数</h3>
-              </div>
-              <div class="preset-chips" id="presetChips" hidden></div>
+              <button type="button" class="link-btn" id="designSummary" title="返回模板与 Logo"></button>
 
               <div class="form-grid-2">
                 <label class="field">
@@ -275,25 +346,48 @@
               </div>
 
               <div class="temp-out-row">
-                <div class="temp-out-label">本次临时覆盖输出路径（可选，留空沿用顶部目录）：</div>
+                <label for="tempOutRoot" id="renderPathLabel" class="temp-out-label">本次出图目录</label>
                 <div class="field-row">
-                  <input id="tempOutRoot" class="input" placeholder="留空则使用顶部已选输出目录" readonly />
-                  <button class="btn btn--outline btn--sm" id="btnPickTempOut">选择</button>
-                  <button class="btn btn--ghost btn--sm" id="btnClearTempOut">清除</button>
+                  <input id="tempOutRoot" class="input" placeholder="尚未选择输出目录" readonly />
+                  <button class="btn btn--outline btn--sm" id="btnPickTempOut">临时选择</button>
+                  <button class="btn btn--ghost btn--sm" id="btnClearTempOut">取消临时</button>
                 </div>
-                <button class="link-btn" id="btnSaveRenderDefaults">保存模板和导出参数为默认</button>
+                <button class="link-btn" id="btnSaveRenderDefaults">保存模板、Logo 和导出参数为默认</button>
                 <div class="sku-actions"><span id="savedRenderHint" class="muted-hint"></span><button class="link-btn" id="restoreDefaults">恢复默认</button></div>
               </div>
             </div>
+            </div>
 
-            <div class="action-bar">
-              <div class="gate-notice" id="pdpGateNotice" hidden>
-                <span>生成前请选输出目录</span> <button class="link-btn" id="pickOnce">仅本次选择</button>
+            <div class="action-bar" id="externalActions" hidden>
+              <div class="mcp-design-row">
+                <strong id="mcpSyncState" role="status">正在读取设置…</strong>
+                <button type="button" class="link-btn" id="mcpDesignAction" hidden></button>
               </div>
-              <div class="render-summary"><span id="outputSummary"></span><button id="editOutput" class="link-btn">调整导出参数</button></div>
+              <p id="mcpDesignHelp">选好模板和 Logo 后，直接告诉已连接的 AI 用工作台出图。</p>
+              <div class="mcp-design-row">
+                <button type="button" class="link-btn" id="mcpSetup">连接说明</button>
+                <button type="button" class="btn btn--outline btn--sm" id="copyAiDesign" title="备用方式。复制这次的版式参数，覆盖 MCP 的自动选择。">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg>
+                  复制外部 AI 指令（可选）
+                </button>
+              </div>
+            </div>
+            <div class="action-bar" id="localActions">
+              <div id="skuDock">
+                <div id="productRow" class="field-row">
+                  <label for="skuSelect">当前型号</label>
+                  <select id="skuSelect" aria-label="产品型号" class="input"></select>
+                  <button id="openBatch" class="link-btn" title="批量质检与出图">批量出图</button>
+                </div>
+              </div>
+              <div class="gate-notice" id="pdpGateNotice" hidden>
+                <span>生成前请选输出目录</span>
+                <button type="button" class="link-btn" id="pickDefault">设为默认</button>
+                <button type="button" class="link-btn" id="pickOnce">仅本次选择</button>
+              </div>
               <div class="action-btns">
                 <button class="btn btn--outline" id="btnRunQa">仅跑质检</button>
-                <button class="btn btn--primary btn--lg" id="btnRunPdp" disabled>生成高清彩页</button>
+                <button class="btn btn--primary btn--lg" id="btnRunPdp" title="本机排版和出图无需外部 AI 或 API Key" disabled>本机生成高清彩页</button>
               </div>
             </div>
           </section>
@@ -302,9 +396,9 @@
           <section class="panel panel--stage">
             <div class="stage-bar">
               <div class="subtabs">
-                <button class="subtab is-active" data-subtab="preview">预览</button>
+                <button class="subtab is-active" data-subtab="preview" id="previewTab">预览</button>
                 <button class="subtab" data-subtab="editor">素材与文案<span id="unsavedProduct" hidden> · 未保存</span></button>
-                <button class="subtab" data-subtab="exports">导出 <span class="count-dot" id="exportCount">0</span></button>
+                <button class="subtab" data-subtab="exports"><span id="exportLabel">导出</span> <span class="count-dot" id="exportCount">0</span></button>
                 <button class="subtab" data-subtab="qa">质检 <span class="count-dot" id="qaBadge">待检</span></button>
               </div>
               <div class="zoom-controls" id="zoomControls">
@@ -327,7 +421,7 @@
 
             <div class="subpane" id="subpane-editor">
               <div class="editor-stack">
-                <div class="sf-banner"><div><strong>照片和参数已经放在同一张表里？</strong><p>按型号提取同一行的图片和参数，可用 AI 起草首屏文案。</p></div>
+                <div class="sf-banner"><div><strong>照片和参数已经放在同一张表里？</strong><p>本机提取同一行的图片和参数。配置内置文字模型后，还可选用 AI 起草首屏文案。</p></div>
                   <button type="button" id="editorSheetFill" class="btn btn--primary btn--sm">从 Excel 智能填入</button></div>
                 <button type="button" id="reloadProduct" class="btn btn--outline btn--sm" hidden>放弃编辑并重新载入</button>
                 <div class="editor-demo-banner" id="editorDemoBanner" hidden>
@@ -524,7 +618,7 @@
               <div class="empty-state" id="exportsEmpty">
                 <div class="empty-state__icon">🖼️</div>
                 <div class="empty-state__title">还没有可用的导出记录</div>
-                <div class="empty-state__desc">先在顶部选好输出目录，选好产品与模板后点击「生成高清彩页图片」，导出的长图与模块切片将立刻展示在这里。</div>
+                <div class="empty-state__desc" id="exportsHint">在本机生成图片，或让外部 AI 通过 MCP 出图后再打开「导出」。只查看模板不会产生导出记录。</div>
               </div>
               <div id="exportsContent" hidden>
                 <label class="field export-history">最近导出记录（默认目录下的记录可在重启后查看）
@@ -606,13 +700,13 @@
               </label>
               <div class="kb-row">
                 <h4>本次规划</h4>
-                <button class="link-btn" data-kb-settings>配置 AI</button>
+                <button class="link-btn" data-kb-settings>配置内置 AI</button>
               </div>
               <div class="kb-consent">
-                <label><input type="checkbox" id="kbPlanText" disabled autocomplete="off" />使用文字 AI 规划分类</label>
+                <label><input type="checkbox" id="kbPlanText" disabled autocomplete="off" />用内置文字模型规划分类</label>
                 <p>把目标发给 <strong data-kb-model="text"></strong>。扫描时还会发送文件名和每份资料前两段的摘录（最多 500 字）。</p>
                 <label id="kbReuseRow" hidden><input type="checkbox" id="kbReuse" disabled autocomplete="off" />让文字 AI 参考已存分类名（会发送分类名）</label>
-                <label><input type="checkbox" id="kbPlanVision" disabled autocomplete="off" />使用视觉 AI 识图</label>
+                <label><input type="checkbox" id="kbPlanVision" disabled autocomplete="off" />用内置视觉模型识图</label>
                 <p>把图片或文字较少的 PDF 页转成 JPEG 预览，发给 <strong data-kb-model="vision"></strong>。长边最多 2048 像素，每份最多 20 张。</p>
               </div>
               <p class="kb-note">默认仅在本机处理。勾选后，扫描时就会发送数据，包含尚未确认可公开的资料。请先移出敏感文件。</p>
@@ -658,8 +752,8 @@
                 </label>
                 <p>使用建库目标、预览中的分类名和补充意见。若有勾选资料，还会带上勾选的文件名和摘录。请先取消勾选敏感资料。</p>
                 <div class="kb-row">
-                  <button class="btn btn--outline btn--sm" id="kbReplan">发送给文字 AI 调整</button>
-                  <button class="link-btn" id="kbGetPrompt">用网页 AI 规划</button>
+                  <button class="btn btn--outline btn--sm" id="kbReplan">发给内置文字模型调整</button>
+                  <button class="link-btn" id="kbGetPrompt">预览外部网页 AI 提示词</button>
                 </div>
                 <div class="kb-stack" id="kbExternal" hidden>
                   <label class="field">先核对摘录，再复制到你使用的 AI
@@ -807,8 +901,8 @@
               </label>
               <div class="kb-consent">
                 <div class="kb-row">
-                  <label><input type="checkbox" id="kbWriteAI" disabled autocomplete="off" />本次使用文字 AI</label>
-                  <button class="link-btn" data-kb-settings>配置 AI</button>
+                  <label><input type="checkbox" id="kbWriteAI" disabled autocomplete="off" />本次使用内置文字模型</label>
+                  <button class="link-btn" data-kb-settings>配置内置 AI</button>
                 </div>
                 <p>把建库目标、所选引文、文件名、出处和以上写作要求发给 <strong data-kb-model="text"></strong>。不勾选时，在本地生成提纲和提示词。</p>
               </div>
@@ -854,14 +948,44 @@
         </div>
       </main>
 
-      <!-- VIEW 5 (System Settings): MCP Server & Optional Direct AI API -->
-      <main class="view-pane" id="view-settings">
-        <div class="page-scroll">
+      <!-- External clients call the local MCP server. -->
+      <main class="view-pane" id="view-mcp">
+        <div class="page-scroll ai-access">
           <div class="page-header">
-            <h2>🔌 MCP 工具接入与 AI 接口配置</h2>
-            <p>把本工作台作为 MCP Server 接入 <strong>WorkBuddy / Antigravity / Claude Code / Cursor / Cherry Studio</strong>，可直接调用下方 10 个工具。知识库在工作台内单独管理。</p>
+            <h2>外部 AI（MCP）</h2>
+            <p>在 WorkBuddy、Claude Code 或 Cursor 等客户端里提需求。客户端使用自己的账号和模型，通过 MCP 调用本机工作台。无需填写工作台的 API Key。</p>
           </div>
 
+          <div class="access-grid">
+            <section class="card mcp-config">
+              <div class="card__head">
+                <h3><label for="mcpConfigTextarea">连接外部客户端</label></h3>
+                <button class="btn btn--primary btn--sm" id="btnCopyMcp">复制 MCP 配置</button>
+              </div>
+              <p>将配置粘贴到客户端的 MCP 设置中，启动服务后让助手调用 <code>workbench_status</code> 核对工作空间。</p>
+              <textarea id="mcpConfigTextarea" class="code-editor" readonly spellcheck="false"></textarea>
+              <p class="muted-hint">配置包含本机路径，不含内置模型密钥。只连接可信客户端，并核对它的数据发送设置。</p>
+            </section>
+            <section class="card mcp-delivery">
+              <div class="card__head"><h3>让外部 AI 调用工作台出图</h3></div>
+              <ol class="mcp-steps">
+                <li>
+                  <div class="mcp-step-head"><strong>核对默认输出目录</strong><button type="button" class="link-btn" id="mcpChooseOutput">选择目录</button></div>
+                  <bdi id="mcpOutputPath" dir="ltr"></bdi>
+                  <p>页面临时目录仅供手动出图。</p>
+                </li>
+                <li>
+                  <strong>选好模板和 Logo，自动同步</strong>
+                  <p>在「外部 AI（MCP）」模式选好版式。显示「已同步」后，直接告诉已连接的 AI 产品型号或资料目录和出图类型，无需复制指令。</p>
+                  <div class="mcp-links"><button type="button" class="link-btn" id="mcpPdp">详情彩页 →</button><button type="button" class="link-btn" id="mcpEcom">电商详情页 →</button></div>
+                </li>
+                <li>
+                  <strong>在「MCP 导出」核对成品</strong>
+                  <p>例如「用工作台给型号 S-02 出详情彩页」。请核对成品目录和图片数量。只查询设置或质检不会出图。</p>
+                </li>
+              </ol>
+            </section>
+          </div>
           <section class="card" id="workspaceSettings" hidden>
             <div class="card__head">
               <h3>个人空间</h3>
@@ -872,17 +996,11 @@
             <p class="muted-hint" id="desktopHealth"></p>
           </section>
 
-          <!-- MCP Server One-Click Copy Card -->
-          <div class="card" style="margin-bottom:18px;">
-            <div class="card__head">
-              <h3>方式一（推荐）：标准 MCP Server 接入配置 <span class="pill pill--ok-light">零额外 Key · 已内置 10 个工具</span></h3>
-              <button class="btn btn--primary btn--sm" id="btnCopyMcp">📋 一键复制 MCP 配置 JSON</button>
-            </div>
-            <p class="muted-hint" style="margin-top:0;margin-bottom:10px;">将下方配置粘贴到支持 MCP 的 AI 客户端设置中即可直连本机工作台（每台电脑自动适配当前路径）：</p>
-            <textarea id="mcpConfigTextarea" class="code-editor" style="min-height:150px;" readonly></textarea>
+          <details class="card mcp-tools">
+            <summary>查看外部客户端可调用的 10 个工具</summary>
             <div class="planned-steps" style="margin-top:12px;">
-              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看本机输出路径、工作流、型号列表与环境状态</span></div>
-              <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查询详情彩页与电商详情页的全部可选模板及预设</span></div>
+              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看默认输出目录、彩页和电商当前的模板与 Logo、可用型号及环境状态</span></div>
+              <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查询当前选择、可用模板和平台预设，按需列出 Logo 名称和编号</span></div>
               <div class="planned-step"><strong>workbench_new_sku</strong><br><span class="muted-hint">一键初始化新产品型号目录与初始模板</span></div>
               <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>
               <div class="planned-step"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板导出 2x 超清产品详情彩页长图与分段图</span></div>
@@ -892,18 +1010,25 @@
               <div class="planned-step"><strong>workbench_table_export</strong><br><span class="muted-hint">按指定行列生成产品表</span></div>
               <div class="planned-step"><strong>workbench_set_output_root</strong><br><span class="muted-hint">按用户明确指令保存本机默认输出路径（绝不进 Git）</span></div>
             </div>
+          </details>
+        </div>
+      </main>
+
+      <!-- Workbench-initiated model requests are independent of MCP. -->
+      <main class="view-pane" id="view-settings">
+        <div class="page-scroll ai-access">
+          <div class="page-header">
+            <h2>内置 AI（API Key）</h2>
+            <p>在工作台内使用 AI 时，工作台按你的授权调用下方模型服务。文字和视觉模型可以单独配置，无需连接外部 AI 客户端。</p>
           </div>
 
-          <div class="page-header" style="margin-top:8px;">
-            <h2 style="font-size:17px;">方式二（可选）：工作台内置 AI 直连 API 配置</h2>
-            <p>出图和本地建库不需要密钥。知识库经你确认后才会向对应 AI 接口发送资料。密钥以明文保存在本机 <code>workbench.config.json</code>，保存后不回显。切换接口地址或协议时请重新填写或清除旧密钥。</p>
-          </div>
-
-          <div class="wf-grid-2">
+          <div class="access-grid">
             <div class="card">
               <div class="card__head">
-                <h3>文字生成模型配置 (ai.text)</h3>
+                <h3>文字模型</h3>
+                <span class="model-state" id="aiTextState"></span>
               </div>
+              <p class="model-purpose">根据选中的 Excel 字段起草首屏文案，也可用于助手问答、知识库整理、选表分级和文章试写。</p>
               <div class="form-stack">
                 <label class="field">
                   <span>协议类型</span>
@@ -921,7 +1046,7 @@
                   <input id="aiTextModel" class="input" placeholder="例如: deepseek-chat" />
                 </label>
                 <label class="field">
-                  <span>API Key（仅保存在本机）</span>
+                  <span>文字模型 API Key</span>
                   <input id="aiTextKey" type="password" class="input" autocomplete="new-password" placeholder="尚未设置" />
                 </label>
                 <label class="muted-hint"><input id="aiTextClear" type="checkbox" /> 保存时清除已存密钥</label>
@@ -930,8 +1055,10 @@
 
             <div class="card">
               <div class="card__head">
-                <h3>视觉识图模型配置 (ai.vision · 扫描PDF/图片打标)</h3>
+                <h3>视觉模型</h3>
+                <span class="model-state" id="aiVisionState"></span>
               </div>
+              <p class="model-purpose">在知识库中识别图片和扫描版 PDF。勾选识图后，扫描时会把相应页面的预览图发给模型。</p>
               <div class="form-stack">
                 <label class="field">
                   <span>协议类型</span>
@@ -949,7 +1076,7 @@
                   <input id="aiVisionModel" class="input" placeholder="例如: gemini-2.5-flash" />
                 </label>
                 <label class="field">
-                  <span>API Key（仅保存在本机）</span>
+                  <span>视觉模型 API Key</span>
                   <input id="aiVisionKey" type="password" class="input" autocomplete="new-password" placeholder="尚未设置" />
                 </label>
                 <label class="muted-hint"><input id="aiVisionClear" type="checkbox" /> 保存时清除已存密钥</label>
@@ -957,10 +1084,11 @@
             </div>
           </div>
 
-          <div style="margin-top:14px;display:flex;gap:12px;align-items:center;">
-            <button class="btn btn--primary" id="btnSaveAiConfig">💾 保存本机 AI 接口配置</button>
-            <span class="muted-hint" style="margin-top:0;">配置文件仅存本机 <code>workbench.config.json</code>，Git 提交已硬性屏蔽。</span>
+          <div class="model-save">
+            <button class="btn btn--primary" id="btnSaveAiConfig">保存内置 AI 配置</button>
+            <p>密钥以明文保存在本机 <code>workbench.config.json</code>，保存后不回显。更换协议或接口地址时请重填或清除旧密钥。</p>
           </div>
+          <p class="local-note"><strong>无需 API Key</strong>从 Excel 提取图文、产品图智能贴合、模板与 Logo 排版、质检和高清出图都在本机完成。</p>
         </div>
       </main>
     </div>

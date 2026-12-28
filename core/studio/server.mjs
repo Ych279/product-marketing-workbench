@@ -7,11 +7,16 @@ import { execFileSync, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import * as yaml from 'js-yaml';
 import {
+  configuredOutputRoot,
   loadWorkbenchConfig,
+  outputId,
+  requireOutputRoot,
   resolveProductsRoot,
   saveWorkbenchConfig,
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
+import { isAiConfigured } from '../ai.mjs';
+import { addLogo, deleteLogo, listLogos, logoLimit, readLogo, resolveLogo } from '../brand-logos.mjs';
 import { createUpdater } from '../update.mjs';
 import { assertPersonalPath, programRoot } from '../desktop-workspace.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
@@ -19,7 +24,7 @@ import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { createAssistantApi } from './assistant.mjs';
 import { createSheetImport, sheetLimit } from './sheet-import.mjs';
-import { exportHistory } from './history.mjs';
+import { exportHistory, renderDelivery } from './history.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
 import {
@@ -35,7 +40,8 @@ import {
   resolveAssetFile,
   resolveSkuDir,
 } from '../../workflows/pdp-generator/paths.mjs';
-import { renderDetailPageHtml } from '../../workflows/pdp-generator/renderer.mjs';
+import { renderWorkflowPage } from '../../workflows/pdp-generator/renderer.mjs';
+import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
 import {
   getSectionTableRef,
   loadTableFile,
@@ -86,13 +92,15 @@ function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') 
   res.end(text);
 }
 
-function studioConfig(config) {
+function studioConfig(rootDir, config) {
   const ai = {};
   for (const key of ['text', 'vision']) {
     const { provider, baseUrl, model, apiKey } = config.ai?.[key] || {};
-    ai[key] = { provider, baseUrl, model, keyConfigured: Boolean(apiKey) };
+    ai[key] = { provider, baseUrl, model, keyConfigured: Boolean(apiKey), configured: isAiConfigured(config.ai?.[key]) };
   }
-  return { activePack: config.activePack, paths: config.paths, ai, renderDefaults: config.renderDefaults || {} };
+  const outputRoot = configuredOutputRoot(rootDir, config);
+  return { activePack: config.activePack, paths: { ...config.paths, outputRoot },
+    outputId: outputId(rootDir, outputRoot), ai, renderDefaults: config.renderDefaults || {}, mcpDesigns: config.mcpDesigns || {} };
 }
 
 async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -806,6 +814,7 @@ export function createStudioServer({
           name: def.name,
           defaultTemplate: def.defaultTemplate,
           defaultPreset: def.defaultPreset || '',
+          productImages: imageFitSettings(def),
           output: def.output || {},
           presets: def.presets || {},
           steps: def.steps || [],
@@ -837,9 +846,10 @@ export function createStudioServer({
           desktop: desktop ? { workspace: rootDir, appVersion: updater.status().currentVersion } : null,
           configPath,
           configExists: exists,
-          config: studioConfig(config),
-          recentExports: recentExports.load(),
+          config: studioConfig(rootDir, config),
+          recentExports: recentExports.load(true),
           productsRoot: resolveProductsRoot(rootDir),
+          hasTemplateSample: fs.existsSync(path.join(rootDir, 'products/studio-demo/spec.yaml')),
           products,
           workflows,
           pdpWorkflow: shapeWf(pdpDef),
@@ -898,15 +908,69 @@ export function createStudioServer({
         return sendJson(res, 200, { cancelled: !chosen, path: chosen || '' });
       }
 
-      if (req.method === 'POST' && pathname === '/api/render-defaults') {
+      if (pathname === '/api/pdp/logos') {
+        try {
+          if (req.method === 'GET') {
+            if (!url.searchParams.has('id')) return sendJson(res, 200, { logos: listLogos(rootDir) });
+            const bytes = readLogo(rootDir, url.searchParams.get('id'));
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store',
+              'Cross-Origin-Resource-Policy': 'same-origin' });
+            return res.end(bytes);
+          }
+          if (req.method !== 'POST') return sendJson(res, 405, { error: '不支持此操作。' });
+          const body = await readJsonBody(req, 7 * 1024 * 1024);
+          let result;
+          if (body.action === 'upload') {
+            result = await addLogo(rootDir, body, decodeBase64Payload(body.dataBase64, logoLimit));
+          } else if (body.action === 'delete') {
+            deleteLogo(rootDir, body);
+          } else return sendJson(res, 400, { error: '请选择上传或删除 Logo。' });
+          return sendJson(res, 200, { ...result, logos: listLogos(rootDir) });
+        } catch (err) {
+          const error = err.code === 'OUTPUT_PATH_REQUIRED' ? '请先选择输出目录，再管理本机 Logo。' :
+            err.code ? '请检查工作空间的 Logo 目录及读写权限。' : err.message;
+          return sendJson(res, err.status || 400, { error, code: err.code });
+        }
+      }
+
+      if (req.method === 'POST' && (pathname === '/api/render-defaults' || pathname === '/api/pdp/mcp-design')) {
         const body = await readJsonBody(req, 16384);
         const { workflowId, template, preset = '', outputRoot } = body;
-        if (!['pdp-generator', 'ecommerce-detail'].includes(workflowId) ||
-            !listWorkflowTemplates(rootDir, workflowId).some(t => t.id === template) ||
-            (preset && !Object.hasOwn(loadWorkflowDefinition(rootDir, workflowId).presets || {}, preset))) {
+        const forMcp = pathname === '/api/pdp/mcp-design';
+        if (!['pdp-generator', 'ecommerce-detail'].includes(workflowId)) {
+          return sendJson(res, 400, { error: '请选择详情彩页或电商详情页。' });
+        }
+        if (forMcp) {
+          let target;
+          try { target = requireOutputRoot({ rootDir }); }
+          catch (err) { return sendJson(res, 400, { code: err.code, error: '请先在工作台选择默认输出目录。' }); }
+          if (body.outputId !== outputId(rootDir, target) || outputRoot !== undefined || body.outRoot !== undefined) {
+            return sendJson(res, 409, { code: 'OUTPUT_TARGET_MISMATCH', error: '默认目录已变化，请刷新页面核对后重新选择版式。' });
+          }
+          if (body.followLocal === true) {
+            saveWorkbenchConfig(rootDir, { mcpDesigns: { [workflowId]: null } });
+            return sendJson(res, 200, { selection: null });
+          }
+          if (!body.options || typeof body.logo !== 'string' || typeof body.imageFit !== 'string') {
+            return sendJson(res, 400, { error: '请核对要同步的模板、Logo 和出图参数。' });
+          }
+        }
+        const definition = loadWorkflowDefinition(rootDir, workflowId);
+        if (!listWorkflowTemplates(rootDir, workflowId).some(t => t.id === template) ||
+            typeof preset !== 'string' || (preset && (!Object.hasOwn(definition.presets || {}, preset) ||
+              (forMcp && definition.presets[preset].template !== template)))) {
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
         const settings = { template, preset, options: null };
+        if (body.imageFit !== undefined) {
+          settings.imageFit = imageFitSettings(definition, body.imageFit).mode;
+        }
+        if (body.logo !== undefined) {
+          const logo = resolveLogo(rootDir, body);
+          settings.logo = logo?.id || '';
+          settings.logoPosition = logo?.position || 'left';
+          settings.logoSize = logo?.size || 'medium';
+        }
         if (body.options) {
           const { width, format, maxSliceHeight, theme } = body.options;
           if (!Number.isInteger(width) || width < 320 || width > 4096 ||
@@ -917,6 +981,10 @@ export function createStudioServer({
           }
           settings.options = { width, format, maxSliceHeight, theme };
         }
+        if (forMcp) {
+          saveWorkbenchConfig(rootDir, { mcpDesigns: { [workflowId]: settings } });
+          return sendJson(res, 200, { selection: settings });
+        }
         const patch = { renderDefaults: { [workflowId]: settings } };
         if (outputRoot) {
           if (!path.isAbsolute(outputRoot) || !fs.statSync(outputRoot, { throwIfNoEntry: false })?.isDirectory()) {
@@ -924,7 +992,7 @@ export function createStudioServer({
           }
           patch.paths = { outputRoot: path.resolve(outputRoot) };
         }
-        return sendJson(res, 200, { config: studioConfig(saveWorkbenchConfig(rootDir, patch).config) });
+        return sendJson(res, 200, { config: studioConfig(rootDir, saveWorkbenchConfig(rootDir, patch).config) });
       }
 
       if (req.method === 'POST' && pathname === '/api/paths/set') {
@@ -940,7 +1008,7 @@ export function createStudioServer({
           patch.paths.kbDir = body.kbDir.trim() ? path.resolve(body.kbDir.trim()) : '';
         }
         const saved = saveWorkbenchConfig(rootDir, patch);
-        return sendJson(res, 200, { ok: true, config: studioConfig(saved.config) });
+        return sendJson(res, 200, { ok: true, config: studioConfig(rootDir, saved.config) });
       }
 
       if (req.method === 'POST' && pathname === '/api/ai-config') {
@@ -966,7 +1034,7 @@ export function createStudioServer({
           ai[key] = target;
         }
         const saved = saveWorkbenchConfig(rootDir, { ai });
-        return sendJson(res, 200, { ok: true, ai: studioConfig(saved.config).ai });
+        return sendJson(res, 200, { ok: true, ai: studioConfig(rootDir, saved.config).ai });
       }
 
       if (req.method === 'POST' && pathname === '/api/open-folder') {
@@ -1013,7 +1081,8 @@ export function createStudioServer({
         const width = url.searchParams.get('width') ? Number(url.searchParams.get('width')) : undefined;
 
         const productsRoot = resolveProductsRoot(rootDir);
-        const skuDir = resolveSkuDir({ skuArg: sku, dirArg: dir, rootDir, productsRoot });
+        const skuDir = url.searchParams.get('sample') === '1' && !sku && !dir
+          ? path.join(rootDir, 'products/studio-demo') : resolveSkuDir({ skuArg: sku, dirArg: dir, rootDir, productsRoot });
         const specPath = productFile(skuDir, 'spec.yaml');
         if (!fs.existsSync(specPath)) {
           return sendText(res, 404, '未找到 spec.yaml，请先选择有效产品目录');
@@ -1024,16 +1093,22 @@ export function createStudioServer({
         const workflow = loadWorkflowDefinition(rootDir, workflowId);
         const render = resolveRenderOptions(rootDir, workflow, spec, {
           template: templateId, theme, width, preset: url.searchParams.get('preset') || undefined,
+          logo: url.searchParams.get('logo') ?? undefined,
+          imageFit: url.searchParams.get('imageFit') ?? undefined,
+          logoPosition: url.searchParams.get('logoPosition') ?? undefined,
+          logoSize: url.searchParams.get('logoSize') ?? undefined,
         });
         const rules = loadRulesPack(rootDir, workflow.steps?.find(s => s.id === 'load-spec')?.rulesFile);
-        const assets = new Set(previewAssets.get(skuDir));
+        const assets = new Set();
 
-        const html = renderDetailPageHtml({
+        const { html } = await renderWorkflowPage({
           spec,
           skuDir,
           rootDir,
           workflowId,
           templateObj: render.template,
+          logo: render.logo,
+          imageFit: render.imageFit,
           themeOverride: render.theme,
           activePack: config.activePack || 'audio-hifi',
           defaultFooter: rules.defaultFooter,
@@ -1045,6 +1120,7 @@ export function createStudioServer({
             return `/api/pdp/asset?skuDir=${encodeURIComponent(skuDir)}&file=${encodeURIComponent(filename)}`;
           },
         });
+        for (const asset of previewAssets.get(skuDir) || []) assets.add(asset);
         previewAssets.delete(skuDir);
         previewAssets.set(skuDir, assets);
         if (previewAssets.size > 100) previewAssets.delete(previewAssets.keys().next().value);
@@ -1258,6 +1334,11 @@ export function createStudioServer({
       }
 
       // ---------- API: PDP QA Check & Workflow Execution ----------
+      if (req.method === 'GET' && pathname === '/api/pdp/exports') {
+        const outputRoot = configuredOutputRoot(rootDir, loadWorkbenchConfig(rootDir).config);
+        return sendJson(res, 200, { outputId: outputId(rootDir, outputRoot), recentExports: recentExports.load(true) });
+      }
+
       if (req.method === 'POST' && pathname === '/api/pdp/qa') {
         const body = await readJsonBody(req);
         return sendJson(res, 200, checkProduct(rootDir, body));
@@ -1284,6 +1365,10 @@ export function createStudioServer({
               sku: body.sku || undefined,
               dir: body.dir || undefined,
               template: body.template || undefined,
+              imageFit: body.imageFit,
+              logo: body.logo,
+              logoPosition: body.logoPosition,
+              logoSize: body.logoSize,
               preset: body.preset || undefined,
               theme: body.theme || undefined,
               width: body.width ? Number(body.width) : undefined,
@@ -1297,19 +1382,7 @@ export function createStudioServer({
             },
           });
 
-          const delivery = {
-            ok: true,
-            skuDir: ctx.state.skuDir,
-            outDir: ctx.state.outDir,
-            htmlPath: ctx.state.htmlPath,
-            reportPath: ctx.state.reportPath,
-            template: { id: ctx.state.template?.id, name: ctx.state.template?.name },
-            theme: ctx.state.theme,
-            width: ctx.state.width,
-            workflowId, skuLabel: ctx.state.skuLabel, time: new Date().toISOString(),
-            sliceReport: ctx.state.sliceReport,
-            stepLogs: ctx.stepLogs,
-          };
+          const delivery = renderDelivery(ctx);
           if (delivery.outDir && delivery.sliceReport.length) {
             recentExports.add(delivery);
           }
@@ -1411,7 +1484,8 @@ export function createStudioServer({
         }
         writeEditedFile(wfPath, yaml.dump(wf, { lineWidth: 120, noRefs: true }), body.revision);
         if (originalTemplate !== wf.defaultTemplate && loadWorkbenchConfig(rootDir).config.renderDefaults?.[wfId]) {
-          saveWorkbenchConfig(rootDir, { renderDefaults: { [wfId]: null } });
+          // Clear the previous template's overrides without discarding the company's logo or photo policy.
+          saveWorkbenchConfig(rootDir, { renderDefaults: { [wfId]: { template: '', preset: '', options: null } } });
         }
         return sendJson(res, 200, { ok: true, workflowId: wfId, workflow: wf });
       }

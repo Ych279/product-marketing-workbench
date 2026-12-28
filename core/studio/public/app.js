@@ -1,5 +1,6 @@
 import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
+import { initBrand, logoParams } from './brand.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -15,8 +16,10 @@ const appState = {
   selectedSku: 'studio-demo',
   externalSkuDir: '',
   zoom: 'fit',
+  externalMode: false,
   exporting: false,
   renderState: {},
+  mcpState: {},
   productData: null,
   tableOverrides: {},
   newSkuOpenEditor: false,
@@ -174,9 +177,10 @@ async function requestUpdate(action = 'status') {
 }
 
 function hasTemporaryRenderSettings() {
-  return $('tempOutRoot').value.trim() || Object.entries(appState.renderState).some(([id, cfg]) => {
+  return pendingDesigns.size || $('tempOutRoot').value.trim() || Object.entries(appState.renderState).some(([id, cfg]) => {
     const preferred = preferredRender(id);
-    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight'].some(key => cfg[key] !== preferred[key]);
+    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight', 'logo', 'logoPosition', 'logoSize', 'imageFit']
+      .some(key => cfg[key] !== preferred[key]);
   });
 }
 
@@ -194,7 +198,7 @@ function canCloseDesktop() {
     showToast('请等工作台更新结束后再关闭。', 'err');
     return false;
   }
-  if (pendingWrites || appState.exporting || productSaving) {
+  if (pendingWrites || appState.exporting || productSaving || brand.busy()) {
     showToast('工作台正在处理资料，请等当前操作完成后再关闭。', 'err');
     return false;
   }
@@ -211,13 +215,13 @@ function canCloseDesktop() {
 }
 
 function canUpdate() {
-  if (pendingWrites || productSaving) return showToast('请等待保存完成后再更新。', 'err');
+  if (pendingWrites || productSaving || brand.busy()) return showToast('请等待保存完成后再更新。', 'err');
   if (!$('newSkuModal').hidden && $('newSkuName').value.trim()) return showToast('请先完成新型号的创建。','err');
   if (appState.exporting) return showToast('请等待导出完成后再更新。', 'err');
   if (!canLeaveModules('更新工作台')) return;
   if (assistant.isDirty()) return showToast('请先保存或取消正在编辑的业务记忆。', 'err');
   if (hasTemporaryRenderSettings() &&
-      !window.confirm('当前模板、导出参数或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先在导出参数中保存本机默认。仍要继续更新吗？')) return;
+      !window.confirm('当前模板、Logo、导出参数或临时目录尚未设为默认。重启后将使用已保存的设置。点“取消”可先保存本机默认。仍要继续更新吗？')) return;
   if (editedFields.size && editorSource === productQueryString()) {
     return showToast('请先保存「素材与文案」中的修改。', 'err');
   }
@@ -257,6 +261,8 @@ function renderDefaults(id, templateId, presetName = '') {
   const defaults = template?.defaults || {};
   return {
     template: template?.id || '',
+    logo: '', logoPosition: 'left', logoSize: 'medium',
+    imageFit: wf.productImages?.mode || 'auto',
     preset: preset ? presetName : '',
     theme: preset?.theme || '',
     width: String(preset?.width || defaults.width || 750),
@@ -267,16 +273,22 @@ function renderDefaults(id, templateId, presetName = '') {
 }
 
 function setRenderDefaults(id, templateId, presetName) {
-  appState.renderState[id] = renderDefaults(id, templateId, presetName);
+  const cfg = renderConfigs()[id];
+  const design = { ...logoParams(cfg), imageFit: cfg.imageFit };
+  Object.assign(cfg, renderDefaults(id, templateId, presetName), design);
+  if (appState.externalMode) queueMcpDesign(id);
 }
 
-function preferredRender(id) {
-  const saved = appState.serverState.config.renderDefaults?.[id];
+function preferredRender(id, external = false) {
+  const config = appState.serverState.config;
+  const saved = (external && config.mcpDesigns?.[id]) || config.renderDefaults?.[id];
   const wf = getWfDef(id);
   const valid = saved && getWfTemplates(id).some(t => t.id === saved.template);
   const preset = valid ? saved.preset : wf.defaultPreset;
   const template = valid ? saved.template : wf.defaultTemplate;
   const preferred = renderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
+  if (saved?.logo) Object.assign(preferred, logoParams(saved));
+  if (['auto', 'contain', 'template'].includes(saved?.imageFit)) preferred.imageFit = saved.imageFit;
   if (valid && saved.options) {
     const { width, maxSliceHeight, format, theme } = saved.options;
     if (Number.isInteger(width) && Number.isInteger(maxSliceHeight) && ['both', 'png', 'jpg'].includes(format) &&
@@ -291,25 +303,136 @@ function applyPreferences(id) {
   appState.renderState[id] = preferredRender(id);
 }
 
+function renderConfigs() {
+  return appState.externalMode ? appState.mcpState : appState.renderState;
+}
+
+function designSettings(cfg) {
+  return {
+    template: cfg.template, preset: cfg.preset || '', imageFit: cfg.imageFit,
+    logo: cfg.logo || '', logoPosition: cfg.logoPosition, logoSize: cfg.logoSize,
+    options: { theme: cfg.theme || '', width: Number(cfg.width), format: cfg.format, maxSliceHeight: Number(cfg.maxSliceHeight) },
+  };
+}
+
+// A pending selection is scoped to the workflow that was edited. Navigating or
+// reloading unrelated settings must never publish another tab's preview.
+const pendingDesigns = new Map();
+const savingDesigns = new Set();
+function queueMcpDesign(id, followLocal = false) {
+  pendingDesigns.set(id, { settings: followLocal ? { followLocal: true } : designSettings(appState.mcpState[id]) });
+  flushMcpDesign(id);
+}
+
+async function flushMcpDesign(id) {
+  if (savingDesigns.has(id)) return;
+  savingDesigns.add(id);
+  try {
+    while (pendingDesigns.has(id) && savedOutputRoot()) {
+      const edit = pendingDesigns.get(id);
+      const outputId = appState.serverState.config.outputId;
+      renderMcpStatus();
+      try {
+        const { selection } = await api('/api/pdp/mcp-design', {
+          method: 'POST', body: JSON.stringify({ workflowId: id, outputId, ...edit.settings }),
+        });
+        appState.serverState.config.mcpDesigns[id] = selection;
+        if (pendingDesigns.get(id) !== edit) continue;
+        pendingDesigns.delete(id);
+        if (!selection) {
+          appState.mcpState[id] = preferredRender(id, true);
+          if (appState.externalMode && appState.activeRenderWorkflow === id) {
+            syncControlsFromActiveRenderState();
+            refreshPreview();
+          }
+        }
+      } catch (err) {
+        if (pendingDesigns.get(id) !== edit) continue;
+        edit.error = err.message;
+        break;
+      }
+    }
+  } finally {
+    savingDesigns.delete(id);
+    renderMcpStatus();
+  }
+}
+
+function renderMcpStatus() {
+  if (!appState.externalMode || !appState.serverState) return;
+  const id = appState.activeRenderWorkflow;
+  const config = appState.serverState.config;
+  const saved = config.mcpDesigns[id];
+  const inherited = config.renderDefaults?.[id];
+  const selection = saved || inherited;
+  const pending = pendingDesigns.get(id);
+  const label = $('mcpSyncState');
+  const button = $('mcpDesignAction');
+  const kind = id === 'pdp-generator' ? '详情彩页' : '电商详情页';
+  function show(state, title, help, action, handler) {
+    label.dataset.state = state;
+    label.textContent = title;
+    $('mcpDesignHelp').textContent = help;
+    button.hidden = !action;
+    button.textContent = action || '';
+    button.onclick = handler || null;
+  }
+  if (!savedOutputRoot()) return show('pending', '等待选择默认目录', '选定后自动同步。MCP 只使用工作台的默认输出目录。',
+    '选择目录', () => pickDefaultOutput());
+  if (savingDesigns.has(id)) return show('pending', '正在同步…', '请等同步完成后再让外部 AI 出图。');
+  if (pending?.error) return show('error', '未同步', pending.error, '重试同步', () => flushMcpDesign(id));
+  if (brand.missing() || (selection?.template && selection.template !== currentRenderCfg().template) ||
+      (selection?.preset && selection.preset !== currentRenderCfg().preset)) {
+    return show('error', '请重新选择', '已保存的模板、平台预设或 Logo 不可用，请重新选择后再出图。',
+      saved && '跟随本机默认', () => queueMcpDesign(id, true));
+  }
+  if (saved || inherited?.template) {
+    return show('ready', saved ? '已同步 · ' + kind : '已同步 · 跟随本机默认',
+      '直接告诉已连接的 AI 用工作台给指定型号出' + kind + '，无需复制指令。',
+      saved && '跟随本机默认', () => queueMcpDesign(id, true));
+  }
+  show('idle', '选好版式后自动同步', '尚未单独选择模板，出图时按工作流规则处理。',
+    '使用当前版式', () => queueMcpDesign(id));
+}
+
 function renderRequest() {
   const cfg = currentRenderCfg();
-  if (!$('maxSliceInput').reportValidity() || !$('maxSliceInput').value || !cfg.template) {
+  if (!cfg || brand.busy()) {
+    showToast('请等待模板和 Logo 加载完成。');
+    return null;
+  }
+  if (brand.missing()) {
+    brand.switchPanel(true);
+    showToast('所选 Logo 不可用，请重新选择或点「不使用」。', 'err');
+    return null;
+  }
+  if (!$('maxSliceInput').checkValidity() || !$('maxSliceInput').value || !cfg.template) {
+    if (cfg.template) {
+      if (appState.externalMode) setExternalMode(false);
+      brand.switchPanel(false);
+    }
+    $('maxSliceInput').reportValidity();
     showToast('请检查模板和分段高度。', 'err');
     return null;
   }
-  return { workflowId: appState.activeRenderWorkflow, template: cfg.template,
+  return { workflowId: appState.activeRenderWorkflow, template: cfg.template, ...logoParams(cfg), imageFit: cfg.imageFit,
     preset: cfg.preset || undefined, theme: cfg.theme || undefined, width: Number(cfg.width),
     format: cfg.format, maxSliceHeight: Number($('maxSliceInput').value), outRoot: getEffectiveOutRoot() };
 }
 
 function currentRenderCfg() {
-  return appState.renderState[appState.activeRenderWorkflow];
+  return renderConfigs()[appState.activeRenderWorkflow];
 }
 
 /* ==================== Built-in Instant Visual Folder Picker ==================== */
 
+function pickerInput() {
+  // Windows “Copy as path” includes surrounding quotes.
+  return $('fpPathInput').value.trim().replace(/^"([^"]+)"$/, '$1');
+}
+
 function getPickerTargetPath() {
-  return pickerState.highlightedDir || $('fpPathInput').value.trim();
+  return pickerState.highlightedDir || pickerInput();
 }
 
 function updatePickerSelectionDisplay() {
@@ -318,7 +441,7 @@ function updatePickerSelectionDisplay() {
   $('fpConfirmBtn').disabled = !target;
 }
 
-async function navigateFolderPicker(dir) {
+async function navigateFolderPicker(dir, initial = false) {
   const request = ++pickerState.requestId;
   $('fpConfirmBtn').disabled = true;
   try {
@@ -409,6 +532,10 @@ async function navigateFolderPicker(dir) {
     return true;
   } catch (err) {
     if (request !== pickerState.requestId) return false;
+    if (initial && dir) {
+      showToast('原目录无法打开，请重新选择。已保存的路径没有改动。', 'err');
+      return navigateFolderPicker('');
+    }
     updatePickerSelectionDisplay();
     showToast(`打开目录失败: ${err.message}`, 'err');
     return false;
@@ -426,7 +553,7 @@ function openFolderPicker({ title = '选择文件夹', initialDir = '' } = {}) {
     updatePickerSelectionDisplay();
     $('fpTitle').textContent = title;
     $('folderPickerModal').hidden = false;
-    navigateFolderPicker(initialDir || appState.serverState?.rootDir || '');
+    navigateFolderPicker(initialDir || appState.serverState?.rootDir || '', true);
   });
 }
 
@@ -442,18 +569,52 @@ function closeFolderPicker(selectedPath = null) {
 
 /* ==================== Workbench State & Rendering ==================== */
 
-function getEffectiveOutRoot() {
-  const temp = $('tempOutRoot').value.trim();
-  if (temp) return temp;
+function savedOutputRoot() {
   return (appState.serverState?.config?.paths?.outputRoot || '').trim();
+}
+
+function getEffectiveOutRoot() {
+  return (!appState.externalMode && $('tempOutRoot').value.trim()) || savedOutputRoot();
+}
+
+// This is a choice of UI, independent of the presence of a model key or an MCP client.
+function setExternalMode(external) {
+  if (external === appState.externalMode) return;
+  if (appState.exporting || productSaving || brand.busy()) {
+    showToast('请等待当前操作完成再切换出图方式。');
+    return;
+  }
+  appState.externalMode = external;
+  try { sessionStorage.setItem('renderMode', external ? 'mcp' : 'local'); } catch { /* optional in private windows */ }
+  $('localMode').setAttribute('aria-pressed', String(!external));
+  $('externalMode').setAttribute('aria-pressed', String(external));
+  $('localDesign').hidden = $('localActions').hidden = external;
+  $('externalActions').hidden = !external;
+  for (const name of ['editor', 'qa']) document.querySelector('[data-subtab="' + name + '"]').hidden = external;
+  $('previewTab').textContent = external ? '模板示例' : '预览';
+  $('exportLabel').textContent = external ? 'MCP 导出' : '导出';
+  $('exportsHint').textContent = external
+    ? '告诉已连接的外部 AI 产品型号或资料目录。通过工作台 MCP 出图后，再点「MCP 导出」查看。'
+    : '在本机生成图片，或让外部 AI 通过 MCP 出图后再打开「导出」。只查看模板不会产生导出记录。';
+  brand.switchPanel(true);
+  markDraft();
+  switchSubtab('preview');
+  if (!appState.serverState) return;
+  updatePathBanner();
+  syncControlsFromActiveRenderState();
+  refreshPreview();
+}
+
+function bannerOutputRoot() {
+  return $('view-pdp').classList.contains('is-active') ? getEffectiveOutRoot() : savedOutputRoot();
 }
 
 function updateRunButton() {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
-  $('btnRunPdp').disabled = appState.exporting || !getEffectiveOutRoot() || !getProductSource();
+  $('btnRunPdp').disabled = appState.externalMode || appState.exporting || !getEffectiveOutRoot() || !getProductSource();
   $('btnRunPdp').textContent = appState.exporting ? '正在生成图片…' :
-    isEcom ? '生成电商详情页' : '生成高清彩页';
-  $('openBatch').disabled = appState.exporting;
+    isEcom ? '本机生成电商详情页' : '本机生成高清彩页';
+  $('openBatch').disabled = appState.externalMode || appState.exporting;
   const cfg = currentRenderCfg();
   if (cfg) $('outputSummary').textContent = Number(cfg.width) * 2 + ' px · ' +
     (cfg.format === 'both' ? 'PNG + JPG' : cfg.format.toUpperCase()) + ' · 分段 ' + (cfg.maxSliceHeight || '未填');
@@ -464,30 +625,40 @@ function getProductSource() {
 }
 
 function updatePathBanner() {
-  const savedOut = (appState.serverState?.config?.paths?.outputRoot || '').trim();
-  const kbActive = Boolean(document.querySelector('#view-kb.is-active, #view-table.is-active, #view-daily.is-active'));
-  const effectiveOut = kbActive ? savedOut : getEffectiveOutRoot();
+  const savedOut = savedOutputRoot();
+  const temp = $('tempOutRoot').value.trim();
+  const showingTemp = temp && !appState.externalMode && $('view-pdp').classList.contains('is-active');
+  const effectiveOut = bannerOutputRoot();
   const badge = $('pathBadge');
   const display = $('pathDisplay');
-  $('btnSaveRenderDefaults').textContent = $('tempOutRoot').value
-    ? '保存模板、导出参数及临时目录为默认' : '保存模板和导出参数为默认';
+  $('tempOutRoot').placeholder = savedOut || '尚未选择输出目录';
+  $('tempOutRoot').title = getEffectiveOutRoot();
+  $('renderPathLabel').textContent = temp ? '本次出图目录 · 临时使用' : savedOut ? '本次出图目录 · 沿用默认' : '本次出图目录';
+  $('btnClearTempOut').hidden = !temp;
+  $('btnClearOutput').textContent = showingTemp ? '取消临时' : '取消默认';
+  $('btnClearOutput').title = showingTemp ? (savedOut ? '恢复默认目录 ' + savedOut : '取消临时目录') : '仅取消默认目录设置，保留已导出的文件';
+  $('btnSaveRenderDefaults').textContent = temp
+    ? '保存模板、Logo、导出参数及临时目录为默认' : '保存模板、Logo 和导出参数为默认';
 
   if (effectiveOut) {
-    badge.textContent = !kbActive && $('tempOutRoot').value ? '临时输出目录' : '默认输出目录';
+    badge.textContent = showingTemp ? '临时输出目录' : '默认输出目录';
     badge.className = 'path-badge path-badge--ok';
     display.textContent = effectiveOut;
     $('btnOpenOutput').disabled = false;
-    $('btnClearOutput').disabled = !savedOut;
+    $('btnClearOutput').disabled = false;
   } else {
     badge.textContent = '未选择输出路径';
     badge.className = 'path-badge path-badge--warn';
-    display.textContent = '可先预览和质检，导出前请选择目录';
+    display.textContent = appState.externalMode && $('view-pdp').classList.contains('is-active')
+      ? '同步版式前，请先选择默认目录' : '可先预览和质检，导出前请选择目录';
     $('btnOpenOutput').disabled = true;
     $('btnClearOutput').disabled = true;
   }
 
-  $('pdpGateNotice').hidden = Boolean(effectiveOut);
+  $('pdpGateNotice').hidden = Boolean(getEffectiveOutRoot());
   display.title = effectiveOut;
+  $('mcpOutputPath').textContent = savedOut || '尚未选择默认输出目录';
+  renderMcpStatus();
   updateRunButton();
 
   const kbDir = (appState.serverState?.config?.paths?.kbDir || '').trim();
@@ -525,13 +696,13 @@ function renderSkuSelect() {
     appState.selectedSku = '';
     const opt = document.createElement('option');
     opt.value = '';
-    opt.textContent = '（暂无内置型号，请新建或选外部目录）';
+    opt.textContent = appState.serverState.hasTemplateSample ? '仅预览示例 · 未选型号' : '请在「产品与导出」选择型号';
     sel.appendChild(opt);
   } else {
     for (const p of products) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = `${p.id} — ${p.title}`;
+      opt.textContent = p.title && p.title !== p.id ? `${p.id} — ${p.title}` : p.id;
       sel.appendChild(opt);
     }
   }
@@ -571,8 +742,9 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
   const cfg = currentRenderCfg();
 
-  $('tplCardHeading').textContent = isEcom ? '2. 选择电商详情页模板' : '2. 选择彩页版式模板';
-  $('paramsCardHeading').textContent = isEcom ? '3. 电商平台预设与导出参数' : '3. 导出参数';
+  $('tplCardHeading').textContent = isEcom ? '电商详情页模板' : '彩页版式模板';
+  $('imageFit').options[0].textContent = '智能贴合 · ' + getWfDef(appState.activeRenderWorkflow).productImages.targetFill + '%';
+  $('imageFit').value = cfg.imageFit;
   updateRunButton();
 
   $('themeSelect').value = cfg.theme;
@@ -595,24 +767,39 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
     button.setAttribute('aria-pressed', String(selected));
   }
   renderPresets();
+  brand.sync();
+  renderMcpStatus();
   renderExportAreaFromState();
 }
 
-const thumbObserver = new ResizeObserver((entries) => {
-  for (const { target, contentRect } of entries) {
-    const frame = target.querySelector('iframe');
-    if (frame && contentRect.width) {
-      const ratio = contentRect.width / Number(frame.width);
-      frame.style.transform = 'scale(' + ratio + ')';
-      frame.height = String(Math.ceil(contentRect.height / ratio));
-    }
-  }
-});
+function fitThumbnail(thumb) {
+  const frame = thumb.querySelector('iframe');
+  if (!frame || !thumb.clientWidth) return;
+  const doc = frame.contentDocument;
+  const photo = doc?.querySelector('.pdp-section:first-child .hero-stage');
+  const bottom = photo?.getBoundingClientRect().bottom;
+  const ratio = Math.min(thumb.clientWidth / Number(frame.width), bottom ? thumb.clientHeight / (bottom + 22) : Infinity);
+  frame.style.left = Math.max(0, (thumb.clientWidth - Number(frame.width) * ratio) / 2) + 'px';
+  frame.style.transform = 'scale(' + ratio + ')';
+  frame.height = String(Math.ceil(thumb.clientHeight / ratio));
+  if (doc?.body) thumb.style.backgroundColor = getComputedStyle(doc.body).backgroundColor;
+}
+const thumbObserver = new ResizeObserver(entries => entries.forEach(entry => fitThumbnail(entry.target)));
+
+function hasPreviewSource() {
+  return appState.serverState.hasTemplateSample || (!appState.externalMode && getProductSource());
+}
 
 function previewParams(templateId) {
   const params = new URLSearchParams({ workflow: appState.activeRenderWorkflow, template: templateId });
-  if (appState.externalSkuDir) params.set('dir', appState.externalSkuDir);
+  params.set('imageFit', currentRenderCfg().imageFit);
+  if (!brand.missing()) {
+    for (const [key, value] of Object.entries(logoParams(currentRenderCfg()))) params.set(key, value);
+  }
+  if (appState.externalMode) params.set('sample', '1');
+  else if (appState.externalSkuDir) params.set('dir', appState.externalSkuDir);
   else if (appState.selectedSku) params.set('sku', appState.selectedSku);
+  else if (appState.serverState.hasTemplateSample) params.set('sample', '1');
   return params;
 }
 
@@ -637,7 +824,7 @@ function renderTemplates() {
     card.setAttribute('aria-pressed', String(t.id === cfg.template));
     card.innerHTML = `<div class="tpl-thumb" inert></div>
       <span class="tpl-card__name">${escapeText(t.name)}</span>`;
-    if (appState.selectedSku || appState.externalSkuDir) {
+    if (hasPreviewSource()) {
       const frame = document.createElement('iframe');
       const preview = previewParams(t.id);
       frame.width = String(t.defaults?.width || 750);
@@ -646,6 +833,7 @@ function renderTemplates() {
       frame.setAttribute('aria-hidden', 'true');
       frame.src = '/api/pdp/preview?' + preview;
       const thumb = card.querySelector('.tpl-thumb');
+      frame.onload = () => fitThumbnail(thumb);
       thumb.appendChild(frame);
       thumbObserver.observe(thumb);
     }
@@ -719,7 +907,8 @@ function applyPreviewZoom() {
 function refreshPreview({ switchToPreview = true } = {}) {
   const cfg = currentRenderCfg();
   const frame = $('previewFrame');
-  if (!appState.selectedSku && !appState.externalSkuDir) {
+  $('fitSummary').textContent = '';
+  if (!hasPreviewSource()) {
     frame.removeAttribute('src');
     return;
   }
@@ -728,7 +917,16 @@ function refreshPreview({ switchToPreview = true } = {}) {
   if (cfg.preset) params.set('preset', cfg.preset);
   if (cfg.theme) params.set('theme', cfg.theme);
   if (cfg.width) params.set('width', cfg.width);
-  frame.onload = applyPreviewZoom;
+  frame.onload = () => {
+    applyPreviewZoom();
+    const photos = frame.contentDocument?.querySelectorAll('[data-product-fit="auto"]');
+    if (cfg.imageFit === 'auto' && photos && frame.contentDocument.querySelector('.pdp-canvas')) {
+      const count = new Set(Array.from(photos, img => img.src)).size;
+      const supported = CSS.supports('object-view-box', 'inset(1%)');
+      $('fitSummary').textContent = appState.externalMode ? '出图时自动适配' :
+        count && supported ? '已贴合 ' + count + ' 张' : '保留原图';
+    }
+  };
   frame.src = '/api/pdp/preview?' + params;
   if (switchToPreview) $('subpane-preview').scrollTo(0, 0);
 }
@@ -1135,7 +1333,8 @@ function populateSpecForm() {
 const editedFields = new Set();
 function markDraft() {
   const dirty = editedFields.size > 0 && editorSource === productQueryString();
-  $('previewDraft').hidden = $('unsavedProduct').hidden = !dirty;
+  $('previewDraft').hidden = appState.externalMode || !dirty;
+  $('unsavedProduct').hidden = !dirty;
   $('reloadProduct').hidden = !dirty;
 }
 function invalidateQuality() {
@@ -1354,16 +1553,39 @@ function renderQaReport(qa) {
   else badge.textContent = '通过';
 }
 
+async function refreshExports() {
+  const state = appState.serverState;
+  if (!state || appState.exporting) return;
+  const latest = state.recentExports[0];
+  try {
+    const data = await api('/api/pdp/exports');
+    if (state !== appState.serverState || latest !== state.recentExports[0] || appState.exporting) return;
+    if (data.outputId !== state.config.outputId) {
+      await loadState(true);
+      return;
+    }
+    const previous = state.recentExports.find(visibleRenderExport);
+    state.recentExports = data.recentExports;
+    const newest = state.recentExports.find(visibleRenderExport);
+    if (newest?.outDir !== previous?.outDir) currentRenderCfg().lastExport = newest;
+    renderExportAreaFromState();
+  } catch (err) { showToast('无法刷新导出记录。' + err.message, 'err'); }
+}
+
+function visibleRenderExport(item) {
+  return item.workflowId === appState.activeRenderWorkflow && (!appState.externalMode || item.source === 'mcp');
+}
+
 function renderExportAreaFromState() {
   const cfg = currentRenderCfg();
-  const entries = (appState.serverState.recentExports || []).filter(item => item.workflowId === appState.activeRenderWorkflow);
+  const entries = (appState.serverState.recentExports || []).filter(visibleRenderExport);
   cfg.lastExport = entries.find(item => item.outDir === cfg.lastExport?.outDir) || entries[0] || null;
   const result = cfg.lastExport;
   const history = $('exportHistory');
   $('exportCount').title = '最近导出 ' + entries.length + ' 次';
   history.replaceChildren();
   for (const entry of entries) {
-    history.add(new Option(new Date(entry.time).toLocaleString('zh-CN') + ' · ' + entry.skuLabel +
+    history.add(new Option((entry.source === 'mcp' ? 'MCP · ' : '') + new Date(entry.time).toLocaleString('zh-CN') + ' · ' + entry.skuLabel +
       ' · ' + entry.template.name, entry.outDir, false, entry === result));
   }
   if (!result) {
@@ -1477,6 +1699,9 @@ function renderWorkflowEditor() {
   }
   if (!draftSettings.has('工作流或模板文件')) loadSelectedConfigFile();
   if (!draftSettings.has('知识库配置')) loadKbYamlFile();
+}
+
+function renderModelSettings() {
   if (draftSettings.has('AI 接口配置')) return;
 
   const ai = appState.serverState.config?.ai || {};
@@ -1484,6 +1709,10 @@ function renderWorkflowEditor() {
   $('aiTextBaseUrl').value = ai.text?.baseUrl || '';
   $('aiTextModel').value = ai.text?.model || '';
   for (const [name, config] of [['Text', ai.text], ['Vision', ai.vision]]) {
+    const status = $('ai' + name + 'State');
+    status.textContent = config?.configured ? '已配置' : config?.keyConfigured ? '配置待补全' : '未配置';
+    status.title = '仅检查已保存的配置，未向模型发送测试请求';
+    status.classList.toggle('is-ready', Boolean(config?.configured));
     $('ai' + name + 'Key').value = '';
     $('ai' + name + 'Key').placeholder = config?.keyConfigured ? '已设置，留空保留' : '未设置';
     $('ai' + name + 'Clear').checked = false;
@@ -1493,9 +1722,6 @@ function renderWorkflowEditor() {
   $('aiVisionBaseUrl').value = ai.vision?.baseUrl || '';
   $('aiVisionModel').value = ai.vision?.model || '';
 
-  if (appState.serverState.mcpConfig) {
-    $('mcpConfigTextarea').value = JSON.stringify(appState.serverState.mcpConfig, null, 2);
-  }
 }
 
 const fileStates = new Map();
@@ -1563,7 +1789,10 @@ function switchMainView(viewId) {
   });
 
   if (viewId === 'pdp' || viewId === 'ecom') {
-    if ((appState.activeRenderWorkflow === 'ecommerce-detail') !== (viewId === 'ecom')) invalidateQuality();
+    if ((appState.activeRenderWorkflow === 'ecommerce-detail') !== (viewId === 'ecom')) {
+      invalidateQuality();
+      brand.switchPanel(true);
+    }
     appState.activeRenderWorkflow = viewId === 'ecom' ? 'ecommerce-detail' : 'pdp-generator';
     document.querySelectorAll('.view-pane').forEach((p) => {
       p.classList.toggle('is-active', p.id === 'view-pdp');
@@ -1584,6 +1813,7 @@ function switchMainView(viewId) {
 }
 
 function switchSubtab(name) {
+  if (appState.externalMode && (name === 'editor' || name === 'qa')) return;
   document.querySelectorAll('.subtab').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.subtab === name);
   });
@@ -1592,13 +1822,16 @@ function switchSubtab(name) {
   });
   $('zoomControls').hidden = name !== 'preview';
   if (name === 'preview') requestAnimationFrame(applyPreviewZoom);
+  if (name === 'exports') return refreshExports();
   if (name === 'editor') return loadProductEditorData();
 }
 
 async function loadState(preservePreview = false) {
-  appState.serverState = await api('/api/state');
+  const [state] = await Promise.all([api('/api/state'), brand.load()]);
+  appState.serverState = state;
   for (const id of ['pdp-generator', 'ecommerce-detail']) {
     if (!appState.renderState[id]) applyPreferences(id);
+    if (!pendingDesigns.has(id) && !brand.busy()) appState.mcpState[id] = preferredRender(id, true);
   }
   updatePathBanner();
   if ($('view-kb').classList.contains('is-active')) kb.sync();
@@ -1608,28 +1841,62 @@ async function loadState(preservePreview = false) {
   renderSkuSelect();
   syncControlsFromActiveRenderState();
   renderWorkflowEditor();
+  renderModelSettings();
+  $('mcpConfigTextarea').value = JSON.stringify(state.mcpConfig, null, 2);
   if (!preservePreview) refreshPreview({ switchToPreview: !editedFields.size });
   if (pendingView) { switchMainView(pendingView); pendingView = ''; }
   assistant.refresh();
 }
 
-async function pickTempOutput() {
+async function pickTempOutput(title) {
   const chosen = await openFolderPicker({
-    title: '选择本次临时输出目录',
+    title: typeof title === 'string' ? title : '选择本次临时输出目录',
     initialDir: $('tempOutRoot').value.trim() || appState.serverState?.config?.paths?.outputRoot || '',
   });
   if (!chosen) return;
   $('tempOutRoot').value = chosen;
   updatePathBanner();
 }
+
+async function pickDefaultOutput(title = '选择工作台与 MCP 共用的默认输出目录') {
+  const chosen = await openFolderPicker({ title, initialDir: bannerOutputRoot() });
+  if (!chosen) return false;
+  try {
+    const saved = await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ outputRoot: chosen }) });
+    // Only a successful explicit choice replaces a prior temporary selection.
+    appState.serverState.config = saved.config;
+    $('tempOutRoot').value = '';
+    updatePathBanner();
+    await loadState(true);
+    for (const id of pendingDesigns.keys()) flushMcpDesign(id);
+    showToast('已设置默认输出目录 ' + chosen, 'ok');
+    return true;
+  } catch (err) {
+    showToast(err.message, 'err');
+    return false;
+  }
+}
+
+async function getMcpOutputId() {
+  if (!appState.externalMode) return;
+  if (!savedOutputRoot()) {
+    if (!await pickDefaultOutput('MCP 需要默认目录。确认将选中目录保存为默认，取消则保留原设置。')) return;
+  }
+  return appState.serverState.config.outputId;
+}
+
 async function runSavedProductQa() {
+  if (appState.externalMode) return '请切换到「本机制作」后再质检产品。';
   const source = productQueryString();
-  const workflowId = appState.activeRenderWorkflow;
+  const request = renderRequest();
+  if (!request) return '请核对模板与 Logo 设置。';
   if (editedFields.size && !window.confirm('将只检查已经保存的资料。仍要继续吗？')) return '已取消质检。';
   const qa = await api('/api/pdp/qa', {
-    method: 'POST', body: JSON.stringify({ ...productPayloadBase(), workflowId }),
+    method: 'POST', body: JSON.stringify({ ...productPayloadBase(), ...request }),
   });
-  if (source !== productQueryString() || workflowId !== appState.activeRenderWorkflow) return '产品已切换，请重新质检。';
+  if (appState.externalMode || source !== productQueryString() || JSON.stringify(renderRequest()) !== JSON.stringify(request)) {
+    return '产品或出图设置已切换，请重新质检。';
+  }
   renderQaReport(qa);
   switchSubtab('qa');
   showToast(qa.ok ? '质检通过，零阻断错误' : `发现 ${qa.errors.length} 项阻断错误`, qa.ok ? 'ok' : 'err');
@@ -1637,6 +1904,9 @@ async function runSavedProductQa() {
 }
 
 function bindEvents() {
+  $('localMode').onclick = () => setExternalMode(false);
+  $('externalMode').onclick = () => setExternalMode(true);
+  $('mcpSetup').onclick = () => switchMainView('mcp');
   $('openWorkspace').onclick = $('openWorkspaceSettings').onclick = async () => {
     const path = appState.serverState?.desktop?.workspace;
     if (!path) return;
@@ -1654,7 +1924,12 @@ function bindEvents() {
     if (target.matches('#subDirPatternInput, #defaultTplSelect, [data-step-id]')) draftSettings.add('工作流步骤');
     if (target.id === 'fileEditorTextarea') draftSettings.add('工作流或模板文件');
     if (target.id === 'kbYamlTextarea') draftSettings.add('知识库配置');
-    if (target.matches('#view-settings [id^="ai"]')) draftSettings.add('AI 接口配置');
+    if (target.matches('#view-settings [id^="ai"]')) {
+      draftSettings.add('AI 接口配置');
+      const status = $(target.id.startsWith('aiVision') ? 'aiVisionState' : 'aiTextState');
+      status.textContent = '修改未保存';
+      status.classList.remove('is-ready');
+    }
   });
 
   // Folder Picker Modal bindings
@@ -1664,9 +1939,9 @@ function bindEvents() {
     if (e.target === $('folderPickerModal')) closeFolderPicker(null);
   });
   $('fpUpBtn').addEventListener('click', () => navigateFolderPicker(pickerState.parentDir));
-  $('fpGoBtn').addEventListener('click', () => navigateFolderPicker($('fpPathInput').value.trim()));
+  $('fpGoBtn').addEventListener('click', () => navigateFolderPicker(pickerInput()));
   $('fpPathInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') navigateFolderPicker($('fpPathInput').value.trim());
+    if (e.key === 'Enter') navigateFolderPicker(pickerInput());
   });
   $('fpPathInput').addEventListener('input', () => {
     pickerState.requestId++;
@@ -1696,6 +1971,7 @@ function bindEvents() {
   });
   $('fpNativeBtn').addEventListener('click', async () => {
     const btn = $('fpNativeBtn');
+    const activePicker = pickerState.resolve;
     btn.disabled = true;
     btn.textContent = '等待系统弹窗...';
     try {
@@ -1703,7 +1979,7 @@ function bindEvents() {
         method: 'POST',
         body: JSON.stringify({ title: pickerState.title, initialDir: pickerState.currentDir }),
       });
-      if (!res.cancelled && res.path) {
+      if (activePicker === pickerState.resolve && !res.cancelled && res.path) {
         closeFolderPicker(res.path);
       }
     } catch (err) {
@@ -1751,24 +2027,13 @@ function bindEvents() {
   $('btnRefreshPreview').addEventListener('click', refreshPreview);
 
   // Topbar output path controls
-  $('btnPickOutput').addEventListener('click', async () => {
-    const chosen = await openFolderPicker({
-      title: '请选择成品彩页与文章的默认输出目录',
-      initialDir: appState.serverState?.config?.paths?.outputRoot || '',
-    });
-    if (!chosen) return;
-    try {
-      await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ outputRoot: chosen }) });
-      await loadState(true);
-      showToast(`已设置默认输出目录: ${chosen}`, 'ok');
-    } catch (err) {
-      showToast(err.message, 'err');
-    }
+  $('pickDefault').onclick = $('btnPickOutput').onclick = () => pickDefaultOutput();
+  window.addEventListener('focus', () => {
+    if ($('view-pdp').classList.contains('is-active') && $('subpane-exports').classList.contains('is-active')) refreshExports();
   });
 
   $('btnOpenOutput').addEventListener('click', async () => {
-    const p = document.querySelector('#view-kb.is-active, #view-table.is-active, #view-daily.is-active')
-      ? appState.serverState?.config?.paths?.outputRoot : getEffectiveOutRoot();
+    const p = bannerOutputRoot();
     if (!p) return;
     try {
       await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: p }) });
@@ -1778,6 +2043,10 @@ function bindEvents() {
   });
 
   $('btnClearOutput').addEventListener('click', async () => {
+    if (!appState.externalMode && $('view-pdp').classList.contains('is-active') && $('tempOutRoot').value) {
+      $('btnClearTempOut').click();
+      return;
+    }
     if (!window.confirm('取消本机默认输出目录？原有文件会保留。重新选择原目录后可查看该目录的草稿和队列。')) return;
     try {
       await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ outputRoot: '' }) });
@@ -1843,7 +2112,7 @@ function bindEvents() {
     refreshPreview({ switchToPreview: false });
   };
   window.addEventListener('beforeunload', e => {
-    if (editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty()) {
+    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty()) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -1939,6 +2208,13 @@ function bindEvents() {
   });
 
   $('skuSelect').addEventListener('change', e => switchProduct(e.target.value));
+  $('imageFit').onchange = () => {
+    currentRenderCfg().imageFit = $('imageFit').value;
+    if (appState.externalMode) queueMcpDesign(appState.activeRenderWorkflow);
+    invalidateQuality();
+    syncControlsFromActiveRenderState();
+    refreshPreview();
+  };
 
   $('btnPickExternalSku').addEventListener('click', async () => {
     const chosen = await openFolderPicker({
@@ -1979,34 +2255,29 @@ function bindEvents() {
     updateRunButton();
   });
   $('pickOnce').onclick = pickTempOutput;
-  $('editOutput').onclick = () => {
-    $('paramsCardHeading').closest('.card').scrollIntoView({ block: 'start' });
-    $('themeSelect').focus({ preventScroll: true });
-  };
-
   $('restoreDefaults').onclick = () => {
     applyPreferences(appState.activeRenderWorkflow);
     syncControlsFromActiveRenderState();
     refreshPreview();
-    showToast('已恢复该工作流的模板和导出参数。');
+    showToast('已恢复该工作流的模板、Logo 和导出参数。');
   };
 
-  $('btnSaveRenderDefaults').addEventListener('click', async () => {
+  async function saveRenderDefaults(includePath) {
     const request = renderRequest();
     if (!request) return;
-    const { template, preset, theme, width, format, maxSliceHeight } = request;
-    const outputRoot = $('tempOutRoot').value.trim();
+    const outputRoot = includePath ? $('tempOutRoot').value.trim() : '';
     if (outputRoot && !window.confirm('将临时目录保存为所有工作流的默认输出目录？\n' + outputRoot)) return;
     try {
       await api('/api/render-defaults', { method: 'POST', body: JSON.stringify({
-        workflowId: request.workflowId, template, preset, outputRoot,
-        options: { theme: theme || '', width, format, maxSliceHeight },
+        workflowId: request.workflowId, ...designSettings(request), outputRoot,
       }) });
-      $('tempOutRoot').value = '';
+      if (outputRoot) $('tempOutRoot').value = '';
       await loadState(true);
-      showToast('已保存本机默认模板和导出参数' + (outputRoot ? '和输出目录' : '') + '，重启和原地升级后继续使用。', 'ok');
+      showToast('已保存本机默认模板、Logo 和导出参数' + (outputRoot ? '及输出目录' : '') + '。', 'ok');
     } catch (err) { showToast(err.message, 'err'); }
-  });
+  }
+  $('btnSaveRenderDefaults').onclick = () => saveRenderDefaults(true);
+  $('saveDesign').onclick = () => saveRenderDefaults(false);
 
   $('btnPickTempOut').addEventListener('click', pickTempOutput);
 
@@ -2019,6 +2290,7 @@ function bindEvents() {
 
   // Run active render workflow (pdp-generator or ecommerce-detail)
   $('btnRunPdp').addEventListener('click', async () => {
+    if (appState.externalMode) return;
     const outRoot = getEffectiveOutRoot();
     if (!outRoot) {
       showToast('未选择输出路径，工作台已阻止运行！请先选择输出目录。', 'err');
@@ -2162,16 +2434,25 @@ function bindEvents() {
   $('btnReloadKbYaml').onclick = loadKbYamlFile;
   $('btnSaveKbYaml').onclick = () => saveSettings('知识库配置', 'kbYamlTextarea');
 
-  // Copy MCP config JSON
+  // External clients only receive the launcher configuration, never model settings.
+  $('mcpChooseOutput').onclick = () => pickDefaultOutput();
+  for (const [button, view] of [['mcpPdp', 'pdp'], ['mcpEcom', 'ecom']]) {
+    $(button).onclick = () => {
+      switchMainView(view);
+      setExternalMode(true);
+      if (!appState.externalMode) return;
+      brand.switchPanel(true);
+      $('copyAiDesign').focus();
+    };
+  }
   $('btnCopyMcp').addEventListener('click', async () => {
-    const text = $('mcpConfigTextarea').value;
+    const text = JSON.stringify(appState.serverState.mcpConfig, null, 2);
     try {
       await navigator.clipboard.writeText(text);
-      showToast('已复制 MCP 配置 JSON，可直接粘贴到 WorkBuddy / Antigravity / Cursor / Cherry Studio', 'ok');
+      showToast('已复制 MCP 配置。请粘贴到外部 AI 客户端的 MCP 设置中。', 'ok');
     } catch {
       $('mcpConfigTextarea').select();
-      document.execCommand('copy');
-      showToast('已复制 MCP 配置 JSON', 'ok');
+      showToast('请按 Ctrl+C 复制选中的 MCP 配置。');
     }
   });
 
@@ -2201,7 +2482,7 @@ function bindEvents() {
       });
       draftSettings.delete('AI 接口配置');
       await loadState(true);
-      showToast('已保存本机 AI 双协议配置（不上传 GitHub）', 'ok');
+      showToast('已保存内置 AI 配置。', 'ok');
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -2258,6 +2539,23 @@ function bindEvents() {
   });
 }
 
+const brand = initBrand({
+  api, readFileAsBase64, showToast, getConfig: currentRenderCfg,
+  allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState)],
+  getTemplate: () => getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === currentRenderCfg().template),
+  getOutput: getEffectiveOutRoot, pickOutput: title => appState.externalMode ? pickDefaultOutput() : pickTempOutput(title),
+  getMcpOutputId, isExporting: () => appState.exporting, onLogoError: renderMcpStatus,
+  getRequest: renderRequest,
+  onChange(cfg = currentRenderCfg()) {
+    invalidateQuality();
+    brand.sync();
+    const changedId = Object.keys(appState.mcpState).find(id => appState.mcpState[id] === cfg);
+    if (changedId) queueMcpDesign(changedId);
+    renderMcpStatus();
+    renderTemplates();
+    refreshPreview();
+  },
+});
 const daily = initDaily({
   root: $('dailyRoot'), api, showToast, escapeText, switchMainView,
   getConfig: () => appState.serverState?.config,
@@ -2281,7 +2579,7 @@ function rememberExport(result) {
 }
 
 function batchContext() {
-  if (appState.exporting || productSaving || !appState.serverState) return;
+  if (appState.externalMode || appState.exporting || productSaving || !appState.serverState) return;
   if (editedFields.size) {
     switchSubtab('editor');
     showToast('请先保存素材与文案，再进行批量质检。', 'err');
@@ -2298,7 +2596,7 @@ function batchContext() {
   const title = getWfTemplates(request.workflowId).find(t => t.id === request.template)?.name;
   const description = [request.workflowId === 'ecommerce-detail' ? '电商详情页' : '详情彩页', title,
     $('themeSelect').selectedOptions[0]?.textContent, request.width * 2 + ' px', $('formatSelect').selectedOptions[0]?.textContent,
-    '分段 ' + request.maxSliceHeight + ' px'].join(' · ');
+    '分段 ' + request.maxSliceHeight + ' px', $('imageFit').selectedOptions[0]?.textContent, brand.describe()].join(' · ');
   return { request, description, products, current };
 }
 const batch = initBatch({ api, context: batchContext, setWorking: busy => {
@@ -2315,6 +2613,11 @@ function enterRender() {
     switchMainView(appState.activeRenderWorkflow === 'ecommerce-detail' ? 'ecom' : 'pdp');
   }
 }
+function enterLocalRender(action) {
+  enterRender();
+  setExternalMode(false);
+  if (!appState.externalMode) return action();
+}
 function openKbSection(name) {
   switchMainView('kb');
   kb.openSection(name);
@@ -2327,8 +2630,9 @@ const quick = initQuickFind({
     ['资料', '整理文件与增量扫描', '知识库导入多目录', () => openKbSection('organize'), true],
     ['核对', '核对冲突参数', '待确认资料纠错', () => openKbSection('conflicts'), true],
     ['选表', '按清单选产品、做对比表', 'Excel CSV 筛选', () => switchMainView('table'), true],
-    ['作图', '新建型号并上传素材', 'Excel 图片文案', () => { enterRender(); $('btnEditorNewSku').click(); }, true],
-    ['作图', '批量质检与出图', '多款批处理', () => { enterRender(); batch.open(); }, true],
+    ['作图', '新建型号并上传素材', 'Excel 图片文案', () => enterLocalRender(() => $('btnEditorNewSku').click()), true],
+    ['作图', '模板与公司 Logo', '品牌 标志 图库 版式', () => { enterRender(); brand.switchPanel(true); $('logoCard').scrollIntoView({ block: 'nearest' }); }],
+    ['作图', '批量质检与出图', '多款批处理', () => enterLocalRender(batch.open), true],
     ['发文', '查发布队列与排期', '发布台账', () => { switchMainView('daily'); daily.openQueue(); }, true],
     ['资料', '产品档案', '型号 已采信 知识库', () => openKbSection('products')],
     ['资料', '检索原文与引文', '知识库搜索', () => openKbSection('search')],
@@ -2336,18 +2640,19 @@ const quick = initQuickFind({
     ['选表', '从知识库选取参数', '已公开资料', () => table.openKnowledge()],
     ['作图', '制作详情彩页', '客户画册', () => switchMainView('pdp')],
     ['作图', '制作电商详情页', '京东淘宝抖音', () => switchMainView('ecom')],
-    ['作图', '编辑当前产品素材与文案', '主图表格修改', () => { enterRender(); switchSubtab('editor'); }],
+    ['作图', '编辑当前产品素材与文案', '主图表格修改', () => enterLocalRender(() => switchSubtab('editor'))],
     ['发文', '创作与发布中心', '小红书知乎搜狐号写稿', () => switchMainView('daily')],
     ['设置', '输出目录', '修改保存路径', () => $('btnPickOutput').click()],
     ['设置', '工作流与模板编辑', '自定义', () => switchMainView('workflows')],
-    ['设置', 'MCP 与 AI 接入', '模型密钥接口', () => switchMainView('settings')],
+    ['设置', '外部 AI（MCP）', '客户端 WorkBuddy Cursor 接入 出图指令', () => switchMainView('mcp')],
+    ['设置', '内置 AI（API Key）', '模型密钥接口 文字 视觉 APIKEY', () => switchMainView('settings')],
   ],
-  gotoProduct: id => {
-    enterRender();
+  gotoProduct: id => enterLocalRender(() => {
     if (appState.selectedSku !== id || appState.externalSkuDir) switchProduct(id);
-  },
+  }),
   gotoExport: entry => {
     switchMainView(entry.workflowId === 'ecommerce-detail' ? 'ecom' : 'pdp');
+    if (entry.source !== 'mcp') setExternalMode(false);
     currentRenderCfg().lastExport = entry;
     renderExportAreaFromState();
     switchSubtab('exports');
@@ -2369,14 +2674,17 @@ function assistantContext() {
     const template = getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === cfg.template);
     const sku = appState.externalSkuDir?.split(/[\\/]/).pop() || appState.selectedSku || '未选择产品';
     details = {
-      title: (view === 'pdp' ? '详情彩页' : '电商详情页') + ' · ' + sku,
-      summary: [template?.name, (Number(cfg.width) * 2) + ' px', editedFields.size ? '文案未保存' : '质检' + $('qaBadge').textContent].filter(Boolean).join(' · '),
+      title: (view === 'pdp' ? '详情彩页' : '电商详情页') + ' · ' + (appState.externalMode ? '外部 AI（MCP）' : sku),
+      externalMode: appState.externalMode,
+      summary: [template?.name, (Number(cfg.width) * 2) + ' px', appState.externalMode ? '由外部 AI 调用工作台出图' :
+        editedFields.size ? '文案未保存' : '质检' + $('qaBadge').textContent].filter(Boolean).join(' · '),
       suggestions: template ? [{ kind: 'template', label: template.name, value: template.id }] : [],
-      key: productQueryString() + '|' + cfg.template,
+      key: (appState.externalMode ? 'mcp' : productQueryString()) + '|' + cfg.template,
     };
   }
   if (view === 'workflows') details = { title: '工作流与模板编辑', summary: draftSettings.size || hasTemplateDraft() ? '有未保存的修改' : '编辑版式、步骤与行业规则' };
-  if (view === 'settings') details = { title: 'MCP 与 AI 接入', summary: '复用已保存的文字模型。密钥不进入助手对话。' };
+  if (view === 'mcp') details = { title: '外部 AI（MCP）', summary: '外部客户端调用工作台工具。本助手问答使用内置文字模型。' };
+  if (view === 'settings') details = { title: '内置 AI（API Key）', summary: '助手问答使用已保存的文字模型。密钥不进入助手对话。' };
   return { view, scope: view, suggestions: [], ...details, library: state.config.paths?.kbDir || '',
     templates: id => getWfTemplates(id === 'pdp' ? 'pdp-generator' : 'ecommerce-detail') };
 }
@@ -2384,7 +2692,7 @@ function assistantContext() {
 async function runAssistantAction(id, arg = '') {
   // Only local, explicit UI actions. Model replies never enter this dispatcher.
   const [view, action] = id.split('.');
-  if (!['pdp','ecom','kb','daily','table','workflows','settings'].includes(view)) throw new Error('当前操作不可用。');
+  if (!['pdp','ecom','kb','daily','table','workflows','mcp','settings'].includes(view)) throw new Error('当前操作不可用。');
   if (appState.exporting || productSaving) throw new Error('请先等待当前操作完成。');
   const original = assistantContext().view;
   if (view !== original) switchMainView(view);
@@ -2398,6 +2706,12 @@ async function runAssistantAction(id, arg = '') {
     return '填写并保存文字模型信息后，再次打开助手。';
   }
   if (view === 'pdp' || view === 'ecom') {
+    if (action === 'mcp') {
+      setExternalMode(true);
+      return appState.externalMode ? '选好模板与 Logo 后自动同步。请直接告诉已连接的 AI 型号或资料目录。' : '请稍后再试。';
+    }
+    if (action === 'exports') { await switchSubtab('exports'); return '已刷新导出记录。'; }
+    if (appState.externalMode) return '请切换到「本机制作」后再操作本机产品。';
     if (action === 'qa') return runSavedProductQa();
     if (action === 'editor') { switchSubtab('editor'); return '已打开素材与文案。'; }
     if (action === 'batch') { batch.open(); return '请勾选产品。批量出图仍需逐项质检。'; }
@@ -2475,7 +2789,7 @@ const sheetFill = initSheetFill({
       name:appState.externalSkuDir.split(/[\\/]/).pop() || appState.selectedSku,
       model:data?.spec?.meta?.model == null ? '' : String(data.spec.meta.model),
       editable:Boolean(data && !data.isDemo),expectedDir:data?.skuDir,revision:data?.revision,
-      aiReady:Boolean(appState.serverState?.config?.ai?.text?.keyConfigured)};
+      aiReady:Boolean(appState.serverState?.config?.ai?.text?.configured)};
   },
   async apply(body,ctx,ai,replace,dialog) {
     if ((body.newName || body.images.length || body.specs) && !getEffectiveOutRoot()) {
@@ -2518,6 +2832,7 @@ const assistant = initAssistant({
 });
 
 bindEvents();
+try { if (sessionStorage.getItem('renderMode') === 'mcp') setExternalMode(true); } catch { /* storage unavailable */ }
 window.workbenchCanClose = canCloseDesktop;
 requestUpdate();
 loadState().then(() => { window.workbenchReady = true; }).catch((err) => showToast(`初始化失败: ${err.message}`, 'err'));

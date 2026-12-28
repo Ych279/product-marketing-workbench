@@ -9,7 +9,7 @@ import { hasIndex } from '../../workflows/kb-manager/product-index.mjs';
 
 const platforms = ['xiaohongshu', 'zhihu', 'sohu'];
 const scopes = { pdp: '详情彩页', ecom: '电商详情页', table: '智能选表', kb: '知识库', daily: '创作与发布',
-  xiaohongshu: '小红书', zhihu: '知乎', sohu: '搜狐号', settings: '设置', workflows: '工作流' };
+  xiaohongshu: '小红书', zhihu: '知乎', sohu: '搜狐号', settings: '内置 AI', mcp: '外部 AI 接入', workflows: '工作流' };
 const kinds = { template: ['pdp', 'ecom'], columns: ['table'], search: ['kb'],
   keywords: ['daily', ...platforms], style: ['daily', ...platforms], direction: ['daily', ...platforms] };
 const labels = { template: '模板', columns: '选表字段', search: '常用检索', keywords: '限制词与别名', style: '文风', direction: '文章方向' };
@@ -216,7 +216,7 @@ export function createAssistantApi(rootDir, fetchImpl, now = Date.now) {
   function snapshot(input) {
     const config = loadWorkbenchConfig(rootDir).config;
     const target = connection(config);
-    if (!target.aiReady) no('请先在「MCP 与 AI 接入」配置文字模型。');
+    if (!target.aiReady) no('请先在「内置 AI（API Key）」配置文字模型。');
     if (privateText(input.question, config, true)) no('问题可能含敏感内容，请移除报价、联系方式、密钥和本机路径。');
     const { revision, items } = store.read(config);
     const chosen = input.memoryIds.map(id => {

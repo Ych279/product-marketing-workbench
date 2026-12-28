@@ -317,8 +317,8 @@ export function initOrganizer({ root, api, showToast, escapeText: h, run, openDo
         <button class="link-btn" data-org-filename data-org-view="rules">记住文件名与型号的对应关系 →</button>
       </div>
       <p class="kb-note">${counts.aiText ?
-        `需要时可选一份资料，用 ${h(counts.modelName || '已配置的文字模型')} 提取候选参数。每次发送前单独确认。` :
-        'AI 提取复用「MCP 与 AI 接入」中的文字模型，请先配置该模型，无需单独填写密钥。'} 手动指定仅影响当前资料。</p>
+        `需要时可选一份资料，用内置文字模型 ${h(counts.modelName || '已配置的文字模型')} 提取候选参数。每次发送前单独确认。` :
+        'AI 提取使用「内置 AI（API Key）」中的文字模型，请先配置该模型。'} 手动指定仅影响当前资料。</p>
       ${documents.length ? collect(documents, documentRow) : hint('暂无匹配资料。')}
       ${pageButtons('offset', data.total)}
     </div>`;

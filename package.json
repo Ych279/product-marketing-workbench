@@ -1,6 +1,6 @@
 {
   "name": "product-marketing-workbench",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
@@ -30,7 +30,8 @@
     "test:desktop": "node scripts/test-desktop-workspace.mjs && node scripts/test-package-desktop.mjs && node scripts/test-desktop-session.mjs && node scripts/test-desktop-payload.mjs && node scripts/test-desktop-update.mjs",
     "test:assistant": "node scripts/test-assistant.mjs && node scripts/test-assistant-ui.mjs",
     "test:sheet": "node scripts/test-sheet-media.mjs && node scripts/test-sheet-products.mjs && node scripts/test-sheet-copy.mjs && node scripts/test-sheet-api.mjs && node scripts/test-sheet-fill.mjs",
-    "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant && npm.cmd run test:sheet"
+    "test:brand": "node scripts/test-brand.mjs",
+    "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant && npm.cmd run test:sheet && npm.cmd run test:brand"
   },
   "overrides": {
     "exceljs": {

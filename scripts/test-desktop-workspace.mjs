@@ -107,6 +107,19 @@ try {
     return JSON.parse(result.content[0].text);
   };
   assert.equal(rpc('workbench_status').rootDir, legacy);
+  // Use a disposable copy of the selector so even a regression cannot write
+  // workbench.config.json in the developer's program directory.
+  const selectorApp = file('测试程序');
+  fs.cpSync(path.join(appRoot, 'core'), path.join(selectorApp, 'core'), { recursive: true });
+  const select = args => execFileSync(process.execPath, [path.join(selectorApp, 'core/select-folder.mjs'), ...args], {
+    encoding: 'utf8', cwd: temp, windowsHide: true, env: { ...process.env, PMW_DESKTOP_WORKSPACE: legacy },
+  });
+  select(['--set-output', file('交付 # 桌面')]);
+  assert.equal(rpc('workbench_status').outputRoot, file('交付 # 桌面'));
+  assert.equal(requireOutputRoot({ rootDir: legacy }), file('交付 # 桌面'));
+  select(['--clear-output']);
+  assert.equal(rpc('workbench_status').outputRoot, null);
+  assert.ok(!fs.existsSync(path.join(selectorApp, 'workbench.config.json')));
   rpc('workbench_new_sku', { sku: 'DEMO-TEST' });
   assert.ok(fs.existsSync(file('旧版/我的产品/DEMO-TEST/spec.yaml')));
   const registry = file('旧版/workflows/registry.json');

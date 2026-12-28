@@ -6,6 +6,28 @@
 
 ---
 
+## v3.4.0 AI 功能与出图目录
+
+- 左栏「外部 AI（MCP）」用于连接外部客户端。客户端管理自己的账号和模型，MCP 工具不调用内置模型。手动复制提示词给网页 AI、再粘回结果的操作不涉及 MCP。
+- 左栏「内置 AI（API Key）」用于配置工作台直接调用的文字和视觉模型。「AI 工作助手」的本机操作和业务记忆无需模型，问答和「内置 AI 起草首屏」使用文字模型。视觉模型用于知识库识图。不得将模型密钥传给外部客户端。
+- Excel 图文提取、模板、Logo、智能贴合、质检、单款和批量出图均在本机完成，无需 MCP 或 API Key。两条工作流的本机按钮分别是「本机生成高清彩页」「本机生成电商详情页」。
+- 彩页和电商各有「本机制作」「外部 AI（MCP）」两个入口，共用当前标签页的模式选择，不根据是否填写 API Key 推断。外部模式提供模板示例、Logo、同步状态、备用出图指令和「MCP 导出」。禁止显示本机生成、批量、产品编辑和临时目录操作。切回本机模式须保留草稿。复制指令不得附加本机型号、路径、原件或密钥。同步和复制均不提交任务。
+- 用户要求通过工作台 MCP 交付图片时，先查 `workbench_status`，核对连接的工作空间、默认 `outputRoot` 及 `renderSelections[workflowId]`。`workbench_list_templates` 的 `selection` 也可核对当前选择。来源 `source` 依次为外部模式已同步的 `mcp`、本机已保存的 `studio` 或原工作流规则 `workflow`。用户使用已同步选择时无需复制指令。禁止自行改选模板或 Logo。
+- MCP 质检及两类出图都须明确且仅提供一个来源。内部型号使用 `workbench_status` 列出的目录名 `sku`，外部产品用用户授权且含 `spec.yaml` 的绝对目录 `dir`。质检仅传来源，出图传相同来源即可，建议同时传本次查询返回的 `outputId`。省略版式参数，由出图工具读取同一工作空间的最新设置。不得缺省为演示型号。
+- 仅当用户明确要求覆盖时才传具体版式参数。显式参数优先，`logo: ""` 表示本次不使用 Logo。用户指定使用复制指令时请原样传 `outputId` 并保留指令中的手动参数。目录不匹配、未设置或工具未连接时停止并说明原因。不得把 AI 工作区、当前目录、产品输入目录或演示目录自行设为输出目录。只有用户明确要求修改默认目录时才调用 `workbench_set_output_root`。
+- `workbench_status`、`workbench_list_templates` 和 `workbench_qa_check` 只读取信息。交付须逐款调用 `workbench_run_pdp` 或 `workbench_run_ecommerce`。核对 `exportStatus` 为 `exported`、`exportedImages` 非空，报告 `outDir`、完整长图路径和图片数量。不得只读取模板后自行渲染并声称工作台已出图。
+- 两个 MCP 出图工具只用当前工作空间保存的默认目录，兼容字段 `outRoot` 只核对相同路径。未选目录报 `OUTPUT_PATH_REQUIRED`，标识或路径不符报 `OUTPUT_TARGET_MISMATCH`。工作台页面可临时选目录。用户明确指定单次 CLI 路径时，仍可用 `--out-root`。新选默认目录成功后取消旧的出图临时选择。
+- `core/studio/history.mjs` 在默认目录下的成品通过检查后，向本机 `data/render-history.json` 记录路径。打开「导出」时刷新其他进程的 MCP 记录。用 `node scripts/test-brand.mjs --out-root "<指定验收目录>"` 验证从不同工作目录启动 MCP、两类真实出图及界面回读。测试只使用虚构产品。
+
+## v3.4.0 模板与公司 Logo、产品图智能贴合
+
+- 详情彩页和电商详情页进入时显示模板与 Logo。新建型号、外部目录、Excel 智能填入和导出参数在「本机制作」的「产品与导出」。`core/studio/public/brand.js` 与 `brand.css` 管理切换和图库，`app.js` 将模板、Logo、位置、大小和图片适配传给缩略图、预览、质检与单张或批量生成。
+- 本机制作点「设为本机默认」才保存至本机配置 `renderDefaults[workflowId]`。在「外部 AI（MCP）」选择模板、Logo、位置、大小、贴合或平台预设后自动同步到 `mcpDesigns[workflowId]`。Studio 经 `POST /api/pdp/mcp-design` 同步，服务端用 `requireOutputRoot()` 和 `outputId` 核对默认目录，禁止用同步请求改写路径。显示「已同步」后即可由同一工作空间的 MCP 工具读取。两类工作流独立保存，外部选择不得改写本机制作的默认设置。点「跟随本机默认」清除当前工作流的独立选择。无独立选择时继承已保存的本机默认，均未设置时沿用工作流规则。
+- `core/brand-logos.mjs` 仅在工作空间 `data/brand-logos/` 管理用户上传的 PNG、JPG、WebP。本机检查、解码并转存为 PNG。写入或删除前执行 `requireOutputRoot()`。禁止将图片放入内置模板、产品示例、Git、模型请求或 MCP 返回值。删除前确认，不得删除任一工作流在本机默认或外部模式中使用的 Logo。渲染按内容编号核对，写入成品 HTML，未选时保留品牌文字。
+- 命令行用 `node core/runner.mjs logos` 查询本机编号，或由用户在「本机制作」点「复制命令行」。命令行不自动套用 Studio 或 MCP 的 Logo 偏好。MCP 出图默认读取当前选择。仅需浏览整个图库时才为 `workbench_list_templates` 显式传 `includeLogos: true` 以列出名称和编号，禁止返回图片内容。
+- 两条工作流的 `workflow.yaml -> productImages` 使用 `mode: auto`、`targetFill: 90`、`maxZoom: 4`。旧工作空间未配置时沿用这些默认值。`workflows/pdp-generator/image-fit.mjs` 在本机检测白底和透明底的主体外接范围，`renderer.mjs -> renderWorkflowPage()` 在 HTML 中等比取景。适用首屏、卖点、图文故事和图文表。边界不确定时完整显示，接口坐标图和 Logo 不参与。禁止改写原图，不应先用外部工具强制裁成固定画幅。
+- 运行 `npm.cmd run test:brand` 或完整 `npm.cmd run verify`。用 `node scripts/test-brand.mjs --out-root "<指定验收目录>"` 导出虚构样品的同图对比、工作台截图及两类实图，检查首屏、Logo、阴影、接口标注和切片。
+
 ## v3.3.0 详情彩页和电商详情页从 Excel 智能填入
 
 - 型号选择区「从 Excel 提取图片与文案」、素材与文案「从 Excel 智能填入」和已有 Excel 的「智能填入」共用 `core/studio/public/sheet-fill.js` 与 `sheet-fill.css`。由 `app.js` 回填草稿。当前产品默认只补空白，替换已有字段及绑定需用户勾选。表单由用户核对后保存。
@@ -126,6 +148,7 @@ product-marketing-workbench/
 ├── core/
 │   ├── output.mjs                            # 验证子目录并为重复导出分配新版本
 │   ├── config.mjs                            # 本机配置读写 + requireOutputRoot 强校验门禁
+│   ├── brand-logos.mjs                       # 工作空间公司 Logo 上传、选择、内容核对和删除保护
 │   ├── select-folder.mjs                     # Windows 原生 FolderBrowserDialog 弹窗选路径
 │   ├── registry.mjs                          # 读取 workflows/registry.json、workflow.yaml 与模板库
 │   ├── runner.mjs                            # 统一工作流执行引擎（按 workflow.yaml 步骤顺序与开关运行）
@@ -150,6 +173,7 @@ product-marketing-workbench/
 │   │   ├── workflow.yaml                     # 可修改步骤开关、输出子目录命名规则
 │   │   ├── steps.mjs                         # 原子步骤实现（加载/素材校验/合规体检/渲染/切片/报告）
 │   │   ├── renderer.mjs                      # 8 模块渲染引擎（支持模板 override.css + 跨盘符图片路径）
+│   │   ├── image-fit.mjs                     # 产品图主体范围和自适应留白计算
 │   │   ├── csv.mjs                           # RFC-4180 CSV 解析器
 │   │   ├── xlsx.mjs                          # 零依赖纯 Node Excel (.xlsx / .xlsm) 多工作表解析器
 │   │   ├── sheet-media.mjs                   # Excel 可见单元格与嵌入图片定位
@@ -211,6 +235,7 @@ node scripts/new-sku.mjs AMP-K200 --template catalog-clean
 node scripts/qa-check.mjs studio-demo
 node core/doctor.mjs
 node scripts/test-workflow.mjs
+npm.cmd run test:brand
 npm.cmd run test:sheet
 npm.cmd run test:kb
 npm.cmd run test:daily

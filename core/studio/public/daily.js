@@ -106,8 +106,8 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
               <p class="dy-note" id="dailyGenerateHelp"></p>
               <div class="dy-actions">
                 <button class="btn btn--outline btn--sm" id="dailyLocal">生成本地提纲</button>
-                <button class="btn btn--outline btn--sm" id="dailyAI">使用文字 AI 生成</button>
-                <button class="link-btn" id="dailySettings">设置文字模型</button>
+                <button class="btn btn--outline btn--sm" id="dailyAI">用内置 AI 起草</button>
+                <button class="link-btn" id="dailySettings">配置内置文字模型</button>
               </div>
             </div>
           </details>
@@ -294,7 +294,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     $('AI').disabled = !hasRefs || !state?.aiText;
     $('Settings').hidden = !!state?.aiText;
     $('GenerateHelp').textContent = !hasRefs ? '需从知识库带入可公开引文。' :
-      state?.aiText ? '提纲在本机生成，调用文字 AI 前会逐次确认发送范围。' : '可先生成本地提纲。生成完整初稿需要配置文字模型。';
+      state?.aiText ? '提纲在本机生成，调用内置文字模型前会逐次确认发送范围。' : '可先生成本地提纲。生成完整初稿需要配置文字模型。';
     $('ExtraLabel').textContent = platforms[current].extra;
     $('Extra').placeholder = platforms[current].hint;
     $('ReviewMode').textContent = d.dirty ? '编辑中' : d.approved ? '已入队' : '本机检查';

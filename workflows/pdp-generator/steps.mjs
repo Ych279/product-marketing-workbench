@@ -11,11 +11,13 @@ import {
 } from '../../core/config.mjs';
 import { outputParts, reserveOutputDir } from '../../core/output.mjs';
 import { requireLocalBrowser } from '../../core/browser.mjs';
+import { resolveLogo } from '../../core/brand-logos.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 import { isDemoSkuDir, productFile, resolveAssetFile, resolveSkuDir } from './paths.mjs';
 import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath, loadTableFile, specColumns } from './table-loader.mjs';
 import { checkPowerRatings } from './power-check.mjs';
-import { renderDetailPageHtml, resolveTableRows } from './renderer.mjs';
+import { renderWorkflowPage, resolveTableRows } from './renderer.mjs';
+import { imageFitSettings } from './image-fit.mjs';
 
 const DEFAULT_RULES = {
   riskyAdWords: [
@@ -234,6 +236,7 @@ export function formatQaMarkdown(skuName, qa, sliceReport = [], meta = {}) {
   ];
   if (meta.template) lines.push(`- 选用模板：${meta.template.name} (\`${meta.template.id}\`)`);
   if (meta.theme) lines.push(`- 配色主题：\`${meta.theme}\``);
+  if (meta.logo) lines.push(`- 公司 Logo：${meta.logo.id} · ${meta.logo.position} · ${meta.logo.size}`);
   if (meta.outDir) lines.push(`- 输出目录：\`${meta.outDir}\``);
   lines.push(`- 阻断错误：${qa.errors.length} 项`, `- 风险提醒：${qa.warnings.length} 项`, '', '## 检查结果');
 
@@ -322,6 +325,8 @@ export function resolveRenderOptions(rootDir, workflow, spec, options = {}) {
   if (!['both', 'jpg', 'png'].includes(format)) throw new Error('图片格式仅支持 both、jpg 或 png');
   return {
     template, theme, presetName, preset, format,
+    logo: resolveLogo(rootDir, options),
+    imageFit: imageFitSettings(workflow, options.imageFit),
     width: readNumber('width', 750, 320, 4096),
     scale: readNumber('scale', 2, 1, 4),
     quality: readNumber('quality', 92, 1, 100),
@@ -439,19 +444,24 @@ export const STEP_HANDLERS = {
     fs.mkdirSync(fullDir, { recursive: true });
     fs.mkdirSync(sliceDir, { recursive: true });
 
-    const html = renderDetailPageHtml({
+    const { html, adjusted, total } = await renderWorkflowPage({
       spec: state.spec,
       skuDir: state.skuDir,
       outDir: state.outDir,
       rootDir,
       workflowId: ctx.workflow.id,
       templateObj: state.template,
+      logo: state.logo,
+      imageFit: state.imageFit,
       themeOverride: state.theme,
       activePack: state.activePack,
       defaultFooter: state.rules?.defaultFooter,
       width: state.width,
     });
 
+    if (state.imageFit.mode === 'auto') {
+      state.qa.passed.push(`产品图智能贴合：${total} 张中调整 ${adjusted} 张，目标占比 ${state.imageFit.targetFill}%，其余完整显示。`);
+    }
     const htmlPath = path.join(state.outDir, 'preview.html');
     fs.writeFileSync(htmlPath, html, 'utf8');
     state.htmlPath = htmlPath;

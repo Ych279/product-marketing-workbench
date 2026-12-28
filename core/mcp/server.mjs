@@ -3,7 +3,10 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import {
+  configuredOutputRoot,
   loadWorkbenchConfig,
+  outputId,
+  requireOutputRoot,
   resolveProductsRoot,
   saveWorkbenchConfig,
 } from '../config.mjs';
@@ -15,25 +18,171 @@ import {
   loadWorkflowDefinition,
 } from '../registry.mjs';
 import { runWorkflow } from '../runner.mjs';
+import { exportHistory, renderDelivery } from '../studio/history.mjs';
+import { listLogos } from '../brand-logos.mjs';
 import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
-import { resolveSkuDir } from '../../workflows/pdp-generator/paths.mjs';
-import { runFullQa, formatQaMarkdown } from '../../workflows/pdp-generator/steps.mjs';
+import { runFullQa, formatQaMarkdown, resolveRenderOptions } from '../../workflows/pdp-generator/steps.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '..', '..');
 const rootDir = desktopChildRoot(appRoot);
+// Also anchor legacy relative product references to the selected workspace.
+process.chdir(rootDir);
 
+const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 'workbench_run_ecommerce' };
+const exportInstructions = '用户要求交付图片时，先查 workbench_status。读取模板或质检不会生成图片。' +
+  '每款只传一种来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。' +
+  '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。质检通过后，详情彩页调用 workbench_run_pdp，电商详情页调用 workbench_run_ecommerce。' +
+  '出图只需同一产品来源，工作台自动读取当前工作流的模板、Logo 和导出参数。不要自行指定版式或把查询结果整包传入。仅在用户明确指定时覆盖相应参数。' +
+  '请沿用已核对的 outputId。目录不匹配或选择失效时停下说明。' +
+  '成品由工作台写入用户选定的默认输出目录。不要改写默认目录、在 AI 工作区自行渲染或用产品资料目录代替输出目录。' +
+  '没有默认目录请提示用户在工作台选择。只有工具成功返回 outDir 和非空 exportedImages 才算交付，请报告实际路径。';
+
+function readOnlyTarget(workflowId, config = loadWorkbenchConfig(rootDir).config) {
+  const outputRoot = configuredOutputRoot(rootDir, config);
+  return {
+    outputRoot: outputRoot || null,
+    outputId: outputId(rootDir, outputRoot) || null,
+    exportStatus: 'read_only',
+    ...(workflowId ? { runTool: renderTools[workflowId] } : { runTools: renderTools }),
+    nextStep: outputRoot ? exportInstructions : '尚未选择输出目录。请用户在工作台顶部选择默认输出目录，再调用出图工具。禁止自行指定 AI 工作区。',
+  };
+}
+
+// The MCP caller owns its working directory, not the user's delivery location.
+// Legacy outRoot is an assertion only. CLI --out-root stays a separate override.
+function renderTarget(args) {
+  let outputRoot;
+  try {
+    outputRoot = requireOutputRoot({ rootDir });
+  } catch (error) {
+    if (error.code === 'OUTPUT_PATH_REQUIRED') {
+      error.message = '请先在工作台顶部选择默认输出目录。临时目录仅用于当前页面，MCP 不会回退到 AI 工作区。';
+    }
+    throw error;
+  }
+  if ((args.outputId !== undefined && args.outputId !== outputId(rootDir, outputRoot)) ||
+      (args.outRoot !== undefined && (typeof args.outRoot !== 'string' || !path.isAbsolute(args.outRoot) ||
+        path.relative(outputRoot, args.outRoot) !== ''))) {
+    throw Object.assign(new Error('工作空间或输出目录不匹配，未生成图片。请重新核对 workbench_status 和用户指定的工作台，不要改写默认目录。'),
+      { code: 'OUTPUT_TARGET_MISMATCH' });
+  }
+  return outputRoot;
+}
+
+// Read on each call, including calls made by a long-running stdio client.
+// Pass only supported fields to the runner. A changed layout starts with its
+// own export settings, while the company mark and photo sizing still apply.
+function renderSelection(workflowId, config, args = {}) {
+  const synced = config.mcpDesigns?.[workflowId];
+  const saved = synced ?? config.renderDefaults?.[workflowId];
+  const source = synced != null ? 'mcp' : saved != null ? 'studio' : 'workflow';
+  const changed = (args.template && args.template !== saved?.template) ||
+    (args.preset && args.preset !== saved?.preset);
+  const layout = changed ? undefined : saved;
+  const options = {
+    template: args.template ?? layout?.template,
+    preset: args.preset ?? layout?.preset,
+    theme: args.theme ?? layout?.options?.theme,
+    width: args.width ?? layout?.options?.width,
+    format: args.format ?? layout?.options?.format,
+    maxSliceHeight: args.maxSliceHeight ?? layout?.options?.maxSliceHeight,
+    logo: args.logo ?? saved?.logo,
+    logoPosition: args.logoPosition ?? saved?.logoPosition,
+    logoSize: args.logoSize ?? saved?.logoSize,
+    imageFit: args.imageFit ?? saved?.imageFit,
+  };
+  try {
+    const workflow = loadWorkflowDefinition(rootDir, workflowId);
+    if (!workflow.enabled || workflow.status !== 'active') throw new Error();
+    if (synced != null && !changed && !options.template) throw new Error();
+    // Validate with the production resolver. Never send its template paths,
+    // embedded PNG, or arbitrary fields from workbench.config.json over MCP.
+    const render = resolveRenderOptions(rootDir, workflow, {}, options);
+    const selection = {
+      source, available: true, template: render.template.id, templateName: render.template.name,
+      preset: render.presetName, theme: render.theme, width: render.width, format: render.format,
+      maxSliceHeight: render.maxSliceHeight, imageFit: render.imageFit.mode,
+      logo: render.logo?.id || '', logoPosition: render.logo?.position || 'left', logoSize: render.logo?.size || 'medium',
+      ...(source === 'workflow' ? { note: '尚未保存版式。这里显示工作流默认值，实际出图也会按工作流规则读取产品设置。' } : {}),
+    };
+    return { selection, options };
+  } catch {
+    return { selection: { source, available: false, error: '请核对工作流是否启用、模板和公司 Logo 是否可用，以及版式和导出参数是否有效。' } };
+  }
+}
+
+// Resolve once against the same products root advertised by workbench_status.
+// The CLI's cwd lookup and implicit demo fallback do not apply to MCP calls.
+function productDirectory({ sku, dir }) {
+  const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
+  if ((sku != null && typeof sku !== 'string') || (dir != null && typeof dir !== 'string')) {
+    fail('PRODUCT_SOURCE_INVALID', 'sku 或 dir 必须是字符串。');
+  }
+  sku = sku?.trim();
+  dir = dir?.trim();
+  if (!sku && !dir) {
+    fail('PRODUCT_SOURCE_REQUIRED', '请指定产品来源，传入 workbench_status 的 availableSkus 中的目录名 sku，或用户授权的产品目录绝对路径 dir。不会自动使用示例。');
+  }
+  if (sku && dir) {
+    fail('PRODUCT_SOURCE_CONFLICT', '每款只能指定一个产品来源，请在 sku 和 dir 中保留一项。');
+  }
+  if (sku && (sku === '.' || sku === '..' || /[\\/:\0]/.test(sku))) {
+    fail('PRODUCT_SOURCE_INVALID', 'sku 只能填写产品目录名。外部产品请改用 dir 传入绝对路径。');
+  }
+  if (dir && (dir.includes('\0') || !path.isAbsolute(dir) || (process.platform === 'win32' && path.parse(dir).root.length < 2))) {
+    fail('PRODUCT_SOURCE_INVALID', 'dir 必须是用户授权的产品目录绝对路径，不能使用相对路径。');
+  }
+  const folder = sku ? path.join(resolveProductsRoot(rootDir), sku) : path.resolve(dir);
+  if (!fs.statSync(path.join(folder, 'spec.yaml'), { throwIfNoEntry: false })?.isFile()) {
+    fail('PRODUCT_SOURCE_INVALID', '产品目录中未找到 spec.yaml。请核对 workbench_status 的 availableSkus 或指定含 spec.yaml 的产品目录 dir。');
+  }
+  return folder;
+}
+
+function checkedImages(state) {
+  if (!state.outDir || !state.sliceReport.length) {
+    throw Object.assign(new Error('工作流未导出图片，请检查渲染和导出图片步骤是否启用。'), { code: 'NO_EXPORTED_IMAGES' });
+  }
+  const root = fs.realpathSync(state.outputRoot);
+  const inside = (parent, child) => {
+    const rel = path.relative(parent, child);
+    return rel && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+  };
+  const folder = fs.realpathSync(state.outDir);
+  if (!inside(root, folder)) throw new Error('成品目录超出工作台所选目录，请核对实际输出位置。');
+  return state.sliceReport.map(item => {
+    const file = fs.realpathSync(path.join(folder, item.file));
+    const stat = fs.statSync(file);
+    if (!inside(folder, file) || !stat.isFile() || !stat.size) throw new Error('无法核实成品图片，请检查导出目录。');
+    return { ...item, path: file };
+  });
+}
+
+const productFields = {
+  sku: { type: 'string', description: '与 dir 二选一。填写 workbench_status 返回的 availableSkus 中的产品目录名。' },
+  dir: { type: 'string', description: '与 sku 二选一。填写用户授权的外部产品目录绝对路径，目录内须有 spec.yaml。' },
+};
+const designFields = {
+  outputId: { type: 'string', description: '可用 workbench_status 的 outputId 核对工作空间和默认目录。如用户指令中提供，须原样传入。' },
+  outRoot: { type: 'string', description: '通常省略。仅兼容核对已保存的绝对目录，不能用来改写导出位置。' },
+  maxSliceHeight: { type: 'integer', minimum: 240, maximum: 16000, description: '目标分段高度（逻辑像素）。' },
+  logo: { type: 'string', description: '省略时沿用工作台选择。仅当用户要求更换或不使用 Logo 时，传入指定编号或空字符串。' },
+  logoPosition: { type: 'string', enum: ['left', 'center', 'right'] },
+  logoSize: { type: 'string', enum: ['small', 'medium', 'large'] },
+  imageFit: { type: 'string', enum: ['auto', 'contain', 'template'], description: '智能贴合、完整原图或沿用模板。' },
+};
 const TOOLS = [
   ...tableTools,
   {
     name: 'workbench_status',
     description:
-      '查询个人产品营销工作台的本机状态：当前已选输出路径、产品目录、已注册工作流列表、可用产品型号以及 Chrome/Edge 环境检测。',
+      '出图前查询工作台默认输出路径、可用型号及两条工作流的当前选择 renderSelections。优先用外部 AI 模式同步的设置，其次用本机已保存的默认设置，最后按工作流规则。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'workbench_list_templates',
     description:
-      '列出详情彩页 (pdp-generator) 或电商详情页 (ecommerce-detail) 的全部可选版式模板与平台预设。',
+      '只读查询当前模板、Logo 编号和导出设置 selection，以及可选模板、平台预设和默认目录。交付图片需调用 runTool。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -42,6 +191,7 @@ const TOOLS = [
           enum: ['pdp-generator', 'ecommerce-detail'],
           description: '工作流 ID，默认 pdp-generator',
         },
+        includeLogos: { type: 'boolean', description: '用户需要选择公司 Logo 时才开启，仅列出本机编号和名称。' },
       },
       additionalProperties: false,
     },
@@ -85,27 +235,23 @@ const TOOLS = [
       '对指定产品目录执行素材完整性、表格对应产品图关联、广告法违禁词及音响功率/阻抗口径体检（只读操作，无需输出路径）。',
     inputSchema: {
       type: 'object',
-      properties: {
-        sku: { type: 'string', description: '内置 products/ 下的型号名，如 studio-demo' },
-        dir: { type: 'string', description: '外部产品资料目录绝对路径（优先于 sku）' },
-      },
+      properties: productFields,
       additionalProperties: false,
     },
   },
   {
     name: 'workbench_run_pdp',
     description:
-      '运行「详情彩页生成 (pdp-generator)」工作流，按选定模板导出 2x 高清长图与模块切图。严格遵循“未选择路径则不工作”规则：未配置默认输出目录时必须传 outRoot。',
+      '只需指定 sku 或 dir。自动使用工作台当前的彩页模板和 Logo，导出 2x 长图与切片到默认目录。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
     inputSchema: {
       type: 'object',
       properties: {
-        sku: { type: 'string', description: '产品型号名（如 studio-demo）' },
-        dir: { type: 'string', description: '外部产品资料目录绝对路径（优先于 sku）' },
+        ...productFields,
         template: { type: 'string', description: '彩页模板 ID（hifi-flagship / catalog-clean / compact-cards / retro-acoustic）' },
+        ...designFields,
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
         width: { type: 'number', description: '画布逻辑宽度，如 750 或 990' },
-        format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '导出图片格式，默认 both' },
-        outRoot: { type: 'string', description: '本次输出根目录（未设置本机默认路径时必填）' },
+        format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '可选覆盖导出图片格式' },
       },
       additionalProperties: false,
     },
@@ -113,12 +259,11 @@ const TOOLS = [
   {
     name: 'workbench_run_ecommerce',
     description:
-      '运行「电商详情页生成 (ecommerce-detail)」工作流，按电商平台预设与高转化模板导出防截断切片。严格遵循“未选择路径则不工作”规则。',
+      '只需指定 sku 或 dir。自动使用工作台当前的电商模板、平台预设和 Logo，导出长图与防截断切片到默认目录。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
     inputSchema: {
       type: 'object',
       properties: {
-        sku: { type: 'string', description: '产品型号名（如 studio-demo）' },
-        dir: { type: 'string', description: '外部产品资料目录绝对路径（优先于 sku）' },
+        ...productFields,
         preset: {
           type: 'string',
           description: '电商平台预设（taobao-mobile / douyin-fast / jd-mobile / jd-pc-png）',
@@ -127,10 +272,10 @@ const TOOLS = [
           type: 'string',
           description: '电商模板 ID（ecom-flagship / ecom-conversion / ecom-clean-light / ecom-warm-story）',
         },
+        ...designFields,
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
         width: { type: 'number', description: '画布逻辑宽度，如 750 或 990' },
         format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '导出图片格式' },
-        outRoot: { type: 'string', description: '本次输出根目录（未设置本机默认路径时必填）' },
       },
       additionalProperties: false,
     },
@@ -160,7 +305,8 @@ async function handleToolCall(name, args = {}) {
       return {
         rootDir,
         configPath,
-        outputRoot: config.paths?.outputRoot || null,
+        ...readOnlyTarget(undefined, config),
+        renderSelections: Object.fromEntries(Object.keys(renderTools).map(id => [id, renderSelection(id, config).selection])),
         kbDir: config.paths?.kbDir || null,
         productsRoot: resolveProductsRoot(rootDir),
         availableSkus: listAvailableSkus(),
@@ -171,6 +317,8 @@ async function handleToolCall(name, args = {}) {
 
     case 'workbench_list_templates': {
       const wfId = args.workflowId || 'pdp-generator';
+      if (!Object.hasOwn(renderTools, wfId)) throw new Error('请选择详情彩页或电商详情页工作流。');
+      const { config } = loadWorkbenchConfig(rootDir);
       const wf = loadWorkflowDefinition(rootDir, wfId);
       const templates = listWorkflowTemplates(rootDir, wfId).map((t) => ({
         id: t.id,
@@ -181,15 +329,20 @@ async function handleToolCall(name, args = {}) {
       }));
       return {
         workflowId: wfId,
+        ...readOnlyTarget(wfId, config),
+        selection: renderSelection(wfId, config).selection,
         workflowName: wf.name,
         defaultTemplate: wf.defaultTemplate,
         presets: wf.presets || {},
         templates,
+        ...(args.includeLogos === true ? { logos: listLogos(rootDir) } : {}),
       };
     }
 
     case 'workbench_set_output_root': {
-      const raw = String(args.outputRoot ?? '').trim();
+      if (typeof args.outputRoot !== 'string') throw new Error('请提供用户明确指定的绝对目录，不能省略 outputRoot。');
+      const raw = args.outputRoot.trim();
+      if (args.outputRoot !== '' && !path.isAbsolute(raw)) throw new Error('需要用户明确指定的绝对目录，不能使用相对路径或空白。');
       const resolved = raw ? path.resolve(raw) : '';
       const saved = saveWorkbenchConfig(rootDir, { paths: { outputRoot: resolved } });
       return {
@@ -211,15 +364,11 @@ async function handleToolCall(name, args = {}) {
     }
 
     case 'workbench_qa_check': {
-      const skuDir = resolveSkuDir({
-        skuArg: args.sku,
-        dirArg: args.dir,
-        rootDir,
-        productsRoot: resolveProductsRoot(rootDir),
-      });
+      const skuDir = productDirectory(args);
       const qa = runFullQa(skuDir, rootDir);
       return {
         ok: qa.errors.length === 0,
+        ...readOnlyTarget(),
         skuDir,
         errors: qa.errors,
         warnings: qa.warnings,
@@ -231,34 +380,27 @@ async function handleToolCall(name, args = {}) {
     case 'workbench_run_pdp':
     case 'workbench_run_ecommerce': {
       const workflowId = name === 'workbench_run_ecommerce' ? 'ecommerce-detail' : 'pdp-generator';
+      const outputRoot = renderTarget(args);
+      const dir = productDirectory(args);
+      const { selection, options } = renderSelection(workflowId, loadWorkbenchConfig(rootDir).config, args);
+      if (!selection.available) throw Object.assign(new Error(selection.error), { code: 'RENDER_SELECTION_INVALID' });
       const ctx = await runWorkflow({
         rootDir,
         workflowId,
-        options: {
-          sku: args.sku,
-          dir: args.dir,
-          template: args.template,
-          preset: args.preset,
-          theme: args.theme,
-          width: args.width ? Number(args.width) : undefined,
-          format: args.format,
-          outRoot: args.outRoot,
-          quiet: true,
-        },
+        options: { ...options, dir, outRoot: outputRoot, quiet: true },
       });
+      const exportedImages = checkedImages(ctx.state);
+      const delivery = renderDelivery(ctx, 'mcp');
+      const historySaved = exportHistory(rootDir, 'render').add(delivery);
+      const { sliceReport, ...receipt } = delivery;
       return {
-        ok: true,
-        workflowId,
-        skuDir: ctx.state.skuDir,
-        outDir: ctx.state.outDir,
-        template: { id: ctx.state.template?.id, name: ctx.state.template?.name },
-        theme: ctx.state.theme,
-        width: ctx.state.width,
-        htmlPath: ctx.state.htmlPath,
-        reportPath: ctx.state.reportPath,
+        ...receipt,
+        outputRoot, outputId: outputId(rootDir, outputRoot),
+        exportStatus: 'exported', imageCount: sliceReport.length, historySaved,
+        ...(!historySaved ? { historyNotice: '图片已写入成品目录，工作台未能保存历史记录。请按 outDir 查看。' } : {}),
         qaErrors: ctx.state.qa.errors.length,
         qaWarnings: ctx.state.qa.warnings,
-        exportedImages: ctx.state.sliceReport,
+        exportedImages,
       };
     }
 
@@ -287,6 +429,7 @@ async function handleMessage(msg) {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
+          instructions: exportInstructions,
           serverInfo: {
             name: 'product-marketing-workbench',
             version: JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')).version,

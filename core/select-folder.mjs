@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { saveWorkbenchConfig } from './config.mjs';
+import { desktopChildRoot } from './desktop-workspace.mjs';
 
 function windowsPicker({ title = '请选择文件夹', initialDir = '' } = {}) {
   // Desktop launches with a user workspace as CWD. Resolve the system binary
@@ -75,7 +76,6 @@ export function pickFolderDialogAsync(opts = {}) {
 
 // CLI entry
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
-  const rootDir = path.resolve(import.meta.dirname, '..');
   const argv = process.argv.slice(2);
   const has = (flag) => argv.includes(flag);
   const val = (flag) => {
@@ -84,6 +84,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
   };
 
   try {
+    const rootDir = desktopChildRoot(path.resolve(import.meta.dirname, '..'));
     if (has('--clear-output')) {
       saveWorkbenchConfig(rootDir, { paths: { outputRoot: '' } });
       console.log('已清空已保存的默认输出目录。下次运行工作流前需重新选择路径。');

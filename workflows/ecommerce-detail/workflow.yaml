@@ -10,6 +10,12 @@ description: "专为淘宝/天猫/京东/抖音等平台打造：支持多平台
 # 1. 默认选用的电商详情页模板（见 workflows/ecommerce-detail/templates/registry.json）
 defaultTemplate: ecom-flagship
 
+# 与详情彩页共用本机产品图适配。contain 完整显示原图，template 沿用模板。
+productImages:
+  mode: auto
+  targetFill: 90
+  maxZoom: 4
+
 # 2. 输出到用户自选 outputRoot 下的子目录规则
 #    可用变量: {workflow} {sku} {date} {template} {theme} {preset}
 output:

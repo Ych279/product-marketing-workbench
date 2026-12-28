@@ -59,6 +59,9 @@ try {
   page.setDefaultTimeout(8500);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
+  });
   await page.route('**/*',route=>{
     if (new URL(route.request().url()).origin!==url) {errors.push('unexpected network');return route.abort();}
     return route.continue({headers:{...route.request().headers(),'x-pmw-session':desktopSession}});
@@ -73,7 +76,32 @@ try {
   };
   await page.goto(url);
   await page.waitForFunction(()=>window.workbenchReady);
+  await click('[data-view=settings]');
+  assert.equal(await el('#aiTextState').innerText(),'已配置');
+  assert.equal(await el('#aiVisionState').innerText(),'未配置');
+  assert.equal(await el('#aiTextKey').inputValue(),'');
+  await el('#aiVisionKey').fill('unsaved-vision-credential');
+  await click('[data-view=mcp]');
+  await click('#btnCopyMcp');
+  const launch=await page.evaluate(()=>window.copied);
+  assert.ok(JSON.parse(launch).mcpServers['product-marketing-workbench']);
+  assert.doesNotMatch(launch,/example-only|mock-v1|mock\.invalid|unsaved-vision-credential|apiKey/i);
+  await click('#mcpPdp');
+  assert.ok(!await el('#btnRunPdp').isVisible());
+  await click('#copyAiDesign');
+  const instruction=await page.evaluate(()=>window.copied);
+  assert.match(instruction,/workbench_run_pdp/);
+  assert.doesNotMatch(instruction,/example-only|mock-v1|mock\.invalid|unsaved-vision-credential|apiKey/i);
+  await click('[data-view=settings]');
+  assert.equal(await el('#aiVisionKey').inputValue(),'unsaved-vision-credential');
+  await el('#aiVisionKey').fill('');
+  await click('[data-view=pdp]');
+  await click('#localMode');
+  await click('#editOutput');
   await open('#openSheetFill');
+  assert.equal(await el('#sfAi').innerText(),'内置 AI 起草首屏');
+  assert.ok(await el('#sfAi').isEnabled());
+  assert.equal(calls.length,0);
   assert.equal(await el('#sfProduct option').count(),2);
   assert.equal(await el('#sfPhotos img').count(),1);
   await el('#sfSheet').selectOption('说明');
@@ -118,6 +146,17 @@ try {
   const yaml=()=>fs.readFileSync(path.join(dir,'spec.yaml'),'utf8');
   assert.doesNotMatch(yaml(),/小桌面|excel-/);
   assert.doesNotMatch(fs.readFileSync(path.join(dir,specTable),'utf8'),/织物面网|664\.89/);
+  await click('#externalMode');
+  assert.ok(!await el('#previewDraft').isVisible() && !await el('#editorSheetFill').isVisible());
+  await click('#copyAiDesign');
+  const copied=await page.evaluate(()=>window.copied);
+  for (const privateText of [example,reply.title,rootDir,'example-only','mock-v1']) assert.ok(!copied.includes(privateText));
+  assert.equal(calls.length,1);
+  await click('#localMode');
+  await click('#backToDraft');
+  await el('#unsavedProduct').waitFor();
+  assert.equal(await el('#edHeroTitle').inputValue(),reply.title);
+  assert.equal(await el('#edSpecSheetFile').inputValue(),specTable);
   await click('#btnSaveSpecForm');
   await el('#subpane-preview.is-active').waitFor();
   assert.match(yaml(),/小桌面/);

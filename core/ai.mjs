@@ -6,10 +6,10 @@ const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 function connection(config = {}) {
   const { provider, baseUrl, apiKey, model } = config || {};
   const gemini = provider === 'gemini';
-  if (!gemini && provider !== 'openai-compatible') throw new Error('请在「MCP 与 AI 接入」选择模型协议。');
+  if (!gemini && provider !== 'openai-compatible') throw new Error('请在「内置 AI（API Key）」选择模型协议。');
   if (typeof apiKey !== 'string' || !/^[!-~]{1,1024}$/.test(apiKey.trim()) ||
       typeof model !== 'string' || !model.trim() || model.length > 256 || /[\r\n]/.test(model)) {
-    throw new Error('请先在「MCP 与 AI 接入」填写模型名称和 API Key。');
+    throw new Error('请先在「内置 AI（API Key）」填写模型名称和 API Key。');
   }
   const raw = typeof baseUrl === 'string' ? baseUrl.trim() : '';
   let url;

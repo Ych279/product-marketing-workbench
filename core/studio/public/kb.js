@@ -454,7 +454,7 @@ export function initKnowledgeBase({ api, showToast, openFolderPicker, switchMain
     $('kbCommit').textContent = data.structureOnly ? '保存分类规划' : '确认入库';
     $('kbStructureNote').hidden = !data.structureOnly;
     for (const id of ['kbChecks', 'kbFileNote', 'kbDocuments']) $(id).hidden = data.structureOnly;
-    $('kbPlanMode').textContent = ({ ai: '文字 AI 规划', external: '网页 AI 规划' })[data.mode] || '本地规则规划';
+    $('kbPlanMode').textContent = ({ ai: '内置文字模型规划', external: '外部网页 AI 规划' })[data.mode] || '本地规则规划';
     clearRefinement();
     $('kbNotes').innerHTML = problems(data.warnings) + (data.questions.length ?
       `<details><summary>入库前可以想一想（${data.questions.length} 个问题）</summary>${data.questions.map(q => `<p>${h(q)}</p>`).join('')}</details>` : '');

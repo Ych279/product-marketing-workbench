@@ -42,14 +42,14 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
           <div id="sfFields"></div>
         </div>
         <div class="sf-result">
-          <div class="sf-row"><h3>填入预览</h3><button class="btn btn--sm btn--outline" id="sfAi">AI 起草首屏</button></div>
+          <div class="sf-row"><h3>填入预览</h3><button class="btn btn--sm btn--outline" id="sfAi">内置 AI 起草首屏</button></div>
           <div class="sf-preview">
             <div id="sfMeta"></div><strong id="sfHeadline"></strong><p id="sfDescription"></p>
             <div id="sfBadges"></div><p id="sfNotices"></p>
           </div>
           <p id="sfAiInfo"></p><button class="link-btn" id="sfUndo" hidden>还原表格原文</button>
           <div id="sfConsent" hidden>
-            <strong>本次将发送以下文字</strong><p id="sfEndpoint"></p><pre id="sfPrompt"></pre>
+            <strong>本次将发送给内置文字模型的内容</strong><p id="sfEndpoint"></p><pre id="sfPrompt"></pre>
             <div class="sf-actions"><button class="btn btn--sm btn--outline" id="sfBack">取消</button>
             <button class="btn btn--sm btn--primary" id="sfSend">确认发送一次</button></div>
           </div>
@@ -126,7 +126,7 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
       $('Ai').disabled = !ctx.aiReady || !fields || !!ticket;
       $('Status').textContent = `已选 ${images} 张图、${fields} 个字段。素材存入产品目录，文案核对保存后生效。`;
     } else {
-      $('Status').textContent = catalog ? '请检查工作表、搜索词或表头行。' : '本机提取无需 API Key。使用 AI 时，可先核对要发送的文字。';
+      $('Status').textContent = catalog ? '请检查工作表、搜索词或表头行。' : '本机提取无需 API Key。内置 AI 起草文案前会先预览发送内容。';
     }
   }
   async function run(label,fn) {
@@ -173,7 +173,7 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     $('SpecRows').innerHTML = specs.map(s=>`<div><b>${esc(s.label)}</b>${esc(s.value)}</div>`).join('');
     $('Undo').hidden = !copy;
     $('AiInfo').textContent = copy ? copy.warnings.join(' ') :
-      ctx.aiReady ? 'AI 仅接收你确认的字段文字，不发送图片和整张表。' : '可直接用原表内容。要用 AI，请在「MCP 与 AI 接入」配置文字模型。';
+      ctx.aiReady ? '内置文字模型只接收指令和已确认的字段文字，不发送图片和整张表。' : '可直接使用原表内容。需要起草文案时，请在「内置 AI（API Key）」配置文字模型。';
     updateTarget();
   }
   function renderPhotos() {

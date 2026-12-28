@@ -11,7 +11,7 @@ import { toRelativeMediaUrl } from '../workflows/pdp-generator/paths.mjs';
 import { runQaCheck } from './qa-check.mjs';
 import { renderDetailPageHtml } from '../workflows/pdp-generator/renderer.mjs';
 import { listWorkflows, listWorkflowTemplates } from '../core/registry.mjs';
-import { requireOutputRoot, formatPattern } from '../core/config.mjs';
+import { requireOutputRoot, formatPattern, saveWorkbenchConfig } from '../core/config.mjs';
 import { runWorkflow } from '../core/runner.mjs';
 import { startStudioServer } from '../core/studio/server.mjs';
 import { chromium } from 'playwright-core';
@@ -615,6 +615,7 @@ try {
       await page.locator('#templateGrid .tpl-card').filter({ hasText: '浅色版' }).click();
       await expectPreview('ecom-clean-light', 'studio-silver', 750);
       assert.equal(await page.locator('#presetChips .is-active').count(), 0);
+      await page.locator('#editOutput').click();
       await page.locator('#btnPickTempOut').click();
       await page.locator('#fpQuickList button').first().waitFor();
       await page.locator('#fpPathInput').fill(demoDir);
@@ -704,6 +705,7 @@ try {
       assert.ok(!(await res.text()).includes(token));
       const { config } = await (await fetch(base + '/api/state')).json();
       assert.equal(config.ai.text.keyConfigured, expected);
+      assert.equal(config.ai.text.configured, false, '仅保存密钥但没有有效接口时，内置文字模型应显示未就绪');
       assert.equal(Object.hasOwn(config.ai.text, 'apiKey'), false);
     }
   });
@@ -963,45 +965,106 @@ try {
 }
 
 // 8. Standard MCP Server (stdio JSON-RPC 2.0) end-to-end test
+function mcpRequests(requests) {
+  const env = { ...process.env };
+  delete env.PMW_DESKTOP_WORKSPACE;
+  const rawOut = execFileSync(process.execPath, [path.join(rootDir, 'core', 'mcp', 'server.mjs')], {
+    cwd: rootDir, env, encoding: 'utf8',
+    input: requests.map(r => JSON.stringify(r)).join('\n') + '\n',
+  });
+  const responses = rawOut.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  return Object.fromEntries(responses.map(r => [r.id, r]));
+}
+
+const mcpCall = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+const renderTools = ['workbench_run_pdp', 'workbench_run_ecommerce'];
+
 await test('MCP Server：支持 initialize / tools/list / workbench_status / workbench_qa_check 及未选路径拦截', () => {
-  const requests = [
-      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
-      { jsonrpc: '2.0', method: 'notifications/initialized' },
-      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'workbench_status', arguments: {} } },
-      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'workbench_qa_check', arguments: { sku: 'studio-demo' } } },
-      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'workbench_run_pdp', arguments: { sku: 'studio-demo' } } },
-    ]
-      .map((r) => JSON.stringify(r))
-      .join('\n') + '\n';
-
-    const rawOut = execFileSync(process.execPath, [path.join(rootDir, 'core', 'mcp', 'server.mjs')], {
-      cwd: rootDir,
-      input: requests,
-      encoding: 'utf8',
-    });
-
-    const responses = rawOut
-      .trim()
-      .split(/\r?\n/)
-      .map((line) => JSON.parse(line));
-    const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
-
-    assert.equal(byId[1].result.serverInfo.name, 'product-marketing-workbench');
-    assert.ok(byId[2].result.tools.length >= 10, '应暴露至少 10 个 MCP 工具');
-    for (const name of ['inspect', 'apply_schema', 'export']) {
-      assert.ok(byId[2].result.tools.some(t => t.name === 'workbench_table_' + name));
+  const byId = mcpRequests([
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    mcpCall(3, 'workbench_status', {}),
+    mcpCall(4, 'workbench_qa_check', { sku: 'studio-demo' }),
+    mcpCall(5, 'workbench_run_pdp', { sku: 'studio-demo' }),
+    ...renderTools.map(name => mcpCall(name, name, {})),
+  ]);
+  assert.equal(byId[1].result.serverInfo.name, 'product-marketing-workbench');
+  assert.match(byId[1].result.instructions, /workbench_run_pdp.*workbench_run_ecommerce/);
+  const tools = byId[2].result.tools;
+  assert.ok(tools.length >= 10, '应暴露至少 10 个 MCP 工具');
+  for (const name of ['inspect', 'apply_schema', 'export']) {
+    assert.ok(tools.some(t => t.name === 'workbench_table_' + name));
+  }
+  const schema = name => tools.find(t => t.name === name).inputSchema;
+  assert.deepEqual(schema('workbench_status').properties, {});
+  assert.deepEqual(Object.keys(schema('workbench_qa_check').properties).sort(), ['dir', 'sku']);
+  for (const name of ['workbench_qa_check', ...renderTools]) {
+    const input = schema(name);
+    assert.equal(input.type, 'object');
+    assert.equal(input.additionalProperties, false);
+    for (const key of ['sku', 'dir']) {
+      assert.equal(input.properties[key].type, 'string');
+      assert.ok(!input.required?.includes(key), '两种来源均可单独使用');
     }
+  }
+  for (const name of renderTools) {
+    const fields = schema(name).properties;
+    for (const key of ['outputId', 'template', 'theme', 'logo', 'logoPosition', 'logoSize', 'imageFit', 'width', 'format', 'maxSliceHeight']) {
+      assert.ok(fields[key], name + ' 未声明出图参数 ' + key);
+    }
+    assert.equal(Boolean(fields.preset), name === 'workbench_run_ecommerce');
+  }
 
-    const statusPayload = JSON.parse(byId[3].result.content[0].text);
-    assert.ok(statusPayload.availableSkus.includes('studio-demo'));
+  const statusPayload = JSON.parse(byId[3].result.content[0].text);
+  assert.ok(statusPayload.availableSkus.includes('studio-demo'));
+  assert.equal(statusPayload.exportStatus, 'read_only');
+  assert.equal(statusPayload.outputRoot, null);
+  const qaPayload = JSON.parse(byId[4].result.content[0].text);
+  assert.equal(qaPayload.ok, true);
+  assert.equal(qaPayload.exportStatus, 'read_only');
+  for (const id of [5, ...renderTools]) {
+    assert.equal(byId[id].result.isError, true);
+    assert.equal(JSON.parse(byId[id].result.content[0].text).code, 'OUTPUT_PATH_REQUIRED');
+  }
+});
 
-    const qaPayload = JSON.parse(byId[4].result.content[0].text);
-    assert.equal(qaPayload.ok, true);
-
-    assert.equal(byId[5].result.isError, true, '未选路径时 MCP 运行彩页必须拦截报错');
-    const errPayload = JSON.parse(byId[5].result.content[0].text);
-    assert.equal(errPayload.code, 'OUTPUT_PATH_REQUIRED');
+await test('MCP 质检与出图必须指定唯一来源，外部同名目录不影响 sku，缺失时不回退到示例', () => {
+  const outputRoot = path.join(rootDir, 'mcp-output');
+  saveWorkbenchConfig(rootDir, { paths: { outputRoot } });
+  const external = path.join(rootDir, 'studio-demo');
+  fs.cpSync(demoDir, external, { recursive: true });
+  const invalid = [
+    [{}, 'PRODUCT_SOURCE_REQUIRED'],
+    [{ sku: '   ' }, 'PRODUCT_SOURCE_REQUIRED'],
+    [{ dir: '' }, 'PRODUCT_SOURCE_REQUIRED'],
+    [{ sku: 'studio-demo', dir: external }, 'PRODUCT_SOURCE_CONFLICT'],
+    [{ dir: './studio-demo' }, 'PRODUCT_SOURCE_INVALID'],
+    [{ dir: rootDir }, 'PRODUCT_SOURCE_INVALID'],
+    [{ sku: 'missing-product' }, 'PRODUCT_SOURCE_INVALID'],
+    [{ sku: '../studio-demo' }, 'PRODUCT_SOURCE_INVALID'],
+    [{ sku: external }, 'PRODUCT_SOURCE_INVALID'],
+    [{ sku: 123 }, 'PRODUCT_SOURCE_INVALID'],
+  ];
+  const cases = ['workbench_qa_check', ...renderTools].flatMap(name =>
+    invalid.map(([args, code]) => ({ name, args, code })));
+  const byId = mcpRequests([
+    mcpCall('internal', 'workbench_qa_check', { sku: 'studio-demo' }),
+    mcpCall('external', 'workbench_qa_check', { dir: external }),
+    ...cases.map(({ name, args }, id) => mcpCall(id, name, args)),
+  ]);
+  for (const [id, expected] of [['internal', demoDir], ['external', external]]) {
+    const payload = JSON.parse(byId[id].result.content[0].text);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.skuDir, expected);
+  }
+  cases.forEach(({ name, args, code }, id) => {
+    const result = byId[id].result;
+    const label = name + ' ' + JSON.stringify(args);
+    assert.equal(result.isError, true, label);
+    assert.equal(JSON.parse(result.content[0].text).code, code, label);
+  });
+  assert.equal(fs.existsSync(outputRoot), false);
 });
 
 console.log(`\n=== 测试完成：共通过 ${passed} 项 ===\n`);

@@ -1066,13 +1066,13 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       ${note('每批最多 300 行。发送的内容包含勾选列的文本、行列标识、来源摘要和你的要求。生成提示词与导入结果只在本机处理。')}
       <div class="ts-line">
         <div class="ts-actions">
-          <button class="btn btn--outline btn--sm" id="tsMakePrompt">生成提示词</button>
-          <button class="btn btn--primary btn--sm" id="tsRunAI" ${enabled(table.aiText)}>发送给文字模型</button>
+          <button class="btn btn--outline btn--sm" id="tsMakePrompt">生成外部 AI 提示词</button>
+          <button class="btn btn--primary btn--sm" id="tsRunAI" ${enabled(table.aiText)}>发给内置文字模型</button>
         </div>
-        ${table.aiText ? note('发送前将确认本次授权') : '<button class="link-btn" id="tsToSettings">配置文字模型</button>'}
+        ${table.aiText ? note('发送前将确认本次授权') : '<button class="link-btn" id="tsToSettings">配置内置文字模型</button>'}
       </div>
       <div id="tsAIManual" hidden>
-        <label class="field">把提示词复制给你选择的 AI
+        <label class="field">手动把提示词复制给外部 AI
           <textarea class="input" id="tsPrompt" rows="4" readonly></textarea></label>
         <button class="link-btn" id="tsCopyPrompt">复制提示词</button>
         <label class="field">将 AI 返回的 JSON 粘贴到这里

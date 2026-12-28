@@ -8,6 +8,15 @@ function inside(root, file) {
   return rel && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
 }
 
+export function renderDelivery({ state, workflow, stepLogs }, source = 'studio') {
+  return {
+    ok: true, source, workflowId: workflow.id, skuLabel: state.skuLabel, time: new Date().toISOString(),
+    skuDir: state.skuDir, outDir: state.outDir, htmlPath: state.htmlPath, reportPath: state.reportPath,
+    template: { id: state.template?.id, name: state.template?.name },
+    logo: state.logo?.id, theme: state.theme, width: state.width, sliceReport: state.sliceReport, stepLogs,
+  };
+}
+
 // Keep local references only for the saved output root. Temporary exports are session-only.
 export function exportHistory(rootDir, kind) {
   const dir = path.join(rootDir, 'data'), file = path.join(dir, kind + '-history.json');
@@ -25,32 +34,47 @@ export function exportHistory(rootDir, kind) {
       item.sliceReport.every(s => typeof s?.file === 'string' && /^(?:slices|full)[\\/][^\\/:]+\.(?:png|jpe?g)$/i.test(s.file)
         && [s.width, s.height, s.sizeKb].every(v => Number.isFinite(Number(v))));
   }
-  function load() {
+  function load(refresh = false) {
     let root;
     try { root = requireOutputRoot({ rootDir }); } catch { root = ''; }
-    if (root === savedRoot) return entries;
-    savedRoot = root;
-    entries.length = 0;
+    if (root === savedRoot && !refresh) return entries;
+    if (root !== savedRoot) {
+      savedRoot = root;
+      entries.length = 0;
+    }
     try {
       if (root && fs.lstatSync(dir).isDirectory() && fs.lstatSync(file).isFile() && fs.statSync(file).size < 4194304) {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (data.root === root) entries.push(...data.entries.filter(valid).slice(0, limit));
+        if (data.root === root) {
+          // A separate MCP process may have exported since Studio opened.
+          // Keep the live session's temporary exports in memory only.
+          const known = new Set(entries.map(item => item.outDir));
+          for (const item of data.entries) {
+            if (!known.has(item?.outDir) && valid(item)) {
+              entries.push(item);
+              known.add(item.outDir);
+            }
+          }
+          entries.sort((a, b) => String(b.time).localeCompare(String(a.time)));
+          entries.splice(limit);
+        }
       }
     } catch { /* A missing or damaged recent list must not block startup. */ }
     return entries;
   }
   function add(entry) {
-    load();
+    load(kind === 'render');
     entries.unshift(entry);
     entries.length = Math.min(entries.length, limit);
     try {
-      if (!savedRoot || !valid(entry)) return;
+      if (!savedRoot || !valid(entry)) return false;
       if (!fs.existsSync(dir)) fs.mkdirSync(dir);
-      if (!fs.lstatSync(dir).isDirectory()) return;
+      if (!fs.lstatSync(dir).isDirectory()) return false;
       const tmp = file + '.' + randomUUID();
       fs.writeFileSync(tmp, JSON.stringify({ root: savedRoot, entries: entries.filter(valid) }), { flag: 'wx' });
       fs.renameSync(tmp, file);
-    } catch { /* The export already succeeded; retain the session list if history storage is unavailable. */ }
+      return true;
+    } catch { return false; /* The export still succeeded if history is unavailable. */ }
   }
   return { load, add };
 }
