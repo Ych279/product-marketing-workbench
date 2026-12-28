@@ -67,7 +67,8 @@ try {
   fs.writeFileSync(path.join(out,'workbench.ico'),makeIcon());
   run(path.join(windows,'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
     ['/nologo','/codepage:65001','/target:winexe','/platform:x64','/optimize+','/win32icon:workbench.ico','/out:工作台.exe',
-     ...['System.dll','System.Drawing.dll','System.Windows.Forms.dll',...components].map(n=>'/reference:'+n),
+     ...['System.dll','System.Drawing.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.Web.Extensions.dll',...components].map(n=>'/reference:'+n),
+     path.join(import.meta.dirname,'desktop','Stable.cs'),
      path.join(import.meta.dirname,'desktop','Workbench.cs')]);
   console.log('桌面窗口已编译',out);
 } catch (error) {

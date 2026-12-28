@@ -19,6 +19,7 @@ import { isAiConfigured } from '../ai.mjs';
 import { addLogo, deleteLogo, listLogos, logoLimit, readLogo, resolveLogo } from '../brand-logos.mjs';
 import { createUpdater } from '../update.mjs';
 import { assertPersonalPath, programRoot } from '../desktop-workspace.mjs';
+import { installedMcp } from '../desktop-entries.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
@@ -833,7 +834,7 @@ export function createStudioServer({
         const mcpServerPath = path.join(appRoot, 'core', 'mcp', 'server.mjs');
         const mcpConfig = {
           mcpServers: {
-            'product-marketing-workbench': {
+            'product-marketing-workbench': (desktop && installedMcp(rootDir, appRoot)) || {
               command: desktop ? process.execPath : 'node',
               ...(desktop ? { env: { PMW_DESKTOP_WORKSPACE: rootDir } } : {}),
               args: [mcpServerPath],

@@ -21,7 +21,7 @@ function feedback(id, text, tone = '') {
 
 export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desktop = false }) {
   $('updatePanel').insertAdjacentHTML('beforeend',
-    '<button id="btnUpdateTools" type="button" aria-haspopup="dialog">' + (desktop ? '网络诊断' : '网络诊断与本地更新') + '</button>');
+    '<button id="btnUpdateTools" type="button" aria-haspopup="dialog">' + (desktop ? '网络诊断与修复' : '网络诊断与本地更新') + '</button>');
   const dialog = document.createElement('dialog');
   dialog.id = 'updateTools';
   dialog.className = 'modal-card';
@@ -33,17 +33,25 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
     </header>
     <section>
       <h3>网络诊断</h3>
-      <p>测试 GitHub 版本接口和下载地址。连接设置仅用于本次启动的更新检查和下载。</p>
+      <p>测试 GitHub 版本接口${desktop ? '' : '和下载地址'}。连接设置仅用于工作台更新。</p>
       <div class="ut-row">
         <select id="updateProxy" class="input" aria-label="更新连接方式">
           <option value="direct">直接连接</option>
+          <option value="system">自动读取 Windows 本机代理端口</option>
           <option value="env">环境变量 HTTPS_PROXY / HTTP_PROXY</option>
           <option value="local">本机 HTTP 代理 · 127.0.0.1</option>
         </select>
         <input class="input" id="updatePort" type="number" placeholder="端口" aria-label="本机代理端口" min="1" max="65535" hidden>
         <button id="btnDiagnoseUpdate" class="btn btn--outline" type="button">应用并诊断</button>
       </div>
+      <p id="updateProxyHint" hidden></p>
+      <label class="ut-confirm"><input id="rememberUpdateConnection" type="checkbox">诊断成功后，在本机记住此工作空间的更新连接</label>
       <p id="updateDiagnosis" role="status" hidden></p>
+    </section>
+    <section>
+      <h3>离线升级与修复</h3>
+      <p><a id="downloadDesktopSetup" href="${releases}/latest/download/PMW-Setup-x64.exe" target="_blank" rel="noopener noreferrer">下载 Windows x64 完整安装包 ↗</a></p>
+      <p>可在联网电脑下载后复制到本机。保存工作，关闭工作台和 MCP 服务，再运行安装程序并选用原工作空间。请保留原资料目录。</p>
     </section>
     <section>
       <h3>本地 ZIP 更新</h3>
@@ -63,14 +71,12 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
         <p id="updateLocalResult" role="status" hidden></p>
       </div>
     </section>`;
-  if (desktop) {
-    dialog.querySelector('section:last-child').hidden = true;
-    dialog.querySelector('section p').textContent = '测试 GitHub 正式版查询。连接设置仅用于本次启动的更新检查和下载，不影响 AI、发文或系统代理。';
-  }
+  if (desktop) dialog.querySelector('section:last-child').hidden = true;
   document.body.append(dialog);
   const post = (action, body) => api('/api/update/' + action, { method: 'POST', body: JSON.stringify(body) });
   const port = $('updatePort');
   const proxy = $('updateProxy');
+  const remember = $('rememberUpdateConnection');
   const zip = $('updateZip');
   const digest = $('updateDigest');
   const confirm = $('confirmUpdateSource');
@@ -83,23 +89,29 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
   }
   function pending(value) {
     busy = value;
-    for (const el of [proxy, port, zip, diagnose, digest, confirm]) el.disabled = busy;
+    for (const el of [proxy, port, remember, zip, diagnose, digest, confirm]) el.disabled = busy;
     ready();
   }
   $('btnCloseUpdateTools').onclick = () => dialog.close();
   $('btnUpdateTools').onclick = async () => {
     try {
-      const { mode, connection } = await api('/api/update/status');
+      const { mode, connection, rememberConnection } = await api('/api/update/status');
       $('updateLocal').hidden = mode !== 'zip';
       $('updateGitHint').hidden = mode !== 'git';
       proxy.value = connection.proxy;
-      port.hidden = proxy.value !== 'local';
+      remember.checked = rememberConnection;
       port.value = connection.port || '';
+      proxy.onchange();
       if (!dialog.open) dialog.showModal();
     } catch (err) { showToast(err.message, 'err'); }
   };
   proxy.onchange = () => {
     port.hidden = proxy.value !== 'local';
+    feedback('updateProxyHint', ({
+      system: '每次更新读取 Windows 手动代理中的本机 HTTP 端口，不执行自动配置脚本。',
+      local: '请输入代理软件的 HTTP 或混合端口。',
+      env: '仅使用环境变量中的代理地址，不发送登录信息。',
+    })[proxy.value] || '');
     feedback('updateDiagnosis', '');
   };
   port.oninput = () => feedback('updateDiagnosis', '');
@@ -107,7 +119,7 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
     pending(true);
     feedback('updateDiagnosis', desktop ? '正在测试版本接口…' : '正在测试版本接口和下载地址…');
     try {
-      const result = await post('diagnose', { proxy: proxy.value, port: port.valueAsNumber });
+      const result = await post('diagnose', { proxy: proxy.value, port: port.valueAsNumber, remember: remember.checked });
       const error = result.state === 'error';
       feedback('updateDiagnosis', error ? result.message :
         (desktop ? 'GitHub 版本接口已连通。' : 'GitHub 版本接口和下载地址已连通。') + result.message, error ? 'error' : 'ok');

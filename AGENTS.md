@@ -6,6 +6,21 @@
 
 ---
 
+## v3.5.0 Windows 安装、维护与个人资料迁移
+
+- 对外主入口固定为 [PMW-Setup-x64.exe](https://github.com/Ych279/product-marketing-workbench/releases/latest/download/PMW-Setup-x64.exe)。同一安装程序可脱机安装、升级、修复、导入导出资料及卸载。Windows 10/11 x64 需 .NET Framework 4.8。安装器内嵌桌面 ZIP 和微软签名的 WebView2 x64 Evergreen 独立安装程序，运行时缺失时先询问。不要宣称工作台或安装器本身已做代码签名。
+- `scripts/desktop/Setup.cs` 检查内嵌资源并调用可信程序目录的 `core/setup.mjs`。安装、维护和迁移前先退出工作台并停止工作台 MCP。`core/desktop-entries.mjs` 将程序和固定入口放在当前账户 `%LOCALAPPDATA%\ProductMarketingWorkbench\apps` 下，按工作空间隔离。`core/desktop-update.mjs` 等新桌面窗口就绪才更新 `current.json`，失败时撤回入口与快捷方式切换。卸载仅清理本安装器管理且能核对的程序文件和快捷方式，保留工作空间和其他文件。
+- `scripts/desktop/Stable.cs` 处理 `Launcher.exe` 和 `MCP.exe`。固定入口只从安装位置读取当前版本。桌面快捷方式检查关键文件并在用户确认后用同版本 `repair.zip` 恢复。MCP 不弹窗修复。禁止从工作空间选择可执行文件、动态加载脚本或指定修复来源。v3.4 或更早版本请运行一次完整安装程序选回原工作空间，再用「外部 AI（MCP）」中的配置替换旧连接。固定入口绑定同一电脑、账户和工作空间，以后原地升级只需停止并重启 MCP。更换电脑或工作空间需重新接入。手动解压版可能仍引用版本目录。
+- `core/update-network.mjs` 只为更新请求配置连接。自动识别仅支持 Windows 静态本机 HTTP 代理，不执行 PAC。诊断成功且用户勾选后，`core/update.mjs` 在本机按工作空间保存连接方式和手填本机端口，不保存代理地址或凭据。禁止关闭 TLS 校验。
+- `core/workspace-transfer.mjs` 从安装器执行导出和导入。先通过 `requireOutputRoot()` 校验用户选择的目的目录，只向新建文件夹写入。迁移清单按文件核对摘要，拒绝链接和越界路径，禁止从备份执行代码或 SQL。保留模板、版式、Logo、产品、工作空间内常见文档和知识库记录，导入后知识库原件按摘要匹配，重新核对公开权限。迁移资料未加密，不得外发。独立目录、旧输出路径、模型配置、成品与发布队列不随迁移。测试用虚构资料，运行 `node scripts/test-workspace-transfer.mjs`。
+
+### v3.5.0 起的正式发布顺序
+
+1. 按本文件末尾清单检查、测试、目检样图，运行 `npm.cmd run verify`。审查变更与隐私边界，提交后从同一个 HEAD 在全新指定目录构建。先运行 `node scripts/package-release.mjs --out-root "<发布目录>"`、`node scripts/build-desktop.mjs --out-root "<发布目录>"` 与 `node scripts/package-desktop.mjs --out-root "<发布目录>" --shell-dir "<发布目录>\desktop-build"`。
+2. 准备经审核的微软 WebView2 Evergreen x64 独立安装程序。运行 `node scripts/package-setup.mjs --out-root "<同一发布目录>" --webview "<微软安装程序>"`。构建检查固定摘要和微软 Authenticode 签名，使用同目录桌面 ZIP。更新微软组件时须先核对来源、签名和摘要。
+3. 桌面相关测试串行执行。保留下文的桌面窗口、v2.7 迁移及快捷方式验收。另运行 `node scripts/test-stable.mjs --out-root "<隔离目录>" --zip "<桌面 ZIP>"` 和 `node scripts/test-setup.mjs --out-root "<隔离目录>" --setup "<安装 EXE>"`，目检安装器和桌面截图。覆盖新装、同版修复、缺失 DLL、固定 MCP、迁移、切换失败与卸载保留资料。隔离测试不替代第二台电脑实测。
+4. 推送前运行 `node core/doctor.mjs`。先上传 GitHub 发布草稿，核对 `PMW-Setup-x64.exe`、`product-marketing-workbench-版本-windows.zip`、`product-marketing-workbench-版本-desktop-win-x64.zip` 三个资产的名称、大小与 SHA-256，再设为最新正式版。核对固定下载入口。严禁随发布上传缓存、修复包、测试目录、个人备份和资料。
+
 ## v3.4.0 AI 功能与出图目录
 
 - 左栏「外部 AI（MCP）」用于连接外部客户端。客户端管理自己的账号和模型，MCP 工具不调用内置模型。手动复制提示词给网页 AI、再粘回结果的操作不涉及 MCP。
@@ -46,10 +61,10 @@
 
 ## v3.2.0 Windows 桌面版与兼容更新
 
-- 同一 GitHub 正式版须同时提供 `product-marketing-workbench-版本-windows.zip` 与 `product-marketing-workbench-版本-desktop-win-x64.zip`，先核对两个资产再设为最新正式版。兼容包遵守 v2 的 32 MiB 限额，严禁把桌面包改名冒充兼容包。
+- 继续保留 `product-marketing-workbench-版本-windows.zip` 与 `product-marketing-workbench-版本-desktop-win-x64.zip` 两种资产。v3.5 起同一正式版还须提供以上完整安装程序。兼容包遵守 v2 的 32 MiB 限额，严禁把桌面包改名冒充兼容包。
 - 旧 ZIP 更新器调用新版自检时，`core/desktop-bridge.mjs` 只接受匹配父进程、时间、版本、文件清单的旧版更新事务，必须等安装成功且解锁后才可启动桌面迁移。普通自检不触发。使用旧更新器的隔离测试要设置 `PMW_NO_DESKTOP_HANDOFF=1`，避免触碰真实桌面。
 - `core/desktop-payload.mjs`、`core/desktop-update.mjs`、`core/desktop-shortcuts.mjs` 分别负责下载解压、分版本安装和快捷方式接力。桌面升级只在用户确认后执行。程序与工作空间分开，应用不从工作空间读取可执行入口。保留浏览器备用 BAT。
-- 运行完整 verify 后，从已审核的同一 HEAD 使用全新指定目录构建两种正式包。另运行 `node scripts/test-desktop-transition.mjs --out-root "<验收目录>" --old "<原版 v2.7.0 Windows ZIP>" --bridge "<新版 Windows ZIP>" --zip "<新版桌面 ZIP>"`、`node scripts/test-desktop-shortcuts.mjs --out-root "<验收目录>"` 和下方桌面实机测试。桌面窗口测试串行执行。
+- 运行完整 verify 后，从已审核的同一 HEAD 使用全新指定目录构建。另运行 `node scripts/test-desktop-transition.mjs --out-root "<验收目录>" --old "<原版 v2.7.0 Windows ZIP>" --bridge "<新版 Windows ZIP>" --zip "<新版桌面 ZIP>"`、`node scripts/test-desktop-shortcuts.mjs --out-root "<验收目录>"` 和下方桌面实机测试。桌面窗口测试串行执行。
 
 ## v3.1.0 工作助手与业务记忆（已随 v3.2 发布）
 
@@ -258,4 +273,4 @@ npm.cmd run test:daily
 2. 任何写入输出文件的步骤必须调用 `core/config.mjs -> requireOutputRoot()`，不得绕过「未选择路径则不工作」的红线。
 3. 新增工作流只需在 `workflows/<id>/` 新增 `workflow.yaml` + `steps.mjs` 并在 `workflows/registry.json` 注册；新增彩页模板只需在 `workflows/pdp-generator/templates/` 新增目录并登记进 `templates/registry.json`。
 4. 修改任何代码、模板或样式后，必跑 `node scripts/test-workflow.mjs` 和 `node core/doctor.mjs`，并实跑生成样例图片且人工看图验收。
-5. 发布 Windows 版前运行 `npm.cmd run verify`。提交后用 `node scripts/package-release.mjs --out-root "<指定的发布目录>"` 从已审核的 HEAD 打包并验证，保留内置 `.release-files.json`。发布资产名使用 `product-marketing-workbench-版本号-windows.zip`。严禁上传 `.workbench-updates/` 备份。
+5. 发布 Windows 版前运行 `npm.cmd run verify`。按上文「v3.5.0 起的正式发布顺序」从已审核的同一 HEAD 打包、验收并核对三项发布资产。兼容 ZIP 保留内置 `.release-files.json`。严禁上传 `.workbench-updates/` 备份。

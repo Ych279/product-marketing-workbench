@@ -10,6 +10,7 @@ import { installedVersion, localPath, sha256 } from '../core/update-package.mjs'
 const source = path.resolve(import.meta.dirname, '..');
 const shellFiles = ['工作台.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'];
 const extra = ['core/desktop.mjs', 'core/desktop-workspace.mjs', 'core/desktop-update.mjs',
+  'core/setup.mjs', 'core/workspace-transfer.mjs', 'core/desktop-entries.mjs',
   'workflows/pdp-generator/sheet-media.mjs','workflows/pdp-generator/sheet-products.mjs',
   'core/studio/sheet-import.mjs','core/studio/sheet-copy.mjs','core/studio/public/sheet-fill.js','core/studio/public/sheet-fill.css',
   'core/desktop-payload.mjs','core/desktop-bridge.mjs','core/desktop-shortcuts.mjs',

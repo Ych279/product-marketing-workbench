@@ -74,7 +74,7 @@ function link({ workspace, executable, backupDir, desktopDir, previousExe, short
   const folder = safePath(desktopDir ?? desktopFolder(), true);
   const bat = path.join(root, '工作台.bat');
   const target = safePath(desktop ? executable : bat, false);
-  if (desktop && path.basename(target).toLowerCase() !== '工作台.exe') throw new Error('请核对桌面版程序文件。');
+  if (desktop && !['工作台.exe','launcher.exe'].includes(path.basename(target).toLowerCase())) throw new Error('请核对桌面版程序文件。');
   const args = desktop ? '--workspace "' + root.replace(/\\$/, '\\\\') + '"' : '';
   if (!shortcutName || /[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(shortcutName) ||
       /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(shortcutName)) throw new Error('快捷方式名称无效。');
@@ -138,3 +138,21 @@ function link({ workspace, executable, backupDir, desktopDir, previousExe, short
 
 export function linkDesktop(options) { return link(options, true); }
 export function linkLauncher(options) { return link(options, false); }
+
+// Only remove our own unchanged shortcuts, never arbitrary .lnk files.
+export function unlinkDesktop({ workspace, executable, desktopDir }) {
+  const folder = safePath(desktopDir ?? desktopFolder(),true);
+  const files = fs.readdirSync(folder).filter(n=>/^产品营销工作台(?:（桌面版(?: \d+)?）)?\.lnk$/i.test(n))
+    .map(name=>path.join(folder,name)).filter(file=>linkBytes(file));
+  if (!files.length) return;
+  const saved = files.map(linkBytes);
+  const data = JSON.parse(shell(
+    '$matchesFound=@(); foreach($file in $request.files){ try { $link=$shell.CreateShortcut($file); ' +
+    'if($link.TargetPath -eq $request.target -and $link.Arguments -eq $request.args){$matchesFound+=$file} } catch {} }; ' +
+    '@{ list=$matchesFound } | ConvertTo-Json -Compress',
+    {files,target:executable,args:'--workspace "' + workspace + '"'}));
+  for (const file of data.list) {
+    const i = files.indexOf(file);
+    if (i >= 0 && linkBytes(file)?.equals(saved[i])) fs.unlinkSync(file);
+  }
+}

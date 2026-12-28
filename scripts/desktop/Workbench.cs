@@ -12,7 +12,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("产品营销工作台")]
 [assembly: System.Reflection.AssemblyProduct("产品营销工作台")]
-[assembly: System.Reflection.AssemblyVersion("3.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.5.0.0")]
 
 internal static class Desktop {
     public static readonly string Install = AppDomain.CurrentDomain.BaseDirectory;
@@ -28,6 +28,11 @@ internal static class Desktop {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread]
     static int Main(string[] args) {
+        // Installed shortcuts and MCP clients use copies of this EXE in the
+        // workspace's program selector folder. Neither copy needs WebView2.
+        var name = Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        if (name.Equals("MCP.exe", StringComparison.OrdinalIgnoreCase)) return Stable.Run(args, true);
+        if (name.Equals("Launcher.exe", StringComparison.OrdinalIgnoreCase)) return Stable.Run(args, false);
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -61,6 +66,7 @@ internal static class Desktop {
                 return 3;
             }
             try {
+                Stable.CheckDesktop(Install);
                 Directory.CreateDirectory(Profile);
                 bool switchWorkspace = !Testing && !HandingOff && (Control.ModifierKeys & Keys.Shift) != 0;
                 if (workspace != null && !switchWorkspace) {
@@ -76,10 +82,23 @@ internal static class Desktop {
                         if (workspace == null) return 0;
                     }
                 }
-                using (var form = new StudioWindow(workspace)) Application.Run(form);
+                OpenWindow(workspace);
             } catch (Exception ex) { Error(ex.Message); }
             return Result;
         }
+    }
+
+    // Keep the WebView-dependent form out of the bootstrap JIT method so a
+    // missing assembly is reported before the CLR tries to resolve the type.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void OpenWindow(string workspace) {
+        using (var form = new StudioWindow(workspace)) Application.Run(form);
+    }
+
+    public static void ConfigureNode(ProcessStartInfo start, string workspace) {
+        foreach (var name in new string[] {"NODE_OPTIONS","NODE_PATH","NODE_REPL_EXTERNAL_MODULE","NODE_INSPECT_RESUME_ON_START","NODE_EXTRA_CA_CERTS","ELECTRON_RUN_AS_NODE"})
+            start.EnvironmentVariables.Remove(name);
+        start.EnvironmentVariables["PMW_DESKTOP_WORKSPACE"] = workspace;
     }
 
     public static void Error(string message) {
@@ -208,9 +227,7 @@ internal sealed class StudioWindow : Form {
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var name in new string[] {"NODE_OPTIONS","NODE_PATH","NODE_REPL_EXTERNAL_MODULE","NODE_INSPECT_RESUME_ON_START","NODE_EXTRA_CA_CERTS","ELECTRON_RUN_AS_NODE"})
-            start.EnvironmentVariables.Remove(name);
-        start.EnvironmentVariables["PMW_DESKTOP_WORKSPACE"] = workspace;
+        Desktop.ConfigureNode(start, workspace);
         node.StartInfo = start;
         node.OutputDataReceived += (s,e) => {
             string line = e.Data;

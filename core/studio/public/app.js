@@ -1843,6 +1843,10 @@ async function loadState(preservePreview = false) {
   renderWorkflowEditor();
   renderModelSettings();
   $('mcpConfigTextarea').value = JSON.stringify(state.mcpConfig, null, 2);
+  $('mcpEntryNote').textContent = !state.desktop ? '浏览器版移动目录后需重新复制配置。' :
+    state.mcpConfig?.mcpServers?.['product-marketing-workbench']?.command?.endsWith('MCP.exe')
+      ? '已使用固定入口。第一次请替换旧配置。以后同机同工作空间升级，只需重启 MCP 服务。'
+      : '当前配置指向本版程序。运行正式安装程序后，复制一次固定入口配置即可沿用。';
   if (!preservePreview) refreshPreview({ switchToPreview: !editedFields.size });
   if (pendingView) { switchMainView(pendingView); pendingView = ''; }
   assistant.refresh();

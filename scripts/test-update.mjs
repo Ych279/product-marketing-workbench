@@ -351,3 +351,48 @@ test('手动诊断区分版本和下载链路，已知官方摘要优先于本�
   assert.notEqual(calls.at(-1)[1], 'ProxyAgent');
   assert.ok(!fs.existsSync(file(rootDir, '.workbench-updates')));
 });
+
+test('只记住主动勾选且诊断成功的连接，按本机和工作空间隔离，桌面与浏览器共享', async t => {
+  const rootDir = fixture(t);
+  const workspace = fixture(t);
+  const profile = fixture(t);
+  const folder = file(profile, 'ProductMarketingWorkbench/network');
+  const local = { proxy: 'local', port: 7890 };
+  const direct = { proxy: 'direct' };
+  const data = { tag_name: 'v3.5.0', draft: false, prerelease: false, assets: [
+    { name: 'product-marketing-workbench-3.5.0-desktop-win-x64.zip', state: 'uploaded' },
+    { name: 'product-marketing-workbench-3.5.0-windows.zip', state: 'uploaded', size: 3,
+      digest: 'sha256:' + sha256('abc'), browser_download_url:
+        'https://github.com/Ych279/product-marketing-workbench/releases/download/v3.5.0/product-marketing-workbench-3.5.0-windows.zip' },
+  ] };
+  let fail = false;
+  const fetchImpl = async (url, options) => {
+    if (options.headers.Range) return new Response('a', { status: 206 });
+    if (fail) throw Object.assign(new Error('private'), { code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' });
+    return Response.json(data);
+  };
+  const desktop = () => createUpdater(rootDir, { desktop: true, profile, workspace, fetchImpl });
+  const browser = () => createUpdater(workspace, { profile, fetchImpl });
+  const result = await desktop().tools('diagnose', { ...local, remember: true, login: 'private' });
+  assert.equal(result.rememberConnection, true);
+  assert.deepEqual(browser().status().connection, local);
+  assert.equal(fs.readdirSync(folder).length, 1);
+  const saved = file(folder, fs.readdirSync(folder)[0]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(saved, 'utf8')), local);
+  assert.deepEqual(createUpdater(rootDir, { profile }).status().connection, direct);
+  assert.deepEqual(createUpdater(workspace, { profile: fixture(t) }).status().connection, direct);
+  fail = true;
+  const failure = await browser().tools('diagnose', { ...direct, remember: true });
+  assert.match(failure.message, /证书链/);
+  assert.equal(failure.state, 'error');
+  assert.deepEqual(desktop().status().connection, local);
+  fail = false;
+  const cleared = await browser().tools('diagnose', { ...direct, remember: false });
+  assert.equal(cleared.rememberConnection, false);
+  assert.deepEqual(desktop().status().connection, direct);
+  assert.equal(fs.existsSync(saved), false);
+  fs.writeFileSync(saved, '{"proxy":"http://private"}');
+  assert.deepEqual(desktop().status().connection, direct);
+  const readonly = createUpdater(workspace, { profile: '', fetchImpl });
+  assert.match((await readonly.tools('diagnose', { ...local, remember: true })).message, /仅本次生效/);
+});

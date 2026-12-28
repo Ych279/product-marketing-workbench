@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { test } from 'node:test';
 import { compareVersions, downloadRelease, getLatestRelease, probeDownload } from '../core/update-source.mjs';
-import { updateConnection } from '../core/update-network.mjs';
+import { updateConnection, windowsProxyPort } from '../core/update-network.mjs';
 
 const repo = 'Ych279/product-marketing-workbench';
 const api = 'https://api.github.com/repos/' + repo + '/releases/latest';
@@ -99,8 +99,10 @@ test('区分 DNS、拒绝连接、超时、证书与流中断，嵌套异常不�
   for (const [code, expected] of [
     ['ENOTFOUND', /DNS/], ['EAI_AGAIN', /DNS/], ['ECONNREFUSED', /拒绝/], ['ENETUNREACH', /不可达/],
     ['UND_ERR_CONNECT_TIMEOUT', /超时/], ['UND_ERR_BODY_TIMEOUT', /超时/], ['ETIMEDOUT', /超时/],
-    ['SELF_SIGNED_CERT_IN_CHAIN', /证书/], ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', /证书/],
-    ['ERR_TLS_CERT_ALTNAME_INVALID', /证书/], ['ECONNRESET', /中断/], ['UND_ERR_SOCKET', /中断/],
+    ['SELF_SIGNED_CERT_IN_CHAIN', /自签名证书/], ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', /证书链/],
+    ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', /证书链/], ['CERT_HAS_EXPIRED', /有效期/],
+    ['CERT_NOT_YET_VALID', /有效期/], ['ERR_SSL_WRONG_VERSION_NUMBER', /混合端口/],
+    ['ERR_TLS_CERT_ALTNAME_INVALID', /域名不匹配/], ['ECONNRESET', /中断/], ['UND_ERR_SOCKET', /中断/],
   ]) {
     const cause = Object.assign(new Error('private'), { code });
     const error = new TypeError('private', { cause: new AggregateError([cause], 'private') });
@@ -110,6 +112,18 @@ test('区分 DNS、拒绝连接、超时、证书与流中断，嵌套异常不�
   await assert.rejects(download(async () => new Response(new ReadableStream({
     pull(controller) { controller.error(Object.assign(new Error('private'), { code: 'EPIPE' })); },
   }))), /下载中断/);
+});
+
+test('Windows 代理仅读取 HTTPS 目标的本机 HTTP 端口，排除 PAC、远程地址和身份信息', () => {
+  assert.deepEqual(updateConnection({ proxy: 'system', port: 6666, extra: 'private' }), { proxy: 'system' });
+  assert.equal(windowsProxyPort('127.0.0.1:9090'), 9090);
+  assert.equal(windowsProxyPort('http=127.0.0.1:5555;HTTPS=localhost:1081;'), 1081);
+  assert.equal(windowsProxyPort('https=http://127.0.0.1:7890/'), 7890);
+  for (const value of ['', 'https://127.0.0.1:7890', 'http=127.0.0.1:7890',
+    'https=remote:8080;http=localhost:7891', 'localhost.private:7890', 'https=127.0.0.1:7890/proxy.pac',
+    'http://private@localhost:7890', '127.0.0.1:0', 'localhost:65536', 'https=localhost:8080;https=localhost:5050']) {
+    assert.throws(() => windowsProxyPort(value), e => e.message.includes('代理') && !e.message.includes('private'));
+  }
 });
 
 test('下载链路诊断只请求一个字节，遇到越界跳转立即停止', async () => {
@@ -164,8 +178,9 @@ test('本机代理实收 CONNECT，认证失败给出提示，禁止关闭 TLS �
   const proxy = http.createServer();
   t.after(() => proxy.close());
   let requests = 0;
-  proxy.on('connect', (_req, socket) => {
+  proxy.on('connect', (req, socket) => {
     requests++;
+    assert.equal(req.headers['proxy-authorization'], undefined);
     socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n');
   });
   proxy.listen(0, '127.0.0.1');
@@ -176,6 +191,14 @@ test('本机代理实收 CONNECT，认证失败给出提示，禁止关闭 TLS �
     fetchImpl: (_address, opts) => fetch('https://127.0.0.1:' + port, opts),
   };
   await assert.rejects(getLatestRelease(options), /代理要求身份验证/);
+  const old = process.env.HTTPS_PROXY;
+  try {
+    process.env.HTTPS_PROXY = 'http://private:password@127.0.0.1:' + port;
+    await assert.rejects(getLatestRelease({ ...options, connection: { proxy: 'env' } }), /代理要求身份验证/);
+  } finally {
+    if (old === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = old;
+  }
   const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   try {
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
@@ -184,5 +207,5 @@ test('本机代理实收 CONNECT，认证失败给出提示，禁止关闭 TLS �
     if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
     else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
   }
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
 });

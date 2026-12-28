@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { pickFolderDialog } from './select-folder.mjs';
 import { getLatestRelease, downloadRelease, probeDownload, compareVersions, packageInfo } from './update-source.mjs';
 import { updateConnection } from './update-network.mjs';
 import { localPreviews } from './update-local.mjs';
 import { readReleaseArchive } from './update-archive.mjs';
-import { installedVersion, readLocalPackage } from './update-package.mjs';
+import { installedVersion, localPath, readLocalPackage, sha256 } from './update-package.mjs';
 import { installPackage, updatePending } from './update-install.mjs';
 import { prepareDesktop, restartAfterClose } from './desktop-update.mjs';
 
@@ -22,15 +23,52 @@ async function installRelease(rootDir, currentVersion, release, progress, option
   return installPackage({ rootDir, currentVersion, files, version: release.version, progress });
 }
 
+// Keep network preferences outside transferable workspaces. Only a mode and
+// (for manual loopback) a port can survive a restart. Resolve the system or
+// environment setting again on every request.
+function connectionPreferences(workspace, profile) {
+  function filename() {
+    if (!profile || !path.isAbsolute(profile)) throw new Error('当前账户配置目录不可用。');
+    const id = sha256(fs.realpathSync(workspace).toLowerCase()).slice(0, 24);
+    return localPath(fs.realpathSync(profile), 'ProductMarketingWorkbench/network/' + id + '.json');
+  }
+  let saved;
+  try {
+    const target = filename();
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.nlink === 1 && stat.size < 256) {
+      saved = updateConnection(JSON.parse(fs.readFileSync(target, 'utf8')));
+    }
+  } catch {} // Missing, unreadable or malformed settings must not block startup.
+  return {
+    get saved() { return saved; },
+    set(choice) {
+      if (!choice && !saved) return;
+      const target = filename();
+      if (choice) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const temp = target + '.' + randomUUID();
+        fs.writeFileSync(temp, JSON.stringify(updateConnection(choice)), { flag: 'wx' });
+        try { fs.renameSync(temp, target); }
+        finally { fs.rmSync(temp, { force: true }); }
+      } else {
+        fs.rmSync(target, { force: true });
+      }
+      saved = choice;
+    },
+  };
+}
+
 // Online installs are pinned to the server's GitHub metadata. Local installs
 // require a separate, confirmed digest for the already inspected in-memory ZIP.
 export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, onDesktopRestart,
-  stageDesktop = prepareDesktop, startWorker = restartAfterClose } = {}) {
+  stageDesktop = prepareDesktop, startWorker = restartAfterClose, profile = process.env.LOCALAPPDATA } = {}) {
   const currentVersion = installedVersion(rootDir);
   const mode = desktop ? 'desktop' : fs.existsSync(path.join(rootDir, '.git')) ? 'git' : 'zip';
   const officialHashes = new Map();
   const previews = localPreviews(currentVersion, officialHashes);
-  let connection = updateConnection();
+  const preferences = connectionPreferences(workspace || rootDir, profile);
+  let connection = preferences.saved || updateConnection();
   let release;
   let staged;
   let switched = false;
@@ -38,7 +76,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
   let state = updatePending(rootDir) ? 'error' : 'idle';
   let message = state === 'idle' ? '' : '检测到更新锁，请等待更新完成。异常中断请参阅 README 中的恢复说明。';
   const status = () => ({
-    currentVersion, mode, state, message, connection: { ...connection },
+    currentVersion, mode, state, message, connection: { ...connection }, rememberConnection: Boolean(preferences.saved),
     ...(desktop && { restartReady: Boolean(staged) && !restarting }),
     ...(switched && { switched:true }),
     latestVersion: release?.version || '', releaseUrl: release?.releaseUrl || '',
@@ -48,7 +86,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
     state = 'error';
     message = friendlyError(err);
   }
-  async function refresh(diagnose = false) {
+  async function refresh(diagnose = false, remember) {
     release = undefined;
     state = 'checking';
     message = '正在检查 GitHub 正式版…';
@@ -72,6 +110,14 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
       message = state === 'current'
         ? desktop && compareVersions(release.version, currentVersion) < 0 ? '当前为本机预览版，GitHub 正式版为 v' + release.version + '。' : '已是最新版本。'
         : '发现新版 v' + release.version;
+      if (diagnose && typeof remember === 'boolean') {
+        try {
+          preferences.set(remember ? connection : undefined);
+          message += remember ? ' 已记住更新连接。' : ' 下次启动将使用直连。';
+        } catch {
+          message += ' 本机连接偏好保存失败，仅本次生效。';
+        }
+      }
     } catch (err) {
       failed(err);
       if (diagnose) message = (release ? '版本接口已连通，下载地址检查失败。' : '版本接口检查失败。') + message;
@@ -121,7 +167,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('更新参数无效。');
       if (action === 'diagnose') {
         connection = updateConnection(body);
-        return refresh(true);
+        return refresh(true, body.remember);
       }
       if (action === 'open-desktop') {
         if (process.platform !== 'win32' || body.confirmed !== true || body.version !== currentVersion ||
@@ -181,20 +227,21 @@ async function main() {
   if (fs.existsSync(path.join(rootDir, '.git'))) throw new Error('Git 克隆版请在原目录运行一键更新工作台.bat。');
   if (offline && fs.realpathSync(source) === rootDir) throw new Error('选中了新版目录，请改选原来的旧版目录。');
   const currentVersion = installedVersion(rootDir);
-  const release = offline ? { version: installedVersion(source) } : await getLatestRelease();
+  const options = { connection: connectionPreferences(rootDir, process.env.LOCALAPPDATA).saved, progress: console.log };
+  const release = offline ? { version: installedVersion(source) } : await getLatestRelease(options);
   if (compareVersions(release.version, currentVersion) <= 0) {
     console.log('当前版本无需更新。');
     const { openDesktop } = await import('./desktop-bridge.mjs');
-    return openDesktop(rootDir,{ progress:console.log });
+    return openDesktop(rootDir, options);
   }
   console.log('将原目录从 v' + currentVersion + ' 更新到 v' + release.version + '\n' + rootDir);
   const result = offline
     ? await installPackage({ rootDir, currentVersion, files: readLocalPackage(source), version: release.version, progress: console.log })
-    : await installRelease(rootDir, currentVersion, release, console.log);
+    : await installRelease(rootDir, currentVersion, release, console.log, options);
   console.log('备份目录 ' + result.backup);
   console.log('升级成功。正在切换到桌面版。');
   const { openDesktop } = await import('./desktop-bridge.mjs');
-  await openDesktop(rootDir,{ progress:console.log });
+  await openDesktop(rootDir, options);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {

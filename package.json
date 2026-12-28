@@ -1,6 +1,6 @@
 {
   "name": "product-marketing-workbench",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
@@ -27,7 +27,7 @@
     "test:daily": "node scripts/test-daily-editorial.mjs && node scripts/test-daily-zhihu.mjs && node scripts/test-daily-queue.mjs && node scripts/test-daily-ui.mjs",
     "test:table": "node scripts/test-table-io.mjs && node scripts/test-product-table.mjs && node scripts/test-table-kb.mjs && node scripts/test-table-ui.mjs",
     "test:kb": "node scripts/test-kb-extract.mjs && node scripts/test-kb-ai.mjs && node scripts/test-kb.mjs && node scripts/test-product-extract.mjs && node scripts/test-incremental.mjs && node scripts/test-organizer.mjs",
-    "test:desktop": "node scripts/test-desktop-workspace.mjs && node scripts/test-package-desktop.mjs && node scripts/test-desktop-session.mjs && node scripts/test-desktop-payload.mjs && node scripts/test-desktop-update.mjs",
+    "test:desktop": "node scripts/test-desktop-workspace.mjs && node scripts/test-package-desktop.mjs && node scripts/test-desktop-session.mjs && node scripts/test-desktop-payload.mjs && node scripts/test-desktop-update.mjs && node scripts/test-workspace-transfer.mjs",
     "test:assistant": "node scripts/test-assistant.mjs && node scripts/test-assistant-ui.mjs",
     "test:sheet": "node scripts/test-sheet-media.mjs && node scripts/test-sheet-products.mjs && node scripts/test-sheet-copy.mjs && node scripts/test-sheet-api.mjs && node scripts/test-sheet-fill.mjs",
     "test:brand": "node scripts/test-brand.mjs",
