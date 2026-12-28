@@ -35,7 +35,7 @@ function normal(text) {
 // A published document can still include a private contact or a price column.
 // Filter the entire part before clipping its excerpt. Keep ordinary style rules
 // such as "不提价格" without allowing a price or customer record after them.
-function privateText(text, config, instruction = false) {
+export function privateText(text, config, instruction = false) {
   if (['text', 'vision'].some(type => {
     const key = config.ai?.[type]?.apiKey?.trim();
     return key?.length >= 6 && text.includes(key);

@@ -1,4 +1,5 @@
 import { initAssistant } from './assistant.js';
+import { initSheetFill } from './sheet-fill.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -938,7 +939,7 @@ function renderEditorTables() {
         const details = [];
         if (ms.missing.length) details.push(`缺失文件: ${ms.missing.join('、')}`);
         if (ms.emptyCount) details.push(`${ms.emptyCount} 行未填写文件名`);
-        matchHtml = `<div class="table-match-line table-match-line--warn">⚠️ 「产品图」列匹配 ${ms.matched}/${ms.total}（${escapeText(details.join('；'))}）</div>`;
+        matchHtml = `<div class="table-match-line table-match-line--warn">「产品图」列按文件名匹配 ${ms.matched}/${ms.total}${isXlsx ? ' · 图片嵌在 Excel 里时，请点「智能填入」提取。' : '（'+escapeText(details.join('；'))+'）'}</div>`;
       }
     }
 
@@ -993,6 +994,14 @@ function renderEditorTables() {
       ${previewTableHtml}
     `;
 
+    if (isXlsx) {
+      const button = document.createElement('button');
+      button.type='button';
+      button.className='btn btn--xs btn--primary';
+      button.textContent='智能填入';
+      button.onclick=()=>sheetFill.open({file:baseTable.relPath,sheet:t.sheetName});
+      card.querySelector('.card-head-btns').prepend(button);
+    }
     card.querySelectorAll('[data-sheet]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const sheet = btn.dataset.sheet;
@@ -1583,7 +1592,7 @@ function switchSubtab(name) {
   });
   $('zoomControls').hidden = name !== 'preview';
   if (name === 'preview') requestAnimationFrame(applyPreviewZoom);
-  if (name === 'editor') loadProductEditorData();
+  if (name === 'editor') return loadProductEditorData();
 }
 
 async function loadState(preservePreview = false) {
@@ -1842,6 +1851,7 @@ function bindEvents() {
   $('btnOpenEditor').addEventListener('click', () => {
     switchSubtab('editor');
   });
+  $('openSheetFill').onclick = $('editorSheetFill').onclick = () => sheetFill.open();
 
   $('btnEditorNewSku').addEventListener('click', () => {
     appState.newSkuOpenEditor = true;
@@ -2418,6 +2428,89 @@ function applyAssistantPreference(item) {
   }
   throw new Error('请在对应页面使用这条偏好。');
 }
+
+// Excel supplies a draft. Go through the existing editor's save, validation
+// and preview paths, including its concurrent revision and unsaved-work checks.
+function fillSheetDraft(form, ai, replace) {
+  const {meta,hero,specSheet,notices} = form;
+  const copy = {...hero,...ai};
+  const filled = [];
+  function set(el,value,force = false) {
+    if (!el || !force && (!value || !replace && el.value.trim()) || el.value===value) return;
+    if (el.tagName==='SELECT' && ![...el.options].some(o=>o.value===value)) {
+      throw Error('已导入的文件未出现在列表，请刷新产品后核对。');
+    }
+    el.value = value;
+    editedFields.add(el);
+    filled.push(el);
+  }
+  for (const [key,value] of Object.entries({MetaBrand:meta.brand,MetaModel:meta.model,MetaTitle:meta.title,
+    HeroTag:copy.tag,HeroModel:hero.model,HeroTitle:copy.title,HeroDesc:copy.description,
+    HeroImage:hero.image,Notices:notices.join('\n')})) set($('ed'+key),value);
+  for (const [i,badge] of hero.badges.entries()) {
+    const label = document.querySelector(`[data-badge-lbl="${i}"]`);
+    const value = document.querySelector(`[data-badge-val="${i}"]`);
+    if (!replace && (label.value || value.value)) continue;
+    set(label,badge.label);
+    set(value,badge.value);
+  }
+  if (specSheet && (replace || !$('edSpecSheetFile').value)) {
+    set($('edSpecSheetFile'),specSheet.file);
+    set($('edSpecSheetSheet'),'',true);
+    syncSheetDatalist(specSheet.file,'edSpecSheetSheetList');
+  }
+  markDraft();
+  invalidateQuality();
+  return filled.length;
+}
+
+const sheetFill = initSheetFill({
+  api,readFileAsBase64,escapeText,showToast,
+  async context() {
+    if (productSaving || appState.exporting) throw Error('请先等待当前操作完成。');
+    if (getProductSource() && (!appState.productData || editorSource!==productQueryString())) await loadProductEditorData();
+    if (editedFields.has($('edRawYaml'))) throw Error('请先保存或放弃 YAML 编辑，再智能填入。');
+    const data = appState.productData;
+    return {target:productPayloadBase(),source:productQueryString(),workflowId:appState.activeRenderWorkflow,
+      name:appState.externalSkuDir.split(/[\\/]/).pop() || appState.selectedSku,
+      model:data?.spec?.meta?.model == null ? '' : String(data.spec.meta.model),
+      editable:Boolean(data && !data.isDemo),expectedDir:data?.skuDir,revision:data?.revision,
+      aiReady:Boolean(appState.serverState?.config?.ai?.text?.keyConfigured)};
+  },
+  async apply(body,ctx,ai,replace,dialog) {
+    if ((body.newName || body.images.length || body.specs) && !getEffectiveOutRoot()) {
+      dialog.close();
+      try { await pickTempOutput(); } finally { dialog.showModal(); }
+      if (!getEffectiveOutRoot()) return;
+    }
+    if (productSaving || appState.exporting || ctx.source!==productQueryString() ||
+        ctx.workflowId!==appState.activeRenderWorkflow || ctx.revision!==appState.productData?.revision) {
+      throw Error('当前产品或页面已切换，请重新核对后导入。');
+    }
+    if (body.newName && !canReplaceProduct()) return;
+    if (!body.newName && replace && editedFields.size && !window.confirm('填入将替换对应的手动修改。确认继续？')) return;
+    const target = body.newName ? {template:appState.renderState['pdp-generator'].template} :
+      {...ctx.target,expectedDir:ctx.expectedDir,revision:ctx.revision};
+    productSaving=true;
+    try {
+      const result=await api('/api/pdp/sheet/apply',{method:'POST',body:JSON.stringify({...body,...target,outRoot:getEffectiveOutRoot()})});
+      if (result.created) {
+        resetProductDraft();
+        appState.selectedSku=result.created;
+        appState.externalSkuDir='';
+        await loadState(true);
+      }
+      await switchSubtab('editor');
+      if (appState.productData?.skuDir!==result.dir || appState.productData.isDemo ||
+          !result.created && appState.productData.revision!==ctx.revision) {
+        throw Error('素材已导入，产品内容已变更。请重新加载产品再填入文案。');
+      }
+      const count=fillSheetDraft(result.form,ai,replace);
+      return count ? `已填入 ${count} 项，请核对后点「保存并刷新预览」。` :
+        '已核对素材，已有字段保持原样。要更新文案可勾选替换。';
+    } finally { productSaving=false; }
+  },
+});
 
 const assistant = initAssistant({
   api, context: assistantContext, run: runAssistantAction, apply: applyAssistantPreference,

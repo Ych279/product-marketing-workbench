@@ -6,6 +6,22 @@
 
 ---
 
+## v3.3.0 详情彩页和电商详情页从 Excel 智能填入
+
+- 型号选择区「从 Excel 提取图片与文案」、素材与文案「从 Excel 智能填入」和已有 Excel 的「智能填入」共用 `core/studio/public/sheet-fill.js` 与 `sheet-fill.css`。由 `app.js` 回填草稿。当前产品默认只补空白，替换已有字段及绑定需用户勾选。表单由用户核对后保存。
+- `workflows/pdp-generator/sheet-media.mjs` 在本机读取可见工作表的原始行列和内嵌图片。`sheet-products.mjs` 按产品提取字段和建议，应用敏感词和功率条件检查。默认一行一个型号，禁止从邻行补图或补型号。只读已缓存的公式结果，不运行宏，不下载外部图片。
+- `core/studio/sheet-import.mjs` 管理本机预览会话和素材导入。先核对所选行的字段和图片、来源、目标目录与产品版本。新建型号、写图片或规格 CSV 前必须检查输出目录。禁止将整本源表复制到新产品或覆盖同名异内容文件。
+- `core/studio/sheet-copy.mjs` 使用已配置的文字模型。仅预览并经用户单次确认后发送指令及所选字段名和值。不得附加原表、图片、路径或未勾选字段。五分钟内有效，发送前复核来源、型号、所选字段、工作流和模型。模型只能建议首屏标签、标题和描述，规则检查不能替代人工核对。
+- `npm.cmd run test:sheet` 已接入 `npm.cmd run verify`。用虚构表格和模拟模型回归。要另验实图，运行 `node scripts/test-sheet-fill.mjs --out-root "<指定验收目录>"`，目检彩页与电商样图。
+
+| 测试脚本 | 验收范围 |
+| --- | --- |
+| `scripts/test-sheet-media.mjs` | Excel 浮动图、单元格图片、WPS DISPIMG、隐藏内容、跨表隔离与异常文件 |
+| `scripts/test-sheet-products.mjs` | 中英表头、分区、同行多图、重复型号、敏感字段、功率与部分勾选 |
+| `scripts/test-sheet-copy.mjs` | 两类模型协议、一次性授权、请求范围与生成内容核查 |
+| `scripts/test-sheet-api.mjs` | 隔离工作空间的 HTTP 导入与保存、只读保护、重名回滚和版本冲突 |
+| `scripts/test-sheet-fill.mjs` | 浏览器内选型、选主图、预览发送、新建产品、两条工作流与草稿保护 |
+
 ## v3.2.0 Windows 桌面版与兼容更新
 
 - 同一 GitHub 正式版须同时提供 `product-marketing-workbench-版本-windows.zip` 与 `product-marketing-workbench-版本-desktop-win-x64.zip`，先核对两个资产再设为最新正式版。兼容包遵守 v2 的 32 MiB 限额，严禁把桌面包改名冒充兼容包。
@@ -124,6 +140,8 @@ product-marketing-workbench/
 │   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（node:http）
 │       ├── kb.mjs                            # 本机知识库 API、30 分钟预览与草稿保存
 │       ├── organizer.mjs                     # 本机档案查询、冲突采信、纠错规则和可选文字 AI 建议
+│       ├── sheet-import.mjs                  # Excel 本机预览、选型、图片与规格表导入
+│       ├── sheet-copy.mjs                    # 已选字段预览、文字模型单次调用和首屏文案检查
 │       ├── server.mjs                        # 本地 API 与静态服务（预览/出图/素材上传与编辑/目录浏览器/配置/MCP）
 │       └── public/                           # index.html / styles.css / app.js（工作流中心 / 素材与文案 / 知识库 / MCP）
 ├── workflows/
@@ -134,6 +152,8 @@ product-marketing-workbench/
 │   │   ├── renderer.mjs                      # 8 模块渲染引擎（支持模板 override.css + 跨盘符图片路径）
 │   │   ├── csv.mjs                           # RFC-4180 CSV 解析器
 │   │   ├── xlsx.mjs                          # 零依赖纯 Node Excel (.xlsx / .xlsm) 多工作表解析器
+│   │   ├── sheet-media.mjs                   # Excel 可见单元格与嵌入图片定位
+│   │   ├── sheet-products.mjs                # 按型号提取、敏感过滤与本机填表建议
 │   │   ├── table-loader.mjs                  # 统一 CSV / Excel 表格加载器（支持 sheet 与 #SheetName）
 │   │   ├── power-check.mjs                   # 功率与负载阻抗 / RMS 专项质检
 │   │   ├── paths.mjs                         # 外部目录/平铺图/中文与 # 安全编码 + 跨盘符 URL
@@ -191,6 +211,7 @@ node scripts/new-sku.mjs AMP-K200 --template catalog-clean
 node scripts/qa-check.mjs studio-demo
 node core/doctor.mjs
 node scripts/test-workflow.mjs
+npm.cmd run test:sheet
 npm.cmd run test:kb
 npm.cmd run test:daily
 ```

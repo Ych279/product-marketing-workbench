@@ -1,0 +1,90 @@
+.sf-entry,.sf-banner {
+  display:flex; align-items:center; gap:9px; padding:12px 14px; border:1px solid #c7d9fe;
+  color:#19449e; background:#f2f6ff; border-radius:10px; font:inherit;
+}
+.sf-entry { width:100%; margin-top:10px; cursor:pointer; font-weight:600; font-size:13px; }
+.sf-entry:hover { background:#e5eeff; }
+.sf-entry span { margin-left:auto; }
+.sf-banner { flex-wrap:wrap; justify-content:space-between; padding:16px 18px; }
+.sf-banner p { font-size:13px; margin-top:4px; color:#48608b; }
+#sheetFill {
+  margin:auto; width:min(1000px,95vw); max-height:93vh; border:none; border-radius:16px;
+  color:var(--text-primary); background:white; box-shadow:0 24px 88px #0917364d; font-size:13px;
+}
+#sheetFill:has(#sfCatalog[hidden]) { width:min(570px,95vw); }
+#sheetFill[open] { display:flex; flex-direction:column; }
+#sheetFill::backdrop { background:#14213c75; }
+#sheetFill [hidden] { display:none!important; }
+#sheetFill header,#sheetFill footer,.sf-row,.sf-actions { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+#sheetFill header,#sheetFill footer { padding:15px 22px; flex-shrink:0; }
+#sheetFill header { border-bottom:1px solid var(--border); }
+#sheetFill footer { border-top:1px solid var(--border); background:#f8fafc; }
+#sheetFill h2 { color:var(--text-strong); font-size:18px; }
+#sheetFill h3 { color:var(--text-strong); font-size:14px; margin:0; }
+#sheetFill p,#sfPhotos,#sfImageInfo { font-size:12px; color:#54657e; overflow-wrap:anywhere; }
+#sfClose { background:transparent; color:var(--text-muted); border:none; font-size:24px; padding:0 5px; cursor:pointer; }
+#sfChoose {
+  display:grid; justify-items:center; gap:7px; width:100%; border:1.5px dashed #a2b9ef; border-radius:12px;
+  padding:42px 12px; font:inherit; color:var(--text-muted); cursor:pointer; background:#f6f9ff;
+}
+#sfChoose:hover { background:#edf3ff; border-color:var(--accent); }
+#sfChoose svg,#sfChoose strong { color:var(--accent); }
+#sfChoose strong { margin-top:6px; font-size:16px; }
+#sfChoose small { font-size:12px; }
+#sfResume { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block; max-width:85%; }
+.sf-body { padding:18px 22px; overflow:auto; overscroll-behavior:contain; }
+.sf-selectors,#sfReview,.sf-target { display:grid; gap:12px; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr); }
+.sf-selectors label { min-width:0; font-size:12px; color:var(--text-muted); }
+#sheetFill select,#sheetFill input:not([type=radio],[type=checkbox]) {
+  padding:7px 9px; background:white; color:var(--text-primary); border:1px solid var(--border-strong);
+  border-radius:7px; font:inherit; font-size:13px; width:100%; min-width:0;
+}
+#sheetFill input:is([type=radio],[type=checkbox]) { accent-color:var(--accent); vertical-align:middle; width:15px; height:15px; }
+.sf-selectors select,.sf-selectors input { margin-top:5px; }
+#sheetFill summary { cursor:pointer; color:var(--accent); font-size:12px; }
+#sfAdvanced { margin-top:10px; }
+#sfAdvanced .sf-actions { margin-top:8px; justify-content:flex-start; flex-wrap:wrap; }
+#sfAdvanced select { width:auto; }
+#sfAdvanced #sfHeader { width:95px; }
+#sheetFill .sf-note { background:var(--warn-bg); color:var(--warn-text); padding:8px 12px; margin-top:10px; border-radius:8px; max-height:80px; overflow:auto; }
+#sfReview { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:start; margin-top:14px; gap:22px; }
+.sf-row { min-height:32px; margin-bottom:8px; }
+#sfPhotos { display:flex; gap:10px; overflow-x:auto; padding-bottom:10px; }
+#sfPhotos>div { min-width:117px; text-align:center; }
+#sfPhotos label { cursor:pointer; }
+#sfPhotos label:first-child { display:block; position:relative; border:2px solid var(--border); border-radius:9px; overflow:hidden; margin-bottom:4px; }
+#sfPhotos input[type=radio] { position:absolute; opacity:0; }
+#sfPhotos img { display:block; object-fit:contain; height:90px; width:100%; background:#f3f5f8; }
+#sfPhotos label:has(:checked[type=radio]) { border-color:var(--accent); }
+#sfPhotos label:focus-within { outline:2px solid var(--accent); outline-offset:-4px; }
+#sfPhotos span { display:none; position:absolute; top:0; left:0; background:var(--accent); color:white; border-radius:0 0 7px 0; padding:2px 8px; }
+#sfPhotos :checked~span { display:block; }
+#sfFields,#sfSpecRows { max-height:250px; overflow:auto; border:1px solid var(--border); border-radius:9px; }
+#sfFields label,#sfSpecRows div { display:grid; align-items:center; grid-template-columns:17px 36px 27% 1fr; gap:7px; padding:9px 10px; overflow-wrap:anywhere; }
+#sfFields label { cursor:pointer; }
+#sfFields label+label,#sfSpecRows div+div { border-top:1px solid #edf1f6; }
+#sfFields label:hover { background:#f7faff; }
+#sfFields small { color:var(--text-muted); }
+#sfSpecRows div { grid-template-columns:1fr 2fr; }
+.sf-result { display:grid; gap:10px; overflow-wrap:anywhere; grid-template-columns:minmax(0,1fr); }
+.sf-result .sf-row { margin:0; }
+.sf-preview { background:#f2f6ff; padding:15px; border-radius:10px; }
+#sfMeta { color:var(--accent); font-size:12px; }
+#sfHeadline { display:block; color:#122553; margin:5px 0; font-size:18px; }
+#sheetFill #sfDescription { white-space:pre-line; font-size:13px; }
+#sfBadges { display:flex; gap:6px; flex-wrap:wrap; }
+#sfBadges span { background:white; padding:4px 7px; border-radius:6px; font-size:12px; margin-top:8px; }
+#sfConsent { padding:12px; background:#fff9ed; border:1px solid var(--warn-border); border-radius:10px; }
+#sfPrompt { max-height:165px; margin:8px 0; overflow:auto; white-space:pre-wrap; word-break:break-word; font:inherit; font-size:12px; }
+.sf-target { grid-template-columns:1fr 1.2fr; }
+#sfDest:has([value=current]:checked) { grid-column:1/-1; }
+#sfKeep { margin-top:4px; }
+#sheetFill #sfMessage { color:var(--err-text); font-weight:600; }
+#sfApply { flex-shrink:0; }
+@media(max-width:780px) {
+  #sfReview { grid-template-columns:minmax(0,1fr); }
+  .sf-selectors { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sf-selectors label:last-child { grid-column:1/-1; }
+  #sheetFill footer { flex-wrap:wrap; gap:6px; padding:10px 16px; }
+  #sheetFill .sf-body { padding:12px 16px; }
+}

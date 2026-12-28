@@ -18,7 +18,7 @@ import { installedVersion, sha256, verifyPackage } from '../core/update-package.
 import { packageInfo } from '../core/update-source.mjs';
 
 const source = path.resolve(import.meta.dirname, '..');
-const version = '3.2.0';
+const version = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname,'../package.json'),'utf8')).version;
 const oldVersion = '2.7.0';
 const oldHash = 'ba946e7f219c5b4eb77f61efc33d9f9422aa6de831bebf941d0e7f489ad6a136';
 const { values } = parseArgs({ options: {
@@ -222,7 +222,7 @@ async function run(temp) {
 
 try {
   const selected = requireOutputRoot({rootDir:source,outRootOverride:values['out-root']});
-  if (!values.old || !values.zip) throw new Error('请指定 --old 2.7.0-windows.zip 和 --zip 3.2.0-desktop-win-x64.zip。');
+  if (!values.old || !values.zip) throw new Error('请指定 --old 2.7.0-windows.zip 和 --zip 新版桌面包。');
   // The original updater runs the new doctor after swapping files. Do not
   // start a second, unsandboxed handoff while testing the individual phases.
   process.env.PMW_NO_DESKTOP_HANDOFF = '1';

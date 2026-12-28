@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/update-tools.css" />
   <link rel="stylesheet" href="/workspace.css" />
   <link rel="stylesheet" href="/assistant.css" />
+  <link rel="stylesheet" href="/sheet-fill.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -224,7 +225,8 @@
               </div>
               <div class="muted-hint" id="activeSkuHint">当前来源</div>
               <div class="sku-actions"><button id="findProduct" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7L22 21"/></svg> 查找型号</button><button id="openBatch" class="link-btn"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h13v13H3zM8 21h13V8M6 10l3 3 4-5"/></svg> 批量质检与出图</button></div>
-              <p id="demoHint" class="demo-hint" hidden>只读演示 · 可切换模板预览。要上传自己的图片和表格，请先新建型号。</p>
+                <button type="button" id="openSheetFill" class="sf-entry"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></svg>从 Excel 提取图片与文案 <span aria-hidden="true">→</span></button>
+                <p id="demoHint" class="demo-hint" hidden>只读演示 · 从 Excel 选一行即可新建自己的型号。</p>
             </div>
 
             <div class="card">
@@ -325,6 +327,8 @@
 
             <div class="subpane" id="subpane-editor">
               <div class="editor-stack">
+                <div class="sf-banner"><div><strong>照片和参数已经放在同一张表里？</strong><p>按型号提取同一行的图片和参数，可用 AI 起草首屏文案。</p></div>
+                  <button type="button" id="editorSheetFill" class="btn btn--primary btn--sm">从 Excel 智能填入</button></div>
                 <button type="button" id="reloadProduct" class="btn btn--outline btn--sm" hidden>放弃编辑并重新载入</button>
                 <div class="editor-demo-banner" id="editorDemoBanner" hidden>
                   <div>

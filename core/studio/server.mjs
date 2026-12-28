@@ -18,6 +18,7 @@ import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { createAssistantApi } from './assistant.mjs';
+import { createSheetImport, sheetLimit } from './sheet-import.mjs';
 import { exportHistory } from './history.mjs';
 import { findLocalBrowser } from '../browser.mjs';
 import { pickFolderDialogAsync } from '../select-folder.mjs';
@@ -689,6 +690,25 @@ export function createStudioServer({
   const updater = createUpdater(appRoot, { fetchImpl, desktop, workspace:rootDir, onDesktopRestart });
   const knowledge = createKnowledgeApi(rootDir, fetchImpl);
   const assistant = createAssistantApi(rootDir, fetchImpl);
+  function createProduct({name,dir='',template}, fresh = true) {
+    if (typeof name !== 'string' || (!dir && (!name.trim() || name !== name.trim() || name.startsWith('-') ||
+        /[\\/]/.test(name) || name.length > 120))) {
+      throw Object.assign(new Error('请填写有效的型号目录名，不能含路径分隔符或以短横线开头。'),{status:400});
+    }
+    if (!dir) outputParts(name);
+    const target = dir ? path.resolve(dir) : path.join(resolveProductsRoot(rootDir),name);
+    if (fresh && (fs.lstatSync(target,{throwIfNoEntry:false}) || fs.existsSync(path.resolve(name,'spec.yaml')))) {
+      throw Object.assign(new Error('该型号目录已存在，请打开原产品后填入，或换一个目录名。'),{status:409});
+    }
+    const args = [path.join(appRoot, 'scripts','new-sku.mjs'),'--template',String(template || 'hifi-flagship')];
+    if (dir) args.push('--dir',dir);
+    else args.push(name);
+    const output = execFileSync(process.execPath, args, {cwd:rootDir,encoding:'utf8',windowsHide:true,
+      env: desktop ? {...process.env, PMW_DESKTOP_WORKSPACE:rootDir} : process.env});
+    return {dir:target,output};
+  }
+  const sheetImport = createSheetImport({rootDir,fetchImpl,assertWritable:assertWritableSkuDir,
+    createProduct: options => createProduct(options).dir});
   const table = createTableApi(rootDir, fetchImpl);
   const daily = createDailyApi(rootDir, { fetchImpl });
   let activeWrites = 0;
@@ -1032,6 +1052,30 @@ export function createStudioServer({
       }
 
       // ---------- API: PDP Product Material & Copy Editor ----------
+      const sheetRoute = /^\/api\/pdp\/sheet\/(inspect|select|photo|apply|preview|ask|close)$/.exec(pathname);
+      if (sheetRoute) {
+        const action = sheetRoute[1];
+        try {
+          if (action === 'photo' && req.method === 'GET') {
+            const image = url.searchParams.get('image');
+            if (!/^\d+$/.test(image)) return sendJson(res,400,{error:'请选择图片。'});
+            const {type,bytes} = sheetImport.photo(url.searchParams.get('session'),Number(image));
+            res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin'});
+            return res.end(bytes);
+          }
+          if (req.method !== 'POST' || action === 'photo') return sendJson(res,405,{error:'请求方法不支持。'});
+          const input = await readJsonBody(req,action === 'inspect' ? 65*1024*1024 : 128*1024);
+          if (action === 'inspect' && input.dataBase64) {
+            input.bytes = decodeBase64Payload(input.dataBase64,sheetLimit);
+            delete input.dataBase64;
+          }
+          return sendJson(res,200,await sheetImport.handle(action,input));
+        } catch (err) {
+          const error = err.code === 'OUTPUT_PATH_REQUIRED' ? '请先选择输出目录，再导入图片与参数表。' :
+            err.code ? '无法处理表格或写入素材，请检查文件及产品目录权限。' : err.message;
+          return sendJson(res,err.status || 400,{error,code:err.code});
+        }
+      }
       if (req.method === 'GET' && pathname === '/api/pdp/product-data') {
         const sku = url.searchParams.get('sku') || undefined;
         const dir = url.searchParams.get('dir') || undefined;
@@ -1311,14 +1355,7 @@ export function createStudioServer({
         if (!name && !dir) {
           return sendJson(res, 400, { error: '请输入新型号目录名或选择外部目录' });
         }
-        if (!dir) outputParts(name);
-        const args = [path.join(appRoot, 'scripts', 'new-sku.mjs'), '--template', template];
-        if (dir) args.push('--dir', dir);
-        else args.push(name);
-        const out = execFileSync(process.execPath, args, { cwd: rootDir, encoding: 'utf8', windowsHide: true,
-          env: desktop ? { ...process.env, PMW_DESKTOP_WORKSPACE: rootDir } : process.env });
-        const targetDir = dir ? path.resolve(dir) : path.join(resolveProductsRoot(rootDir), name);
-        return sendJson(res, 200, { ok: true, dir: targetDir, output: out });
+        return sendJson(res, 200, { ok:true,...createProduct({name,dir,template},false) });
       }
 
       // ---------- API: Editable Workflow / Rules / Template Files ----------
@@ -1446,6 +1483,7 @@ export function createStudioServer({
 
   server.on('close', knowledge.clear);
   server.on('close', () => assistant.clear?.());
+  server.on('close', sheetImport.clear);
   server.canClose = () => !activeWrites && updater.status().state !== 'updating';
   if (autoCheck) server.once('listening', updater.check);
   return server;

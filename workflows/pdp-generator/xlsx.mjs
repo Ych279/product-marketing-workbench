@@ -18,7 +18,7 @@ function decodeXmlEntities(str) {
     .replace(/&amp;/g, '&');
 }
 
-function readZipEntries(buffer) {
+function readZipEntries(buffer, { strict = false } = {}) {
   // Locate End of Central Directory (0x06054b50) from end of file
   const minOffset = Math.max(0, buffer.length - 65557);
   let eocdOffset = -1;
@@ -35,6 +35,9 @@ function readZipEntries(buffer) {
   const cdSize = buffer.readUInt32LE(eocdOffset + 12);
   const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
   const cdEnd = cdOffset + cdSize;
+  if (strict && (cdEnd > eocdOffset || cdSize > 2 * 1024 * 1024 || buffer.readUInt16LE(eocdOffset + 10) > 4096)) {
+    throw new Error('Excel 压缩目录异常或文件条目过多，请拆分后导入。');
+  }
 
   const entries = new Map();
   let pos = cdOffset;
@@ -54,24 +57,35 @@ function readZipEntries(buffer) {
       .replace(/\\/g, '/')
       .replace(/^\/+/, '');
 
-    entries.set(name, { method, compSize, size, localOffset });
+    if (strict && (!name || name.length > 1024 || name.includes('\0') || name.split('/').includes('..') ||
+        entries.has(name) || entries.size >= 4096 || (buffer.readUInt16LE(pos + 8) & 1))) {
+      throw new Error('Excel 含加密内容、重复或异常的内部路径，请重新另存为 XLSX。');
+    }
+    entries.set(name, { method, compSize, size, localOffset, crc: buffer.readUInt32LE(pos + 16) });
     pos += 46 + nameLen + extraLen + commentLen;
   }
+  if (strict && (pos !== cdEnd || entries.size !== buffer.readUInt16LE(eocdOffset + 10))) {
+    throw new Error('Excel 压缩目录不完整。');
+  }
 
-  function getText(entryName) {
+  function getBytes(entryName, limit = MAX_XML_BYTES) {
     const clean = entryName.replace(/\\/g, '/').replace(/^\/+/, '');
     const meta = entries.get(clean);
     if (!meta) return null;
 
     const lfh = meta.localOffset;
-    if (buffer.readUInt32LE(lfh) !== 0x04034b50) {
+    if (lfh + 30 > buffer.length || buffer.readUInt32LE(lfh) !== 0x04034b50) {
       throw new Error(`损坏的 ZIP 条目: ${clean}`);
     }
     const localNameLen = buffer.readUInt16LE(lfh + 26);
     const localExtraLen = buffer.readUInt16LE(lfh + 28);
     const dataStart = lfh + 30 + localNameLen + localExtraLen;
-    if (dataStart + meta.compSize > buffer.length) throw new Error('Excel 文件不完整');
-    if (meta.size > MAX_XML_BYTES || (meta.method === 0 && meta.compSize > MAX_XML_BYTES)) {
+    if (dataStart + meta.compSize > cdOffset) throw new Error('Excel 文件不完整');
+    if (strict && ((buffer.readUInt16LE(lfh + 6) & 1) || buffer.readUInt16LE(lfh + 8) !== meta.method ||
+      buffer.subarray(lfh + 30, lfh + 30 + localNameLen).toString('utf8').replace(/\\/g, '/').replace(/^\/+/, '') !== clean)) {
+      throw new Error('Excel 压缩条目与目录不一致。');
+    }
+    if (meta.size > limit || (meta.method === 0 && meta.compSize > limit)) {
       throw new Error('Excel 工作表过大，请拆分后再导入');
     }
     const raw = buffer.subarray(dataStart, dataStart + meta.compSize);
@@ -80,23 +94,26 @@ function readZipEntries(buffer) {
     if (meta.method === 0) {
       inflated = raw;
     } else if (meta.method === 8) {
-      inflated = zlib.inflateRawSync(raw, { maxOutputLength: MAX_XML_BYTES });
+      inflated = zlib.inflateRawSync(raw, { maxOutputLength: strict ? Math.max(1, meta.size) : limit });
     } else {
       throw new Error(`不支持的 XLSX 压缩方式 (${meta.method}): ${clean}`);
     }
-    return inflated.toString('utf8');
+    if (strict && (inflated.length !== meta.size || zlib.crc32(inflated) !== meta.crc)) {
+      throw new Error('Excel 压缩条目校验失败，请重新保存。');
+    }
+    return inflated;
   }
 
-  return { entries, getText };
+  return { entries, getBytes, getText: name => getBytes(name)?.toString('utf8') ?? null };
 }
 
 function getAttr(tagAttrs, attrName) {
-  const re = new RegExp(`(?:^|\\s)${attrName}="([^"]*)"`);
+  const re = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
   const m = re.exec(tagAttrs);
-  return m ? decodeXmlEntities(m[1]) : '';
+  return m ? decodeXmlEntities(m[1] ?? m[2]) : '';
 }
 
-function parseWorkbookSheets(zip) {
+function parseWorkbookSheets(zip, { strict = false } = {}) {
   const wbXml = zip.getText('xl/workbook.xml');
   if (!wbXml) {
     // Fallback to sheet1 directly if minimal workbook
@@ -110,6 +127,10 @@ function parseWorkbookSheets(zip) {
   while ((rm = relRe.exec(relsXml))) {
     const id = getAttr(rm[1], 'Id');
     let target = getAttr(rm[1], 'Target').replace(/\\/g, '/');
+    if (strict && (relMap.has(id) || /^external$/i.test(getAttr(rm[1],'TargetMode')) || !target)) {
+      relMap.set(id, '');
+      continue;
+    }
     if (target.startsWith('/')) {
       target = target.replace(/^\/+/, '');
     } else if (!target.startsWith('xl/')) {
@@ -123,9 +144,10 @@ function parseWorkbookSheets(zip) {
   let sm;
   while ((sm = sheetRe.exec(wbXml))) {
     const name = getAttr(sm[1], 'name') || `Sheet${sheets.length + 1}`;
-    const rId = getAttr(sm[1], 'r:id') || getAttr(sm[1], 'id');
-    const target = relMap.get(rId) || `xl/worksheets/sheet${sheets.length + 1}.xml`;
-    sheets.push({ name, target });
+    const rId = getAttr(sm[1], 'r:id') || getAttr(sm[1], '[\\w.-]+:id') || getAttr(sm[1], 'id');
+    const target = strict && relsXml ? relMap.get(rId) : relMap.get(rId) || `xl/worksheets/sheet${sheets.length + 1}.xml`;
+    const hidden = /^(?:hidden|veryHidden)$/i.test(getAttr(sm[1], 'state'));
+    sheets.push({ name, target, hidden });
   }
   return sheets;
 }
@@ -134,17 +156,10 @@ function parseSharedStrings(zip) {
   const xml = zip.getText('xl/sharedStrings.xml');
   if (!xml) return [];
   const strings = [];
-  const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  const siRe = /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g;
   let m;
   while ((m = siRe.exec(xml))) {
-    const inner = m[1];
-    let combined = '';
-    const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
-    let tm;
-    while ((tm = tRe.exec(inner))) {
-      combined += decodeXmlEntities(tm[1]);
-    }
-    strings.push(combined);
+    strings.push(extractInlineText(m[1] || ''));
   }
   return strings;
 }
@@ -161,21 +176,26 @@ function colLettersToIndex(ref) {
 
 function extractInlineText(innerXml) {
   let out = '';
-  const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+  const tRe = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g;
   let tm;
   while ((tm = tRe.exec(innerXml))) {
-    out += decodeXmlEntities(tm[1]);
+    out += decodeXmlEntities(tm[1] || '');
   }
   return out;
 }
 
-function parseWorksheetRows(sheetXml, sharedStrings) {
+function parseWorksheetRows(sheetXml, sharedStrings, options = {}) {
   const rows = [];
-  const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
+  let number = 0;
   let rm;
 
   while ((rm = rowRe.exec(sheetXml))) {
-    const rowInner = rm[1];
+    const rowInner = rm[2] || '';
+    const address = options.positioned && (getAttr(rm[1], 'r') ||
+      getAttr(/<c\b([^>]*)>/.exec(rowInner)?.[1] || '', 'r').match(/\d+$/)?.[0]);
+    number = address ? Number(address) : number + 1;
+    if (options.skipRow?.(number, rm[1])) continue;
     const cells = [];
     let cursor = 0;
 
@@ -200,19 +220,24 @@ function parseWorksheetRows(sheetXml, sharedStrings) {
         const rawV = vMatch ? decodeXmlEntities(vMatch[1]) : '';
         if (type === 's') {
           const sIdx = Number(rawV);
-          val = Number.isInteger(sIdx) && sharedStrings[sIdx] !== undefined ? sharedStrings[sIdx] : '';
+          val = rawV !== '' && Number.isInteger(sIdx) && sharedStrings[sIdx] !== undefined ? sharedStrings[sIdx] : '';
         } else if (type === 'b') {
-          val = rawV === '1' ? 'TRUE' : 'FALSE';
+          val = rawV === '1' ? 'TRUE' : rawV === '0' ? 'FALSE' : '';
         } else {
           val = rawV;
         }
       }
 
-      cells[targetIdx] = String(val).trim();
+      const value = String(val).trim();
+      if (!options.cell) cells[targetIdx] = value;
+      else {
+        const text = options.cell({ value, type, attrs, body, ref, row: number, column: targetIdx + 1 });
+        if (text) cells[targetIdx] = text;
+      }
     }
 
     if (cells.some((c) => c !== '')) {
-      rows.push(cells);
+      rows.push(options.positioned ? { row: number, cells } : cells);
     }
   }
 
@@ -283,4 +308,4 @@ export function loadXlsxFile(filePath, sheetSelector) {
   };
 }
 
-export { readZipEntries, parseWorkbookSheets, parseSharedStrings, parseWorksheetRows, decodeXmlEntities };
+export { readZipEntries, parseWorkbookSheets, parseSharedStrings, parseWorksheetRows, decodeXmlEntities, getAttr };
