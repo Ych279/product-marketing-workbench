@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import * as yaml from 'js-yaml';
+import { productFile } from '../../workflows/pdp-generator/paths.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   configuredOutputRoot,
@@ -22,6 +24,8 @@ import { exportHistory, renderDelivery } from '../studio/history.mjs';
 import { listLogos } from '../brand-logos.mjs';
 import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
 import { runFullQa, formatQaMarkdown, resolveRenderOptions } from '../../workflows/pdp-generator/steps.mjs';
+import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
+import { createDesigner, designTools, designInstructions } from './design.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '..', '..');
 const rootDir = desktopChildRoot(appRoot);
@@ -29,14 +33,17 @@ const rootDir = desktopChildRoot(appRoot);
 process.chdir(rootDir);
 
 const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 'workbench_run_ecommerce' };
-const exportInstructions = '用户要求交付图片时，先查 workbench_status。读取模板或质检不会生成图片。' +
+const exportInstructions = '用户要求交付成品时，先查 workbench_status。读取模板或质检不会生成文件。' +
+  designInstructions +
+  '电商型号已保存组图方案时，另核对质检中的 ecommerce 字段，按方案导出轮播主图、详情长图及切片或其中一类。' +
   '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
+  '彩页按 flyerOutputs 交付所选文件，HTML 已内嵌图片。不要另存网页、报告、参数小图或其他未选文件。' +
   '每款只传一种来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。' +
   '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。质检通过后，详情彩页调用 workbench_run_pdp，电商详情页调用 workbench_run_ecommerce。' +
   '出图只需同一产品来源，工作台自动读取当前工作流的模板、Logo 和导出参数。不要自行指定版式或把查询结果整包传入。仅在用户明确指定时覆盖相应参数。' +
   '请沿用已核对的 outputId。目录不匹配或选择失效时停下说明。' +
   '成品由工作台写入用户选定的默认输出目录。不要改写默认目录、在 AI 工作区自行渲染或用产品资料目录代替输出目录。' +
-  '没有默认目录请提示用户在工作台选择。只有工具成功返回 outDir 和非空 exportedImages 才算交付，请报告实际路径。';
+  '没有默认目录请提示用户在工作台选择。交付须核对 exportStatus 为 exported、outDir 和非空 exportedFiles，报告实际路径。仅选网页或报告时 exportedImages 为空。';
 
 function readOnlyTarget(workflowId, config = loadWorkbenchConfig(rootDir).config) {
   const outputRoot = configuredOutputRoot(rootDir, config);
@@ -93,12 +100,24 @@ function renderSelection(workflowId, config, args = {}) {
     imageFit: args.imageFit ?? saved?.imageFit,
     ...(workflowId === 'pdp-generator' ? {
       flyerExtras: args.flyerExtras === undefined ? saved?.flyerExtras : args.flyerExtras,
+      flyerOutputs: args.flyerOutputs === undefined ? saved?.flyerOutputs : args.flyerOutputs,
     } : {}),
   };
   try {
     const workflow = loadWorkflowDefinition(rootDir, workflowId);
     if (!workflow.enabled || workflow.status !== 'active') throw new Error();
     if (synced != null && !changed && !options.template) throw new Error();
+    // Older clients only know format. They can change a selected long image's
+    // format without adding a long image to a document-only delivery.
+    if (options.flyerOutputs !== undefined && args.flyerOutputs === undefined && args.format !== undefined) {
+      if (!['jpg', 'png', 'both'].includes(args.format)) throw new Error('图片格式无效。');
+      const files = normalizeFlyerOutputs(options.flyerOutputs).split(',');
+      const other = files.filter(key => key !== 'jpg' && key !== 'png');
+      if (other.length !== files.length) {
+        const formats = args.format === 'both' ? ['jpg', 'png'] : [args.format];
+        options.flyerOutputs = [...formats, ...other].join(',');
+      }
+    }
     // Validate with the production resolver. Never send its template paths,
     // embedded PNG, or arbitrary fields from workbench.config.json over MCP.
     const render = resolveRenderOptions(rootDir, workflow, {}, options);
@@ -106,7 +125,7 @@ function renderSelection(workflowId, config, args = {}) {
       source, available: true, template: render.template.id, templateName: render.template.name,
       preset: render.presetName, theme: render.theme, width: render.width, format: render.format,
       maxSliceHeight: render.maxSliceHeight, imageFit: render.imageFit.mode,
-      ...(workflowId === 'pdp-generator' ? { flyerExtras: render.flyerExtras } : {}),
+      ...(workflowId === 'pdp-generator' ? { flyerExtras: render.flyerExtras, flyerOutputs: render.flyerOutputs } : {}),
       logo: render.logo?.id || '', logoPosition: render.logo?.position || 'left', logoSize: render.logo?.size || 'medium',
       ...(source === 'workflow' ? { note: '尚未保存版式。这里显示工作流默认值，实际出图也会按工作流规则读取产品设置。' } : {}),
     };
@@ -118,7 +137,7 @@ function renderSelection(workflowId, config, args = {}) {
 
 // Resolve once against the same products root advertised by workbench_status.
 // The CLI's cwd lookup and implicit demo fallback do not apply to MCP calls.
-function productDirectory({ sku, dir }) {
+function productDirectory({ sku, dir }, {allowRaw=false}={}) {
   const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
   if ((sku != null && typeof sku !== 'string') || (dir != null && typeof dir !== 'string')) {
     fail('PRODUCT_SOURCE_INVALID', 'sku 或 dir 必须是字符串。');
@@ -138,15 +157,16 @@ function productDirectory({ sku, dir }) {
     fail('PRODUCT_SOURCE_INVALID', 'dir 必须是用户授权的产品目录绝对路径，不能使用相对路径。');
   }
   const folder = sku ? path.join(resolveProductsRoot(rootDir), sku) : path.resolve(dir);
+  if (allowRaw && dir) return folder;
   if (!fs.statSync(path.join(folder, 'spec.yaml'), { throwIfNoEntry: false })?.isFile()) {
     fail('PRODUCT_SOURCE_INVALID', '产品目录中未找到 spec.yaml。请核对 workbench_status 的 availableSkus 或指定含 spec.yaml 的产品目录 dir。');
   }
   return folder;
 }
 
-function checkedImages(state) {
-  if (!state.outDir || !state.sliceReport.length) {
-    throw Object.assign(new Error('工作流未导出图片，请检查渲染和导出图片步骤是否启用。'), { code: 'NO_EXPORTED_IMAGES' });
+function checkedFiles(state, documents) {
+  if (!state.outDir || (!state.sliceReport.length && !documents.length)) {
+    throw Object.assign(new Error('工作流未导出文件，请检查导出内容及对应步骤是否启用。'), { code: 'NO_EXPORTED_IMAGES' });
   }
   const root = fs.realpathSync(state.outputRoot);
   const inside = (parent, child) => {
@@ -155,12 +175,14 @@ function checkedImages(state) {
   };
   const folder = fs.realpathSync(state.outDir);
   if (!inside(root, folder)) throw new Error('成品目录超出工作台所选目录，请核对实际输出位置。');
-  return state.sliceReport.map(item => {
-    const file = fs.realpathSync(path.join(folder, item.file));
-    const stat = fs.statSync(file);
-    if (!inside(folder, file) || !stat.isFile() || !stat.size) throw new Error('无法核实成品图片，请检查导出目录。');
+  const check = item => {
+    const target = path.join(folder, item.file);
+    const file = fs.realpathSync(target);
+    const stat = fs.lstatSync(target);
+    if (!inside(folder, file) || !stat.isFile() || !stat.size || stat.nlink !== 1) throw new Error('无法核实成品，请检查导出目录。');
     return { ...item, path: file };
-  });
+  };
+  return { exportedImages: state.sliceReport.map(check), exportedDocuments: documents.map(check) };
 }
 
 const productFields = {
@@ -178,6 +200,7 @@ const designFields = {
 };
 const TOOLS = [
   ...tableTools,
+  ...designTools,
   {
     name: 'workbench_status',
     description:
@@ -247,20 +270,24 @@ const TOOLS = [
   {
     name: 'workbench_run_pdp',
     description:
-      '只需指定 sku 或 dir。自动使用工作台当前的彩页模板和 Logo，导出 2x 长图与切片到默认目录。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
+      '只需指定 sku 或 dir。沿用工作台当前的彩页模板、Logo 和导出内容，写入默认目录。仅按用户明确要求覆盖选项。返回 outDir 和 exportedFiles 中的实际路径。',
     inputSchema: {
       type: 'object',
       properties: {
         ...productFields,
         template: { type: 'string', description: '彩页模板 ID（hifi-flagship / catalog-clean / compact-cards / retro-acoustic / stage-teal）' },
         ...designFields,
+        flyerOutputs: {
+          type: 'string', minLength: 2, maxLength: 64,
+          description: '默认省略，自动读取工作台勾选。仅按用户要求传一种或用英文逗号组合 jpg、png（长图）、html（离线网页）、md（质检报告）、spec（参数小图）、slices（其他分段图）。',
+        },
         flyerExtras: {
           type: 'string', enum: ['none', 'usage', 'notes', 'footer', 'usage,notes', 'usage,footer', 'notes,footer', 'usage,notes,footer'],
           description: '省略时沿用工作台设置。仅按用户要求覆盖。usage 适用场景，notes 表底附注，footer 页脚声明，none 全部隐藏。',
         },
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
         width: { type: 'number', description: '画布逻辑宽度，如 750 或 990' },
-        format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '可选覆盖导出图片格式' },
+        format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '兼容旧客户端。仅修改已选长图的格式，指定 flyerOutputs 时以其为准。' },
       },
       additionalProperties: false,
     },
@@ -268,7 +295,7 @@ const TOOLS = [
   {
     name: 'workbench_run_ecommerce',
     description:
-      '只需指定 sku 或 dir。自动使用工作台当前的电商模板、平台预设和 Logo，导出长图与防截断切片到默认目录。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
+      '只需指定 sku 或 dir。自动使用工作台当前的电商模板、平台预设和 Logo。启用电商组图时按该型号的方案导出轮播主图、含技术参数的详情页或两者，普通详情页导出长图和切片。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -300,7 +327,18 @@ function listAvailableSkus() {
     .map((d) => d.name);
 }
 
+const design = createDesigner({
+  rootDir, productDirectory, renderTarget,
+  readTarget() {
+    const {config}=loadWorkbenchConfig(rootDir);
+    const id='ecommerce-detail';
+    const {outputId,exportStatus}=readOnlyTarget(id,config);
+    return {outputId,exportStatus,selection:renderSelection(id,config).selection};
+  },
+});
+
 async function handleToolCall(name, args = {}) {
+  if (designTools.some(t=>t.name===name)) return design(name,args);
   if (tableTools.some(t => t.name === name)) return tableTool(rootDir, name, args);
   switch (name) {
     case 'workbench_status': {
@@ -319,6 +357,7 @@ async function handleToolCall(name, args = {}) {
         kbDir: config.paths?.kbDir || null,
         productsRoot: resolveProductsRoot(rootDir),
         availableSkus: listAvailableSkus(),
+        ecommerceDesignTools: designTools.map(t=>t.name),
         browserPath: findLocalBrowser(),
         workflows,
       };
@@ -375,8 +414,22 @@ async function handleToolCall(name, args = {}) {
     case 'workbench_qa_check': {
       const skuDir = productDirectory(args);
       const qa = runFullQa(skuDir, rootDir);
+      const saved = yaml.load(fs.readFileSync(productFile(skuDir,'spec.yaml'),'utf8'))?.ecommerce;
+      let ecommerce;
+      if (saved?.enabled) {
+        try {
+          const id = 'ecommerce-detail';
+          const wf = loadWorkflowDefinition(rootDir,id);
+          const shop = runFullQa(skuDir,rootDir,wf.steps?.find(s=>s.id==='load-spec')?.rulesFile,undefined,id);
+          const plan = shop.spec.ecommerce;
+          ecommerce = {ok:!shop.errors.length,target:plan.target,mainCount:plan.main.length,
+            detailCount:plan.target==='main'?0:shop.spec.sections.length,
+            errors:shop.errors,warnings:shop.warnings,passed:shop.passed};
+        } catch (err) { ecommerce = {ok:false,errors:[err.message]}; }
+      }
       return {
         ok: qa.errors.length === 0,
+        ...(ecommerce && {ecommerce}),
         ...readOnlyTarget(),
         skuDir,
         errors: qa.errors,
@@ -398,18 +451,20 @@ async function handleToolCall(name, args = {}) {
         workflowId,
         options: { ...options, dir, outRoot: outputRoot, quiet: true },
       });
-      const exportedImages = checkedImages(ctx.state);
       const delivery = renderDelivery(ctx, 'mcp');
+      const { exportedImages, exportedDocuments } = checkedFiles(ctx.state, delivery.documents ?? []);
+      const exportedFiles = [...exportedImages, ...exportedDocuments];
       const historySaved = exportHistory(rootDir, 'render').add(delivery);
-      const { sliceReport, ...receipt } = delivery;
+      const { sliceReport, documents, ...receipt } = delivery;
       return {
         ...receipt,
         outputRoot, outputId: outputId(rootDir, outputRoot),
         exportStatus: 'exported', imageCount: sliceReport.length, historySaved,
-        ...(!historySaved ? { historyNotice: '图片已写入成品目录，工作台未能保存历史记录。请按 outDir 查看。' } : {}),
+        documentCount: exportedDocuments.length, fileCount: exportedFiles.length,
+        ...(!historySaved ? { historyNotice: '成品已写入导出目录，工作台未能保存历史记录。请按 outDir 查看。' } : {}),
         qaErrors: ctx.state.qa.errors.length,
         qaWarnings: ctx.state.qa.warnings,
-        exportedImages,
+        exportedImages, exportedDocuments, exportedFiles,
       };
     }
 
@@ -460,11 +515,14 @@ async function handleMessage(msg) {
       const toolArgs = params?.arguments || {};
       try {
         const result = await handleToolCall(toolName, toolArgs);
+        const isGallery=toolName==='workbench_view_ecommerce_assets';
+        const summary=isGallery ? { ...result,images:undefined } : result;
         return sendResponse({
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify(summary, null, 2) },
+              ...(isGallery ? result.images : [])],
             isError: false,
           },
         });

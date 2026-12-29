@@ -177,7 +177,7 @@ function hiddenColumns(xml) {
   return changes;
 }
 
-export function readMediaSheet(bytes, sheetName) {
+export function readMediaSheet(bytes, sheetName, { skipFormulas = false } = {}) {
   const book = workbook(bytes);
   const warnings = new Set();
   const warn = message => warnings.add(message);
@@ -248,7 +248,10 @@ export function readMediaSheet(bytes, sheetName) {
         if (rich[vm-1] || type === 'e' || !value) { add(row,column,rich[vm-1]); return; }
       }
       if (/^=?(?:_xlfn\.)?IMAGE\s*\(/i.test(expr)) { warn('图片公式中的外部链接不会下载，请在表格内嵌入图片。'); return; }
-      if (/<f\b/.test(body)) warn('公式仅使用已保存的计算结果，请核对原表。');
+      if (/<f\b/.test(body)) {
+        if (skipFormulas) { warn('已忽略公式及其缓存结果。'); return; }
+        warn('公式仅使用已保存的计算结果，请核对原表。');
+      }
       if (type === 'e') { warn('已跳过错误值，请核对原表。'); return; }
       return value && (!type || type === 'n') ? display(value,attrs) : value;
     },

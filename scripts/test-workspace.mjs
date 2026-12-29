@@ -134,7 +134,7 @@ try {
   await click('#editOutput');
   await sel('#themeSelect').selectOption('studio-silver');
   await sel('#widthSelect').selectOption('990');
-  await sel('#formatSelect').selectOption('png');
+  await sel('#flyerOutputs input[value=jpg]').uncheck();
   await fill('#maxSliceInput', '1200');
   await click('#btnSaveRenderDefaults');
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('已保存本机默认'));
@@ -142,7 +142,9 @@ try {
   assert.equal(await sel('#aiTextModel').inputValue(), '仅测试未保存的输入');
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#widthSelect').value === '990');
-  for (const [id, v] of Object.entries({ themeSelect: 'studio-silver', formatSelect: 'png', maxSliceInput: '1200' })) {
+  assert.equal(await sel('#flyerOutputs input[value=png]').isChecked(), true);
+  assert.equal(await sel('#flyerOutputs input[value=jpg]').isChecked(), false);
+  for (const [id, v] of Object.entries({ themeSelect: 'studio-silver', maxSliceInput: '1200' })) {
     assert.equal(await sel('#' + id).inputValue(), v);
   }
   await quick('检索原文');

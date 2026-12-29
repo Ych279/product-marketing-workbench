@@ -224,6 +224,11 @@ try {
   const el = selector => page.locator(selector);
   const click = selector => el(selector).click();
   const synced = () => el('#mcpSyncState[data-state="ready"]').waitFor();
+  const assertOutputs = async expected => {
+    assert.ok(await el('#flyerOutputs').isVisible());
+    assert.ok(await el('#formatSelect').isHidden());
+    assert.equal(await el('#flyerOutputs input:checked').evaluateAll(boxes => boxes.map(b => b.value).join(',')), expected);
+  };
   const assertExtras = async extras => {
     assert.ok(await el('#flyerExtras').isVisible());
     const enabled = new Set(extras.split(','));
@@ -267,6 +272,9 @@ try {
   await page.waitForFunction(() => window.workbenchReady);
   await ready('.brand-mark');
   await assertExtras('none');
+  await click('#showFlyerOutputs');
+  assert.ok(await el('#flyerOutputs input').first().evaluate(box => document.activeElement === box));
+  await assertOutputs('jpg,png,html,md,spec,slices');
   assert.ok(await el('#brandPane').isVisible() && !await el('#outputPane').isVisible());
   assert.ok(!await el('#copyAiDesign').isVisible());
   assert.match(await el('#btnRunPdp').innerText(), /本机生成/);
@@ -407,6 +415,11 @@ try {
   }, { usageText, specNote });
   assertPageNotes(await preview.locator('body').evaluate(body => body.outerHTML), localExtras);
   assert.equal((await selections())[pdpId].source, 'workflow');
+  await click('#flyerOutputs [data-outputs=jpg]');
+  await click('#flyerOutputs input[value=jpg]');
+  await assertOutputs('jpg');
+  await el('#flyerOutputs input[value=html]').check();
+  await assertOutputs('jpg,html');
   const saved = page.waitForResponse(r => r.url().endsWith('/api/render-defaults'));
   await click('#saveDesign');
   assert.ok((await saved).ok());
@@ -415,9 +428,12 @@ try {
   assert.equal(inherited.source, 'studio');
   assert.equal(inherited.logo, id);
   assert.equal(inherited.flyerExtras, localExtras);
+  assert.equal(inherited.flyerOutputs, 'jpg,html');
   await click('#externalMode');
   await synced();
   await assertExtras(localExtras);
+  await assertOutputs('jpg,html');
+  await click('#flyerOutputs [data-outputs=html]');
   await click('[data-template="retro-acoustic"]');
   await el('#flyerFooter').check();
   await el('#imageFit').selectOption('contain');
@@ -429,11 +445,14 @@ try {
   assert.equal(changed.template, 'retro-acoustic');
   assert.equal(changed.imageFit, 'contain');
   assert.equal(changed.flyerExtras, allExtras);
+  assert.equal(changed.flyerOutputs, 'html');
   await click('#mcpDesignAction');
   await el('#mcpSyncState').filter({ hasText: '跟随本机默认' }).waitFor();
   assert.deepEqual((await selections())[pdpId], inherited);
   await assertExtras(localExtras);
   await click('[data-template="catalog-clean"]');
+  await assertOutputs('jpg,html');
+  await el('#flyerOutputs input[value=spec]').check();
   await el('#flyerNotes').uncheck();
   await el('#flyerFooter').check();
   await el('#logoPosition').selectOption('center');
@@ -445,8 +464,11 @@ try {
   assert.equal(activePdp.logoSize, 'large');
   assert.equal(activePdp.logo, id);
   assert.equal(activePdp.flyerExtras, mcpExtras);
+  assert.equal(activePdp.flyerOutputs, 'jpg,html,spec');
   assert.equal(await page.evaluate(() => window.copied), undefined);
   const pdpTask = await copyForAi('workbench_run_pdp');
+  assert.equal(pdpTask.flyerOutputs, activePdp.flyerOutputs);
+  assert.equal(pdpTask.format, undefined);
   await screenshot('外部AI彩页');
   await click('#localMode');
   await assertExtras(localExtras);
@@ -459,6 +481,7 @@ try {
   await click('#copyDesign');
   const command = await page.evaluate(() => window.copied);
   assert.ok(command.includes('--flyer-extras ' + localExtras));
+  assert.ok(command.includes('--flyer-outputs jpg,html') && !command.includes('--format '));
   assert.ok(command.includes('--logo ' + id) && command.includes('--template catalog-clean') && command.includes('--image-fit auto'));
   assert.ok(!command.includes(sku) && !command.includes(rootDir) && !command.includes(file.name) && !command.includes(outputRoot));
   await page.reload();
@@ -466,10 +489,14 @@ try {
   assert.equal(await el('#pathDisplay').textContent(), outputRoot);
   await ready('.pdp-logo-row--right .pdp-logo--small');
   await assertExtras(localExtras);
+  await assertOutputs('jpg,html');
   assert.equal((await request('logos', { action: 'delete', logo: id })).status, 409);
   await click('[data-view=ecom]');
   await ready('body[data-template="ecom-flagship"] .brand-mark');
   assert.ok(await el('#flyerExtras').isHidden());
+  assert.ok(await el('#flyerOutputs').isHidden());
+  assert.ok(await el('#showFlyerOutputs').isHidden());
+  assert.ok(await el('#mcpShopBrief').isHidden());
   assert.match(await el('#btnRunPdp').innerText(), /本机生成电商详情页/);
   assert.equal(await preview.locator('.pdp-logo').count(), 0);
   await click('#externalMode');
@@ -483,12 +510,33 @@ try {
   assert.equal(current[ecomId].preset, 'jd-pc-png');
   assert.equal(current[ecomId].logo, other.id);
   assert.equal(current[ecomId].flyerExtras, undefined);
+  assert.equal(current[ecomId].flyerOutputs, undefined);
   assert.equal((await request('logos', { action: 'delete', logo: other.id })).status, 409);
   const ecomTask = await copyForAi('workbench_run_ecommerce');
   assert.equal(ecomTask.preset, 'jd-pc-png');
   await screenshot('电商版式');
+  assert.ok(await el('#mcpShopBrief').isVisible() && await el('#mcpShopDetails').isHidden());
+  await click('#mcpShopAuto');
+  for (const [target, count] of [['both', 6], ['main', 20], ['detail', null]]) {
+    await el('#mcpShopTarget').selectOption(target);
+    assert.equal(await el('#mcpShopCount').isVisible(), Boolean(count));
+    if (target === 'main') await el('#mcpShopCount').selectOption(String(count));
+    await click('#copyAiDesign');
+    const instruction = await page.evaluate(() => window.copied);
+    const params = JSON.parse(instruction.split('\n').find(line => line.startsWith('{')));
+    assert.deepEqual(params, { outputId:status.outputId, target, ...(count ? { count } : {}) });
+    assert.match(instruction, /workbench_status.*workbench_inspect_ecommerce.*workbench_view_ecommerce_assets.*workbench_design_ecommerce.*designId.*workbench_qa_check.*workbench_run_ecommerce/s);
+    for (const secret of [sku, rootDir, outputRoot, file.name, other.id, 'apiKey', 'data:image']) {
+      assert.ok(!instruction.includes(secret), '自主设计指令不应带入本机资料、Logo 或用户凭据');
+    }
+  }
+  await screenshot('电商自主设计指令');
+  assert.deepEqual(await selections(), current);
+  await click('[name=mcpShopMode][value=saved]');
+  assert.deepEqual(await copyForAi('workbench_run_ecommerce'), ecomTask);
   await click('[data-view=pdp]');
   await assertExternal();
+  assert.ok(await el('#mcpShopBrief').isHidden());
   await page.reload();
   await page.waitForFunction(() => window.workbenchReady);
   await assertExternal();
@@ -504,15 +552,17 @@ try {
   }
   await screenshot('模板与公司Logo');
   await click('#editOutput');
+  await assertOutputs('jpg,html');
   await screenshot('产品与导出');
   await click('#showBrand');
   await click('#openBatch');
   assert.match(await el('#batchSettings').innerText(), /测试标识/);
+  assert.match(await el('#batchSettings').innerText(), /JPG 长图、离线网页 HTML/);
   await click('#batchClose');
   const opts = { sku, workflowId: 'pdp-generator', template: 'catalog-clean', logo: id, logoPosition: 'right', logoSize: 'small', flyerExtras: localExtras };
   const { review } = await post('qa', opts);
   assert.ok(review);
-  for (const change of [{ logoPosition: 'left' }, { imageFit: 'template' }, { logo: '' }, { flyerExtras: 'none' }]) {
+  for (const change of [{ logoPosition: 'left' }, { imageFit: 'template' }, { logo: '' }, { flyerExtras: 'none' }, { flyerOutputs: 'md' }]) {
     assert.equal((await request('run', { ...opts, ...change, review, batch: true })).status, 409);
   }
   const tool = includeLogos => rpc('workbench_list_templates', { includeLogos });
@@ -528,8 +578,7 @@ try {
   assert.ok(run(['logos']).includes(id));
   assert.match(run([...command.split(' ').slice(2), '--sku', sku, '--qa-only']), /catalog-clean/);
   if (values['out-root']) {
-    // Retain only our synthetic SKU, so exported preview.html still resolves its
-    // relative images after removing the temporary workspace.
+    // Keep a synthetic SKU for the external product-directory checks.
     const sample = path.join(outputRoot, '验收素材', sku);
     fs.cpSync(dir, sample, { recursive: true, errorOnExist: true, force: false });
     await click('#externalMode');
@@ -602,6 +651,23 @@ try {
     assertPageNotes(fs.readFileSync(custom.htmlPath, 'utf8'), 'none');
     assert.deepEqual((await selections())[pdpId], activePdp);
   }
+  // A running external client should see a document-only edit without copying a
+  // prompt. Verify the actual download from the refreshed history, including bytes.
+  await click('#externalMode');
+  await click('#flyerOutputs [data-outputs=html]');
+  await synced();
+  assert.equal((await selections())[pdpId].flyerOutputs, 'html');
+  assert.ok((await rpc('workbench_qa_check', { sku })).ok);
+  const webOnly = await rpc('workbench_run_pdp', { sku, outputId: status.outputId });
+  assert.deepEqual(webOnly.exportedImages, []);
+  assert.deepEqual(fs.readdirSync(webOnly.outDir), ['preview.html']);
+  await click('[data-subtab=exports]');
+  await page.waitForFunction(dir => document.querySelector('#exportSummaryPath').textContent === dir, webOnly.outDir);
+  assert.equal(await el('#exportCount').innerText(), '1');
+  assert.equal(await el('#sliceGallery img').count(), 0);
+  const download = page.waitForEvent('download');
+  await click('#exportDocuments a[download="preview.html"]');
+  assert.deepEqual(fs.readFileSync(await (await download).path()), fs.readFileSync(webOnly.htmlPath));
   await click('[data-view=ecom]');
   await click('#externalMode');
   await click('#mcpDesignAction');

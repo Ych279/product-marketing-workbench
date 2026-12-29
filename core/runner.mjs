@@ -125,6 +125,7 @@ function printHelp() {
   --logo-size <尺寸>       small | medium | large（默认 medium）
   --image-fit <适配模式>    auto 智能贴合 | contain 完整原图 | template 沿用模板
   --flyer-extras <内容>     彩页默认 none 全部隐藏，可用英文逗号组合 usage 适用场景、notes 表底附注、footer 页脚声明
+  --flyer-outputs <内容>    彩页仅交付所选文件，英文逗号组合 jpg,png,html,md,spec（参数小图）,slices（其他分段图）
   --preset <预设名>         电商详情页专用（ecommerce-detail，如 taobao-mobile | jd-pc-png）
   --out-dir <子目录>        自选输出根目录之内的相对路径，同名自动保留新版本
   --qa-only                仅检查，不写文件
@@ -209,6 +210,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       logoSize: flags['logo-size'],
       imageFit: flags['image-fit'],
       flyerExtras: flags['flyer-extras'],
+      flyerOutputs: flags['flyer-outputs'],
       preset: flags.preset,
       theme: flags.theme,
       width: flags.width ? Number(flags.width) : undefined,

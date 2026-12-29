@@ -51,7 +51,7 @@ export function checkProduct(rootDir, body) {
   if (!['pdp-generator', 'ecommerce-detail'].includes(id)) throw new Error('请先选择出图工作流。');
   const workflow = loadWorkflowDefinition(rootDir, id);
   const rulesFile = workflow.steps?.find(s => s.id === 'load-spec')?.rulesFile;
-  const qa = runFullQa(skuDir, rootDir, rulesFile, files);
+  const qa = runFullQa(skuDir, rootDir, rulesFile, files, id);
   const result = { ok: !qa.errors.length, sampleNotice: qa.sampleNotice, skuDir,
     errors: qa.errors, warnings: qa.warnings, passed: qa.passed };
   if (!body.workflowId || !result.ok) return result;

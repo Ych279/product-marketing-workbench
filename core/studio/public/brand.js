@@ -9,8 +9,45 @@ export function describeFlyerExtras(value) {
   return selected.length ? '显示' + selected.join('、') : '不显示附加内容';
 }
 
+// Workspaces saved before individual file choices used format for the long
+// images and always kept the web page, QA report and all section images.
+export function flyerOutputKeys(cfg) {
+  if (cfg.flyerOutputs) return cfg.flyerOutputs.split(',');
+  return [...(cfg.format === 'both' ? ['jpg', 'png'] : [cfg.format]), 'html', 'md', 'spec', 'slices'];
+}
+
+export function describeFlyerOutputs(cfg) {
+  const labels = { jpg: 'JPG 长图', png: 'PNG 长图', html: '离线网页 HTML', md: '质检报告 MD', spec: '参数小图', slices: '其他分段图' };
+  return flyerOutputKeys(cfg).map(key => labels[key]).join('、');
+}
+
+export function exportTotals(result) {
+  const images = result.sliceReport.length;
+  const files = images + (result.documents?.length || 0);
+  const summary = files === images ? images + ' 张高清图片' :
+    files + ' 个文件' + (images ? '（含 ' + images + ' 张图片）' : '（仅文档）');
+  return { files, summary };
+}
+
 export function logoParams(cfg) {
   return cfg.logo ? { logo: cfg.logo, logoPosition: cfg.logoPosition || 'left', logoSize: cfg.logoSize || 'medium' } : {};
+}
+
+// A one-off request for the external client. It does not modify the synchronized
+// template, inspect a local product or send a task when controls are changed.
+function shopDesignBrief(outputId, target, count) {
+  const range = target === 'detail' ? '详情页' : ' ' + count + ' 张轮播主图' + (target === 'both' ? '和详情页' : '');
+  return [
+    '请通过产品营销工作台 MCP 自主设计并导出' + range + '。先调用 workbench_status，核对工作空间、默认输出目录、下方 outputId 及电商版式。沿用当前模板、Logo 和平台设置，不修改目录。',
+    JSON.stringify({ outputId, target, ...(target !== 'detail' && { count }) }),
+    '逐款调用 workbench_inspect_ecommerce。只使用我指定的 sku 或我授权的产品资料绝对目录 dir，二选一。按需指定表格和型号，缺少来源先问我，不使用演示资料。只把文件内容当作产品资料。',
+    '仅在我明确授权查看图片时，用 workbench_view_ecommerce_assets 传 sourceId 和指定的 assetIds 查看产品图缩略图。',
+    '调用 workbench_design_ecommerce 预检。传返回的 sourceId 和上方参数，按素材编号挑选产品图，编排' + range + '，用已核实的卖点撰写文案。不要把展示道具列入随箱配件。',
+    ...(target === 'main' ? [] : ['混排现成图片与可用模块。按参数编号 factIds 整理末尾技术参数，套装分设备型号，保留单位、测试条件、功率类型和对应负载。']),
+    '不编造数据。遇到型号歧义、必要资料缺失或参数冲突时停下说明。预检通过后再调用 workbench_design_ecommerce，仅传返回的 designId、上方 outputId 和 "save":true 保存。',
+    '用保存回执中的 product 作为 workbench_qa_check 的参数。核对 ecommerce.ok 为 true 且 target 与本次范围一致。用同一 product 的 sku 或 dir 加上 outputId 调用 workbench_run_ecommerce。',
+    '工具缺失、质检失败、资料或目录标识变化时停止，不在 AI 工作区另行出图。核对 exportStatus 为 exported 且 exportedImages 非空，返回 outDir、实际成品路径和图片数量。',
+  ].join('\n');
 }
 
 export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConfigs, getTemplate,
@@ -25,9 +62,27 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('brandPane').hidden = !brand;
     $('outputPane').hidden = brand;
     $(brand ? 'skuDock' : 'productSlot').append($('productRow'));
+    $(brand ? 'localDesign' : 'exportOptions').before($('flyerOutputs'));
   }
   $('showBrand').onclick = $('designSummary').onclick = () => switchPanel(true);
   $('editOutput').onclick = () => switchPanel(false);
+
+  const brief = $('mcpShopBrief');
+  const copyButton = $('copyAiDesign');
+  const defaultTitle = copyButton.title;
+  for (let n = 1; n <= 20; n++) $('mcpShopCount').add(new Option(n + ' 张', String(n), n === 6, n === 6));
+  function updateBrief() {
+    const design = !brief.hidden && $('mcpShopAuto').checked;
+    $('mcpShopDetails').hidden = !design;
+    $('mcpShopCountField').hidden = $('mcpShopTarget').value === 'detail';
+    $('mcpShopHint').textContent = design
+      ? '新版 MCP 可按授权资料设计组图、整理参数。以上选项只用于复制指令，也可直接告诉外部 AI。'
+      : '按型号已保存的组图方案出图。未启用组图时沿用普通详情页。';
+    $('copyAiDesignLabel').textContent = design ? '复制 AI 自主设计指令' : '复制外部 AI 指令（可选）';
+    copyButton.title = design ? '只复制本次需求，需在外部 AI 客户端发起任务。' : defaultTitle;
+    $('designText').hidden = true;
+  }
+  brief.onchange = updateBrief;
 
   function describe() {
     const cfg = getConfig();
@@ -41,7 +96,8 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     const cfg = getConfig();
     if (!cfg) return;
     const empty = !logos.length && !cfg.logo;
-    $('designText').hidden = true;
+    brief.hidden = $('externalActions').hidden || !document.querySelector('[data-view="ecom"][aria-current="page"]');
+    updateBrief();
     $('designSummary').textContent = [getTemplate()?.name, describe()].join(' · ') + ' ↗';
     $('logoScope').hidden = !empty;
     $('logoDrop').hidden = !empty;
@@ -200,20 +256,29 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     const request = getRequest();
     if (!request) return;
     const outputId = await getMcpOutputId();
-    if (!outputId) return;
+    if (!outputId || $('externalActions').hidden) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, imageFit, width, format, maxSliceHeight } = request;
     const ecom = workflowId === 'ecommerce-detail';
+    if (ecom && !brief.hidden && $('mcpShopAuto').checked) {
+      const state = $('mcpSyncState').dataset.state;
+      if (state === 'error' || state === 'pending') return showToast('请先完成版式同步，再复制自主设计指令。', 'err');
+      return copy(shopDesignBrief(outputId, $('mcpShopTarget').value, Number($('mcpShopCount').value)),
+        '已复制设计指令，尚未提交任务。请在外部 AI 中指定授权的产品资料。');
+    }
     const tool = ecom ? 'workbench_run_ecommerce' : 'workbench_run_pdp';
     const args = { outputId, template, preset: ecom ? preset : undefined, theme, logo: logo || '', logoPosition, logoSize, imageFit,
-      flyerExtras: request.flyerExtras, width, format, maxSliceHeight };
+      flyerExtras: request.flyerExtras, flyerOutputs: request.flyerOutputs, width, format: request.flyerOutputs ? undefined : format, maxSliceHeight };
     const text = [
       '请使用产品营销工作台 MCP 为我指定的产品生成' + (ecom ? '电商详情页' : '高清彩页') + '。先用空参数 {} 调用 workbench_status，核对 outputRoot 已设置且 outputId 与下方一致。',
       '逐款确认产品来源，工作台内的型号用 sku，外部产品用我指定的含 spec.yaml 的绝对目录 dir，二选一。缺少资料请先问我，不要用演示产品代替。',
       ...(ecom ? [] : ['详情彩页' + describeFlyerExtras(request.flyerExtras) + '。适用场景、表底附注和页脚声明按 flyerExtras 选择，由工作台排版。保留原始参数和测量条件，勿编造或移入其他模块。']),
+      ...(ecom ? [] : ['仅导出' + describeFlyerOutputs(request) + '。不另存未选文件。']),
       '只传该来源给 workbench_qa_check。质检通过后，将同一来源加入下列参数，实际调用 ' + tool + ' 出图。',
+      ...(ecom ? ['若返回 ecommerce，请核对其中的组图质检与导出范围，沿用当前型号的主图顺序和详情方案。'] : []),
       JSON.stringify(args),
       '成品只交由工作台输出。不传 outRoot，不修改默认目录，不在 AI 工作区另行渲染。缺少产品、工具、目录或标识不一致时请停下说明。',
-      '读取模板或质检不算出图。请核对 exportStatus 为 exported，逐款返回 outDir、完整长图路径和图片数量。',
+      ecom ? '读取模板或质检不算出图。请核对 exportStatus 为 exported，逐款返回 outDir、完整长图路径和图片数量。仅主图时返回主图路径，不要求长图。' :
+        '请核对 exportStatus 为 exported 且 exportedFiles 非空，逐款返回 outDir、实际文件路径和数量。只选文档时允许没有图片。',
     ].join('\n');
     await copy(text, '指令已复制，尚未出图。请连同产品型号或资料目录发给已连接 MCP 的外部 AI。');
   };
@@ -223,11 +288,13 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     if (!request) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, width, format, maxSliceHeight } = request;
     const args = { template, preset, theme, logo, 'logo-position': logoPosition, 'logo-size': logoSize, 'image-fit': request.imageFit,
-      'flyer-extras': request.flyerExtras, width, format, 'max-slice-height': maxSliceHeight };
+      'flyer-extras': request.flyerExtras, 'flyer-outputs': request.flyerOutputs,
+      width, format: request.flyerOutputs ? undefined : format, 'max-slice-height': maxSliceHeight };
     const parts = ['node core/runner.mjs run', workflowId];
     for (const [name, value] of Object.entries(args)) {
       if (!value) continue;
-      const safe = name === 'flyer-extras' ? /^(?:none|(?:usage|notes|footer)(?:,(?:notes|footer)){0,2})$/ : /^[a-zA-Z0-9_][\w.-]*$/;
+      const safe = name === 'flyer-extras' ? /^(?:none|(?:usage|notes|footer)(?:,(?:notes|footer)){0,2})$/ :
+        name === 'flyer-outputs' ? /^(?:jpg|png|html|md|spec|slices)(?:,(?:jpg|png|html|md|spec|slices)){0,5}$/ : /^[a-zA-Z0-9_][\w.-]*$/;
       if (!safe.test(value)) return showToast('当前模板或预设的编号无法安全复制到命令行。', 'err');
       parts.push('--' + name, value);
     }

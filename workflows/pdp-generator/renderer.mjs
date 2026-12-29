@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getSectionTableRef, loadTableFile, resolveSectionTablePath, specColumns } from './table-loader.mjs';
 import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
+import { portableImageFile, portableImageResolver } from './portable-html.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 import { fitProductImages } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
+import { prepareComposition } from '../ecommerce-detail/composition.mjs';
+import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
 
 const ESC_MAP = {
   '&': '&amp;',
@@ -486,6 +489,11 @@ function renderAcousticMetrics(sec, idx) {
   `;
 }
 
+function specSheetMarker(groups) {
+  return groups.some(g => g.rows?.some(row =>
+    String(row.label ?? '').trim() && String(row.value ?? '').trim())) ? 'true' : 'empty';
+}
+
 function renderStageSpecs(sec, idx, groups, footnote) {
   // Lift only a supplied type into the ribbon. Other rows retain their group
   // and reading order. Paired cells share a physical row for safe slice cuts.
@@ -506,7 +514,7 @@ function renderStageSpecs(sec, idx, groups, footnote) {
         `<tr>${pair(r)}${pair(rows[half + i])}</tr>`).join('')}</tbody></table>
     </div>`;
   }).join('');
-  return `<section class="pdp-section stage-specs" data-slice="${esc(sec.id || `specs-${idx}`)}">
+  return `<section class="pdp-section stage-specs" data-slice="${esc(sec.id || `specs-${idx}`)}" data-spec-sheet="${specSheetMarker(groups)}">
     <div class="stage-ribbon"><h2>详细参数</h2>
       <div>${caption !== '详细参数' ? caption : ''}</div>
     </div>
@@ -569,7 +577,7 @@ function renderSpecSheet(sec, idx, skuDir, display, stage) {
     .join('');
 
   return `
-    <section class="pdp-section${alt}" data-slice="${esc(sec.id || `specs-${idx}`)}">
+    <section class="pdp-section${alt}" data-slice="${esc(sec.id || `specs-${idx}`)}" data-spec-sheet="${specSheetMarker(groups)}">
       ${renderSectionHeader(sec)}
       ${groupsHtml}
       ${footnote}
@@ -645,16 +653,49 @@ function applyTemplateSectionRules(sections, template) {
   return list;
 }
 
+// The two workflows share spec.yaml. The e-commerce plan must never change
+// the flyer, including its QA, template, and legacy section order.
+export function specForWorkflow(spec, workflowId, skuDir, inputs) {
+  if (workflowId === 'ecommerce-detail' && spec?.ecommerce?.enabled) {
+    return prepareComposition(spec, skuDir, inputs);
+  }
+  if (!spec?.ecommerce) return spec;
+  const { ecommerce, ...plain } = spec;
+  return plain;
+}
+
+export function mainImageSections(cards) {
+  return cards.map((card, i) => ({
+    type: 'shop_card', id: 'shop-main-' + String(i + 1).padStart(2, '0'), card,
+    image: card.backgroundImage, items: card.items,
+  }));
+}
+
+function resolvePage(options) {
+  const { rootDir, workflowId = 'pdp-generator', templateId, templateObj, skuDir } = options;
+  const spec = specForWorkflow(options.spec, workflowId, skuDir);
+  const template = templateObj || loadWorkflowTemplate(rootDir, workflowId, templateId || spec.template);
+  const composition = workflowId === 'ecommerce-detail' && spec.ecommerce?.enabled ? spec.ecommerce : null;
+  const main = composition && (composition.target === 'main' ||
+    (options.compositionPreview === 'main' && composition.target !== 'detail'));
+  // The composer stores the final order. Applying an older custom template's
+  // hide/sort list here would silently remove or displace the final specs.
+  const sections = main && composition.target === 'both' ? mainImageSections(composition.main)
+    : composition ? spec.sections : applyTemplateSectionRules(spec.sections || [], template);
+  return { ...options, spec, template, sections, composition, main };
+}
+
 // Analyze exactly the visible product photos. Interface diagrams have pin
 // coordinates in the original image and must never pass through this path.
 export async function renderWorkflowPage(options) {
-  const { skuDir, spec, templateObj, imageFit } = options;
+  const page = resolvePage(options);
+  const { skuDir, sections, imageFit } = page;
   const tables = new Map(), files = new Set();
-  if (imageFit.mode === 'auto') {
-    for (const sec of applyTemplateSectionRules(spec.sections || [], templateObj)) {
+  if (imageFit?.mode === 'auto') {
+    for (const sec of sections) {
       if (sec.image_fit === 'template') continue;
       if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
-      if (sec.type === 'highlights') {
+      if (sec.type === 'highlights' || (sec.type === 'shop_card' && sec.card.type === 'grid')) {
         for (const item of sec.items || []) if (item.image) files.add(item.image);
       }
       if (sec.type === 'image_table') {
@@ -665,8 +706,9 @@ export async function renderWorkflowPage(options) {
       }
     }
   }
+  if (page.portable) for (const file of files) portableImageFile(skuDir, file);
   const fits = await fitProductImages(skuDir, files, imageFit);
-  const html = renderDetailPageHtml({ ...options, fits, tables });
+  const html = renderDocument({ ...page, fits, tables });
   return { html, adjusted: fits.size, total: files.size };
 }
 
@@ -689,14 +731,62 @@ const fitCss = `
   }
 `;
 
-export function renderDetailPageHtml({
+// The final technical data block follows the same DOM row boundaries as an
+// ordinary spec sheet. Scope the print palette to it, not the source modules.
+const shopSpecCss = `
+  .pdp-canvas [data-slice="shop-specs"] {
+    width:100%; container-type:inline-size; padding:0; border:0;
+    background:white; color:#192738; overflow-wrap:anywhere;
+  }
+  [data-slice="shop-specs"] .sec-header {
+    display:block; margin:0 0 4cqw; padding:5cqw 5.5cqw;
+    border:0; text-align:left; background:linear-gradient(100deg,#101a29,#2b3d54);
+  }
+  [data-slice="shop-specs"] .sec-eyebrow {
+    display:block; margin:0 0 1.4cqw; font:600 2.5cqw/1.2 "Segoe UI",sans-serif;
+    color:#edc588; letter-spacing:.2em;
+  }
+  [data-slice="shop-specs"] .sec-eyebrow::before,
+  [data-slice="shop-specs"] .sec-eyebrow::after { display:none; }
+  [data-slice="shop-specs"] .sec-title {
+    margin:0; color:white; font-size:5.6cqw; line-height:1.25; letter-spacing:.045em;
+  }
+  [data-slice="shop-specs"] .spec-group {
+    margin:0 5cqw; border:none; border-radius:0; background:white;
+  }
+  [data-slice="shop-specs"] .spec-group:last-child { margin-bottom:5cqw; }
+  [data-slice="shop-specs"] .spec-group__head {
+    background:#eaf0f6; color:#21374d; font-size:3.6cqw; line-height:1.42;
+    padding:1.85cqw 2.7cqw; letter-spacing:0; border:0;
+  }
+  [data-slice="shop-specs"] .spec-group__head::before {
+    content:""; display:inline-block; background:#b57f34; width:.74cqw; height:3.4cqw;
+    margin-right:1.9cqw; vertical-align:-.4cqw;
+  }
+  [data-slice="shop-specs"] .spec-table { table-layout:fixed; }
+  [data-slice="shop-specs"] .spec-table tr { border:0; }
+  [data-slice="shop-specs"] .spec-table :is(th,td) {
+    padding:2.2cqw 2.7cqw; color:inherit; text-align:left;
+    background:white; border-bottom:1px solid #e1e7ee;
+    font-size:3.5cqw; line-height:1.46; font-variant-numeric:tabular-nums;
+  }
+  [data-slice="shop-specs"] .spec-table th { width:40%; color:#506378; font-weight:400; }
+`;
+
+export function renderDetailPageHtml(options) {
+  return renderDocument(resolvePage(options));
+}
+
+function renderDocument({
   spec,
   skuDir,
   outDir,
   rootDir,
   workflowId = 'pdp-generator',
-  templateId,
-  templateObj,
+  template,
+  sections,
+  composition,
+  main,
   logo,
   imageFit,
   fits,
@@ -707,12 +797,11 @@ export function renderDetailPageHtml({
   flyerExtras,
   width,
   imgUrlTransform,
+  portable = false,
 }) {
-  const template =
-    templateObj || loadWorkflowTemplate(rootDir, workflowId, templateId || spec.template);
   const themeName = themeOverride || spec.theme || template?.defaults?.theme || 'dark-gold';
   if (!/^[\w-]+$/.test(themeName) || !/^[\w-]+$/.test(activePack)) throw new Error('主题名或规则包名无效');
-  const effectiveWidth = Number(width) || Number(template?.defaults?.width) || 750;
+  const effectiveWidth = main ? composition.size : Number(width) || Number(template?.defaults?.width) || 750;
 
   const themesDir = resolveThemeDir(rootDir, activePack);
   const baseCssPath = path.join(themesDir, 'base.css');
@@ -737,8 +826,11 @@ export function renderDetailPageHtml({
     footer: !flyer || extras.includes('footer'),
   };
   const stage = flyer && template?.layout === 'stage-teal';
-  const sections = applyTemplateSectionRules(spec.sections || [], template);
-  const resolveUrl = imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
+  if (portable && logo && !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(logo.src)) {
+    throw new Error('导出网页需要已核对的本机公司 Logo。');
+  }
+  const resolveUrl = portable ? portableImageResolver(skuDir) : imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
+  const imageSources = portable ? 'data:' : "'self' file:" + (logo ? ' data:' : '');
   const imgUrl = (filename) => esc(resolveUrl(filename));
 
   const photoFor = sec => filename => {
@@ -754,6 +846,12 @@ export function renderDetailPageHtml({
     .map((sec, idx) => {
       const photo = photoFor(sec);
       switch (sec.type) {
+        case 'shop_card':
+          if (!composition) throw new Error('电商组图仅可用于已启用的电商方案。');
+          return renderShopCard(sec.card, {
+            src: resolveUrl, productPhoto: photo, square: main, id: sec.id,
+            logoHtml: logo && idx === 0 ? renderBrand(logo) : '',
+          });
         case 'hero': {
           const hero = display.usage ? sec : flyerHero(sec);
           if (stage) {
@@ -784,7 +882,7 @@ export function renderDetailPageHtml({
     }).filter(Boolean);
 
   // Attach to the first visible slice even when the template hides/reorders the hero.
-  if (logo && sections[0]?.type !== 'hero') {
+  if (logo && !['hero', 'shop_card'].includes(sections[0]?.type)) {
     if (!bodySections.length) throw new Error('当前模板没有可放置公司 Logo 的可见模块。');
     bodySections[0] = bodySections[0].replace(/<section\b[^>]*>/, start => start + renderBrand(logo));
   }
@@ -798,7 +896,8 @@ export function renderDetailPageHtml({
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:${logo ? ' data:' : ''}; style-src 'unsafe-inline'; base-uri 'none'" />
+  ${composition ? `<meta name="shop-target" content="${composition.target}" data-main-size="${composition.size}" />` : ''}
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imageSources}; style-src 'unsafe-inline'; base-uri 'none'" />
   <meta name="viewport" content="width=${effectiveWidth}, initial-scale=1.0" />
   <title>${esc(meta.title || meta.model || '产品详情彩页')}</title>
   <style>
@@ -808,12 +907,13 @@ export function renderDetailPageHtml({
     ${logo ? logoCss : ''}
     ${templateCss}
     ${imageFit && imageFit.mode !== 'template' ? fitCss : ''}
+    ${composition ? shopCss + (main ? '' : shopSpecCss) : ''}
   </style>
 </head>
 <body data-template="${esc(template?.id || 'default')}" data-theme="${esc(themeName)}">
   <main class="pdp-canvas">
     ${bodySections.join('\n')}
-    ${display.footer ? `<footer class="pdp-footer">${nl2br(footerText)}</footer>` : ''}
+    ${display.footer && !composition ? `<footer class="pdp-footer">${nl2br(footerText)}</footer>` : ''}
   </main>
 </body>
 </html>

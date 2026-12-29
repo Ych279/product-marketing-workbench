@@ -1,3 +1,5 @@
+import { exportTotals } from './brand.js';
+
 const $ = id => document.getElementById('batch' + id);
 const make = (type, text, cls) => {
   const el = document.createElement(type);
@@ -52,6 +54,10 @@ export function initBatch({ api, context, setWorking, onResult, chooseOutput, ch
       const btn = make('button', '打开目录', 'link-btn');
       btn.onclick = () => post('open-folder', { path: row.result.outDir }).catch(e => details(e.message));
       node.append(btn);
+      if (config.workflowId === 'pdp-generator') {
+        details(exportTotals(row.result).summary);
+        (row.result.outputWarnings || []).forEach(details);
+      }
     } else if (row.error) { tag('未生成', 'is-error'); details(row.error); }
     else if (!row.qa) tag('尚未检查');
     else if (row.qa.sampleNotice || !row.qa.ok || !row.qa.review) {

@@ -1,6 +1,6 @@
 import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
-import { initBrand, logoParams, describeFlyerExtras } from './brand.js';
+import { initBrand, logoParams, describeFlyerExtras, flyerOutputKeys, describeFlyerOutputs, exportTotals } from './brand.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -54,6 +54,12 @@ function showToast(msg, type = 'info') {
 }
 
 let pendingWrites = 0;
+let shopSession = null;
+let shopLoading = false;
+let shopTarget = '';
+let shopSize = 0;
+let shopPreview = 'detail';
+let shopSource = '';
 async function api(url, opts = {}) {
   const writing = opts.method === 'POST' && !url.startsWith('/api/update/');
   if (writing) pendingWrites++;
@@ -179,7 +185,7 @@ async function requestUpdate(action = 'status') {
 function hasTemporaryRenderSettings() {
   return pendingDesigns.size || $('tempOutRoot').value.trim() || Object.entries(appState.renderState).some(([id, cfg]) => {
     const preferred = preferredRender(id);
-    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight', 'logo', 'logoPosition', 'logoSize', 'imageFit', 'flyerExtras']
+    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight', 'logo', 'logoPosition', 'logoSize', 'imageFit', 'flyerExtras', 'flyerOutputs']
       .some(key => cfg[key] !== preferred[key]);
   });
 }
@@ -208,6 +214,7 @@ function canCloseDesktop() {
   const unsaved = [...draftSettings];
   if (assistant.isDirty()) unsaved.push('业务记忆草稿');
   if (editedFields.size) unsaved.push('素材与文案');
+  if (shopSession?.isDirty()) unsaved.push('电商组图');
   if (hasTemplateDraft()) unsaved.push('新模板');
   if (!$('newSkuModal').hidden && $('newSkuName').value.trim()) unsaved.push('新型号');
   if (hasTemporaryRenderSettings()) unsaved.push('临时导出设置');
@@ -276,6 +283,7 @@ function renderDefaults(id, templateId, presetName = '') {
 function setRenderDefaults(id, templateId, presetName) {
   const cfg = renderConfigs()[id];
   const design = { ...logoParams(cfg), imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras };
+  if (cfg.flyerOutputs) Object.assign(design, { flyerOutputs: cfg.flyerOutputs, format: cfg.format });
   Object.assign(cfg, renderDefaults(id, templateId, presetName), design);
   if (appState.externalMode) queueMcpDesign(id);
 }
@@ -298,7 +306,13 @@ function preferredRender(id, external = false) {
       Object.assign(preferred, { width: String(width), maxSliceHeight: String(maxSliceHeight), format, theme });
     }
   }
+  if (id === 'pdp-generator' && saved?.flyerOutputs) applyFlyerOutputs(preferred, saved.flyerOutputs.split(','));
   return preferred;
+}
+
+function applyFlyerOutputs(cfg, keys) {
+  cfg.flyerOutputs = keys.join(',');
+  cfg.format = keys.includes('png') ? (keys.includes('jpg') ? 'both' : 'png') : 'jpg';
 }
 
 function applyPreferences(id) {
@@ -311,7 +325,7 @@ function renderConfigs() {
 
 function designSettings(cfg) {
   return {
-    template: cfg.template, preset: cfg.preset || '', imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras,
+    template: cfg.template, preset: cfg.preset || '', imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras, flyerOutputs: cfg.flyerOutputs,
     logo: cfg.logo || '', logoPosition: cfg.logoPosition, logoSize: cfg.logoSize,
     options: { theme: cfg.theme || '', width: Number(cfg.width), format: cfg.format, maxSliceHeight: Number(cfg.maxSliceHeight) },
   };
@@ -418,7 +432,7 @@ function renderRequest() {
     return null;
   }
   return { workflowId: appState.activeRenderWorkflow, template: cfg.template, ...logoParams(cfg), imageFit: cfg.imageFit,
-    flyerExtras: cfg.flyerExtras,
+    flyerExtras: cfg.flyerExtras, flyerOutputs: cfg.flyerOutputs,
     preset: cfg.preset || undefined, theme: cfg.theme || undefined, width: Number(cfg.width),
     format: cfg.format, maxSliceHeight: Number($('maxSliceInput').value), outRoot: getEffectiveOutRoot() };
 }
@@ -598,7 +612,7 @@ function setExternalMode(external) {
   $('exportLabel').textContent = external ? 'MCP 导出' : '导出';
   $('exportsHint').textContent = external
     ? '告诉已连接的外部 AI 产品型号或资料目录。通过工作台 MCP 出图后，再点「MCP 导出」查看。'
-    : '在本机生成图片，或让外部 AI 通过 MCP 出图后再打开「导出」。只查看模板不会产生导出记录。';
+    : '在本机导出，或让外部 AI 通过 MCP 导出后再打开「导出」。只查看模板不会产生导出记录。';
   brand.switchPanel(true);
   markDraft();
   switchSubtab('preview');
@@ -614,13 +628,50 @@ function bannerOutputRoot() {
 
 function updateRunButton() {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
+  const localShop = isEcom && !appState.externalMode;
+  if (shopSource !== productQueryString()) {
+    shopSource = productQueryString();
+    shopTarget = '';
+    shopSize = 0;
+    shopPreview = 'detail';
+  }
+  $('shopLaunch').hidden = !localShop;
+  $('openShop').disabled = !localShop || shopLoading || appState.exporting;
+  $('shopSummary').textContent = !getProductSource() ? '先到「产品与导出」选择型号' :
+    ({both:'已启用 · 轮播主图和详情页', main:'已启用 · 仅导出轮播主图', detail:'已启用 · 仅导出详情页'})[shopTarget] || '轮播主图、自由拼图与技术参数';
+  $('shopPreviewSwitch').hidden = !localShop || shopTarget !== 'both';
+  for (const button of $('shopPreviewSwitch').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.shopPreview === shopPreview));
+  }
   $('btnRunPdp').disabled = appState.externalMode || appState.exporting || !getEffectiveOutRoot() || !getProductSource();
-  $('btnRunPdp').textContent = appState.exporting ? '正在生成图片…' :
-    isEcom ? '本机生成电商详情页' : '本机生成高清彩页';
+  $('btnRunPdp').textContent = appState.exporting ? '正在生成…' :
+    isEcom ? ({main:'本机生成轮播主图',both:'本机生成主图与详情页'})[shopTarget] || '本机生成电商详情页' :
+    currentRenderCfg()?.flyerOutputs ? '本机导出所选内容' : '本机生成高清彩页';
   $('openBatch').disabled = appState.externalMode || appState.exporting;
   const cfg = currentRenderCfg();
-  if (cfg) $('outputSummary').textContent = Number(cfg.width) * 2 + ' px · ' +
-    (cfg.format === 'both' ? 'PNG + JPG' : cfg.format.toUpperCase()) + ' · 分段 ' + (cfg.maxSliceHeight || '未填');
+  if (cfg) {
+    if (!isEcom) {
+      const keys = flyerOutputKeys(cfg);
+      const summary = describeFlyerOutputs(cfg);
+      const hasSections = keys.includes('spec') || keys.includes('slices');
+      $('flyerOutputBrief').textContent = keys.length <= 2 ? summary :
+        keys.map(key => ({ spec: '参数小图', slices: '分段图' })[key] || key.toUpperCase()).join('、');
+      $('showFlyerOutputs').title = summary;
+      $('outputSummary').textContent = Number(cfg.width) * 2 + ' px' + (hasSections ? ' · 分段 ' + (cfg.maxSliceHeight || '未填') : '');
+      $('flyerOutputsHint').textContent = [
+        '已选 ' + keys.length + ' 项，可多选。',
+        keys.includes('html') && '网页内嵌图片，可单独转发。',
+        keys.includes('spec') && '参数小图需要产品参数表。',
+        hasSections && '分段格式为 ' + (cfg.format === 'png' ? 'PNG' : 'JPG') + '。',
+      ].filter(Boolean).join('');
+      return;
+    }
+    const format = cfg.format === 'both' ? 'PNG + JPG' : cfg.format.toUpperCase();
+    const detail = Number(cfg.width) * 2 + ' px · ' + format + ' · 分段 ' + (cfg.maxSliceHeight || '未填');
+    const main = '主图 ' + shopSize + ' × ' + shopSize + ' px';
+    $('outputSummary').textContent = localShop && shopTarget === 'main' ? main + ' · ' + format :
+      localShop && shopTarget === 'both' ? main + ' · 详情 ' + detail : detail;
+  }
 }
 
 function getProductSource() {
@@ -747,6 +798,10 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
 
   $('tplCardHeading').textContent = isEcom ? '电商详情页模板' : '彩页版式模板';
   $('flyerExtras').hidden = isEcom;
+  $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
+  $('imageFormatField').hidden = !isEcom;
+  const outputs = new Set(isEcom ? [] : flyerOutputKeys(cfg));
+  for (const box of $('flyerOutputs').querySelectorAll('input')) box.checked = outputs.has(box.value);
   $('viewFlyerCopy').hidden = appState.externalMode || !getProductSource();
   $('edSpecUsageField').hidden = isEcom;
   $('extraCopyHeading').textContent = isEcom ? '电商附注与页脚' : '彩页附加内容';
@@ -906,7 +961,7 @@ function applyPreviewZoom() {
   const shell = $('previewShell');
   const available = shell.parentElement.clientWidth;
   if (!available || !currentRenderCfg()) return;
-  const width = Number(currentRenderCfg().width) || 750;
+  const width = frame.contentDocument?.querySelector('.pdp-canvas')?.offsetWidth || Number(currentRenderCfg().width) || 750;
   const height = Math.ceil(frame.contentDocument?.querySelector('.pdp-canvas')?.getBoundingClientRect().height || 900);
   const zoom = appState.zoom === 'fit' ? Math.min(1, available / width) : Number(appState.zoom);
   frame.style.width = width + 'px';
@@ -926,10 +981,18 @@ function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
   }
   if (switchToPreview) switchSubtab('preview');
   const params = previewParams(cfg.template);
+  const localShop = !appState.externalMode && appState.activeRenderWorkflow === 'ecommerce-detail';
+  if (localShop && shopPreview === 'main' && shopTarget === 'both') params.set('compositionPreview', 'main');
   if (cfg.preset) params.set('preset', cfg.preset);
   if (cfg.theme) params.set('theme', cfg.theme);
   if (cfg.width) params.set('width', cfg.width);
   frame.onload = () => {
+    if (localShop) {
+      const meta = frame.contentDocument?.querySelector('meta[name="shop-target"]');
+      shopTarget = meta?.content || '';
+      shopSize = Number(meta?.dataset.mainSize) || 0;
+      updateRunButton();
+    }
     applyPreviewZoom();
     if (showEnd) $('subpane-preview').scrollTop = $('subpane-preview').scrollHeight;
     const photos = frame.contentDocument?.querySelectorAll('[data-product-fit="auto"]');
@@ -1455,11 +1518,81 @@ async function loadProductEditorData({ resetOverrides = false, saved = false } =
   }
 }
 
-async function uploadEditorFile(kind, file, source) {
+async function openShop() {
+  if (appState.externalMode || appState.activeRenderWorkflow !== 'ecommerce-detail' || shopSession ||
+      shopLoading || appState.exporting || productSaving) return;
+  if (!getProductSource()) {
+    $('editOutput').click();
+    return showToast('请先选择产品或新建一个型号。');
+  }
+  if (editedFields.size) return showToast('请先保存「素材与文案」中的修改。','err');
+  const source = productQueryString();
+  const check = () => {
+    if (source !== productQueryString() || appState.externalMode ||
+      appState.activeRenderWorkflow !== 'ecommerce-detail' || editedFields.size || appState.exporting) {
+      throw Error('产品或制作状态已变化，请重新打开组图。');
+    }
+  };
+  const root = $('shopDialog');
+  const fetchData = () => api('/api/pdp/product-data?' + source + '&shop=1');
+  const close = () => {
+    root.close();
+    root.replaceChildren();
+    shopSession = null;
+  };
+  shopLoading = true;
+  updateRunButton();
+  try {
+    const [data] = await Promise.all([fetchData(), import('./shop-specs.js'), import('./shop.js')]);
+    check();
+    if (data.yamlError) throw Error('请先修复产品资料中的 YAML 错误。');
+    if (!data.isDemo && !getEffectiveOutRoot()) {
+      await pickTempOutput('选择本次组图的成品输出目录');
+      if (!getEffectiveOutRoot()) return;
+      check();
+    }
+    const outRoot = getEffectiveOutRoot();
+    root.showModal();
+    shopSession = window.ShopComposer.open({
+      root, data, plan:data.spec.ecommerce || null, close,
+      upload:async files => {
+        check();
+        for (const file of files) await uploadEditorFile('image', file, source, outRoot);
+        invalidateQuality();
+        return fetchData();
+      },
+      save:async plan => {
+        check();
+        await api('/api/pdp/shop-plan', {method:'POST',body:JSON.stringify({
+          ...productPayloadBase(), revision:data.revision, plan, outRoot,
+        })});
+        shopPreview = plan.target === 'main' ? 'main' : 'detail';
+        shopTarget = plan.enabled ? plan.target : '';
+        shopSize = plan.size;
+        close();
+        invalidateQuality();
+        await loadProductEditorData({saved:true});
+        updateRunButton();
+        renderTemplates();
+        refreshPreview();
+        showToast(plan.enabled ? '组合方案已保存，当前型号的本机和 MCP 出图会沿用。' : '方案已停用，已恢复普通详情页。', 'ok');
+      },
+    });
+  } catch (error) {
+    if (root.open) close();
+    throw error;
+  } finally {
+    shopLoading = false;
+    updateRunButton();
+  }
+}
+
+async function uploadEditorFile(kind, file, source, shopOutput) {
   if (file.size > 10 * 1024 * 1024) throw new Error('单个文件不能超过 10 MB');
   const dataBase64 = await readFileAsBase64(file);
   if (source !== productQueryString()) throw new Error('产品已切换，上传已取消');
   const body = { ...productPayloadBase(), filename: file.name, dataBase64 };
+  if (shopOutput) Object.assign(body, { shopUpload:true, outRoot:shopOutput });
   const send = overwrite => api('/api/pdp/upload-' + kind, {
     method: 'POST', body: JSON.stringify({ ...body, overwrite }),
   });
@@ -1467,6 +1600,7 @@ async function uploadEditorFile(kind, file, source) {
     return await send(false);
   } catch (err) {
     if (err.code !== 'ASSET_EXISTS') throw err;
+    if (shopOutput) throw Error('产品中已存在同名图片「' + file.name + '」，请直接选用或重命名后再上传。');
     if (source !== productQueryString() || !window.confirm(`已有同名文件「${file.name}」，确认覆盖原文件吗？`)) {
       throw new Error('已保留原文件');
     }
@@ -1606,22 +1740,51 @@ function renderExportAreaFromState() {
   if (!result) {
     $('exportsEmpty').hidden = false;
     $('exportsContent').hidden = true;
+    $('exportDocuments').replaceChildren();
     $('exportCount').textContent = '0';
     return;
   }
 
   $('exportsEmpty').hidden = true;
   $('exportsContent').hidden = false;
-  $('exportCount').textContent = String(result.sliceReport.length);
-  $('exportSummaryTitle').textContent = [result.skuLabel, result.sliceReport.length + ' 张高清图片', result.template.name,
+  const { files, summary } = exportTotals(result);
+  $('exportCount').textContent = String(files);
+  $('exportCount').title += ' · ' + summary;
+  $('exportSummaryTitle').textContent = [result.skuLabel, summary, result.template.name,
     result.theme, result.flyerExtras && describeFlyerExtras(result.flyerExtras)].filter(Boolean).join(' · ');
   $('exportSummaryPath').textContent = result.outDir;
+  const warnings = Array.isArray(result.outputWarnings) ? result.outputWarnings : [];
+  $('exportWarnings').hidden = !warnings.length;
+  $('exportWarnings').textContent = warnings.join(' ');
 
+  const outputFile = file => '/api/output-file?' + new URLSearchParams({ base: result.outDir, rel: file, _t: Date.now() });
+  const documents = $('exportDocuments');
+  documents.replaceChildren();
+  for (const item of result.documents || []) {
+    const row = document.createElement('div');
+    const label = document.createElement('span');
+    label.textContent = item.kind + ' · ' + item.file + ' · ' + item.sizeKb + ' KB';
+    // WebView2 disables downloads. The file is already in the export directory.
+    const action = document.createElement(appState.serverState.desktop ? 'button' : 'a');
+    action.className = 'link-btn';
+    if (appState.serverState.desktop) {
+      action.type = 'button';
+      action.textContent = '在目录中查看';
+      action.onclick = () => $('btnOpenLastOut').click();
+    } else {
+      action.href = outputFile(item.file);
+      action.download = item.file;
+      action.textContent = '下载';
+    }
+    action.setAttribute('aria-label', action.textContent + ' ' + item.file);
+    row.append(label, action);
+    documents.append(row);
+  }
   const gallery = $('sliceGallery');
   gallery.innerHTML = '';
 
   for (const item of result.sliceReport) {
-    const imgSrc = `/api/output-file?base=${encodeURIComponent(result.outDir)}&rel=${encodeURIComponent(item.file)}&_t=${Date.now()}`;
+    const imgSrc = outputFile(item.file);
     const card = document.createElement('div');
     card.className = 'slice-card';
     card.innerHTML = `
@@ -2132,7 +2295,7 @@ function bindEvents() {
     refreshPreview({ switchToPreview: false });
   };
   window.addEventListener('beforeunload', e => {
-    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty()) {
+    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty() || shopSession?.isDirty()) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -2140,6 +2303,18 @@ function bindEvents() {
   $('btnOpenEditor').addEventListener('click', () => {
     switchSubtab('editor');
   });
+  $('openShop').onclick = () => openShop().catch(error => showToast(error.message,'err'));
+  $('shopDialog').addEventListener('cancel', event => {
+    event.preventDefault();
+    shopSession?.requestClose();
+  });
+  for (const button of $('shopPreviewSwitch').querySelectorAll('button')) {
+    button.onclick = () => {
+      shopPreview = button.dataset.shopPreview;
+      updateRunButton();
+      refreshPreview();
+    };
+  }
   $('openSheetFill').onclick = $('editorSheetFill').onclick = () => sheetFill.open();
 
   $('btnEditorNewSku').addEventListener('click', () => {
@@ -2241,6 +2416,31 @@ function bindEvents() {
     renderTemplates();
     refreshPreview({ showEnd: true });
   };
+  function selectFlyerOutputs(shortcut) {
+    if (appState.activeRenderWorkflow !== 'pdp-generator') return;
+    const boxes = [...$('flyerOutputs').querySelectorAll('input')];
+    if (shortcut) for (const box of boxes) box.checked = shortcut === 'all' || box.value === shortcut;
+    const keys = boxes.filter(box => box.checked).map(box => box.value);
+    if (!keys.length || appState.exporting) {
+      const current = flyerOutputKeys(currentRenderCfg());
+      for (const box of boxes) box.checked = current.includes(box.value);
+      return showToast(appState.exporting ? '请等待当前导出完成。' : '请至少选择一项导出内容。', 'err');
+    }
+    applyFlyerOutputs(currentRenderCfg(), keys);
+    $('formatSelect').value = currentRenderCfg().format;
+    $('designText').hidden = true;
+    if (appState.externalMode) queueMcpDesign('pdp-generator');
+    invalidateQuality();
+    updateRunButton();
+  }
+  $('flyerOutputs').onchange = () => selectFlyerOutputs();
+  $('showFlyerOutputs').onclick = () => {
+    $('flyerOutputs').querySelector('input').focus({ preventScroll: true });
+    $('flyerOutputs').scrollIntoView({ block: 'center' });
+  };
+  for (const button of $('flyerOutputs').querySelectorAll('[data-outputs]')) {
+    button.onclick = () => selectFlyerOutputs(button.dataset.outputs);
+  }
   $('imageFit').onchange = () => {
     currentRenderCfg().imageFit = $('imageFit').value;
     if (appState.externalMode) queueMcpDesign(appState.activeRenderWorkflow);
@@ -2279,6 +2479,7 @@ function bindEvents() {
   });
 
   $('formatSelect').addEventListener('change', (e) => {
+    if (appState.activeRenderWorkflow !== 'ecommerce-detail') return;
     currentRenderCfg().format = e.target.value;
     updateRunButton();
   });
@@ -2350,7 +2551,7 @@ function bindEvents() {
       renderQaReport(check);
       if (!check.ok) {
         switchSubtab('qa');
-        return showToast('存在阻断错误，未生成图片。请按质检提示修正。', 'err');
+        return showToast('存在阻断错误，未导出文件。请按质检提示修正。', 'err');
       }
       if (check.sampleNotice && !window.confirm(check.sampleNotice + '\n仍要导出到「' + outRoot + '」吗？')) return;
       const warnings = check.warnings.filter(message => message !== check.sampleNotice);
@@ -2367,7 +2568,7 @@ function bindEvents() {
         renderQaReport(result.qa);
         switchSubtab('exports');
       }
-      showToast(`生成完成！共导出 ${result.sliceReport.length} 张高清图片`, 'ok');
+      showToast('生成完成！共导出 ' + exportTotals(result).summary, 'ok');
     } catch (err) {
       showToast(err.message, 'err');
     } finally {
@@ -2627,9 +2828,12 @@ function batchContext() {
   }
   const current = external || products.find(p => p.id === appState.selectedSku)?.dir;
   const title = getWfTemplates(request.workflowId).find(t => t.id === request.template)?.name;
-  const description = [request.workflowId === 'ecommerce-detail' ? '电商详情页' : '详情彩页', title,
-    $('themeSelect').selectedOptions[0]?.textContent, request.width * 2 + ' px', $('formatSelect').selectedOptions[0]?.textContent,
-    '分段 ' + request.maxSliceHeight + ' px', $('imageFit').selectedOptions[0]?.textContent, brand.describe(),
+  const flyer = request.workflowId === 'pdp-generator';
+  const hasSections = !flyer || flyerOutputKeys(request).some(key => key === 'spec' || key === 'slices');
+  const description = [flyer ? '详情彩页' : '电商详情页', title,
+    $('themeSelect').selectedOptions[0]?.textContent, request.width * 2 + ' px',
+    flyer ? describeFlyerOutputs(request) : $('formatSelect').selectedOptions[0]?.textContent,
+    hasSections && '分段 ' + request.maxSliceHeight + ' px', $('imageFit').selectedOptions[0]?.textContent, brand.describe(),
     request.flyerExtras && describeFlyerExtras(request.flyerExtras)].filter(Boolean).join(' · ');
   return { request, description, products, current };
 }

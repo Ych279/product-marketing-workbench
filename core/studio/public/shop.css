@@ -1,0 +1,215 @@
+/* Full-screen product composer. The shared renderer owns .shop-card content. */
+#shopDialog {
+  --sc-blue: #1e50ce;
+  --sc-light: #eef4ff;
+  --sc-edge: #dbe2ec;
+  --sc-muted: #5c6b81;
+  --sc-panel: 16px;
+  width: min(1440px, 96vw);
+  height: min(1040px, 94vh);
+  max-width: 100vw;
+  max-height: 100vh;
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 15px;
+  box-shadow: 0 24px 90px #0004;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: white;
+  overflow: hidden;
+}
+#shopDialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+#shopDialog::backdrop { background: rgb(14 23 38 / 56%); }
+#shopDialog [hidden] { display: none !important; }
+#shopDialog :is(.sc-bar,.sc-nav,.sc-foot,.sc-heading,.sc-brand,.sc-settings,.sc-settings label,.sc-toggle,.sc-ops,.sc-modes,.sc-tabs,.sc-cycle) {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+#shopDialog :is(.sc-bar,.sc-nav,.sc-foot,.sc-heading,.sc-cycle) { justify-content: space-between; }
+#shopDialog :where(.sc-btn,.sc-tabs button,.sc-gallery button,.sc-tile,.sc-index button,.sc-line,.sc-field input,.sc-field textarea,.sc-color input,.sc-field select,#shopSection,.sc-settings input,.sc-settings select) {
+  font: inherit;
+  line-height: 1.4;
+  min-width: 0;
+  color: inherit;
+  border-radius: 7px;
+  border: 1px solid var(--sc-edge);
+  padding: 7px 9px;
+  background: white;
+}
+#shopDialog button { cursor: pointer; }
+#shopDialog button:disabled { opacity: .5; cursor: not-allowed; }
+#shopDialog :focus-visible { outline: 2px solid #416feb; outline-offset: 1px; }
+#shopDialog :is(.sc-btn,.sc-tabs button,.sc-gallery button,.sc-line,.sc-tile,.sc-index button):hover:not(:disabled) {
+  border-color: #a2b6ea; background-color: #f8faff; color: var(--sc-blue);
+}
+#shopDialog :is(.sc-tabs button,.sc-line,.sc-gallery button,.sc-btn)[aria-pressed=true] {
+  background-color: var(--sc-light);
+  border-color: var(--sc-blue);
+  color: var(--sc-blue);
+  font-weight: 600;
+}
+#shopDialog .sc-bar {
+  background: #141e2e;
+  color: #f9fbff;
+  padding: 11px 20px;
+  gap: 20px;
+}
+#shopDialog .sc-bar .sc-brand { flex: 1; }
+#shopDialog .sc-logo {
+  display: grid; place-items: center;
+  flex-shrink: 0;
+  width: 28px; height: 28px;
+  background: var(--gold);
+  color: #181e2d;
+  border-radius: 7px;
+  font-weight: 800;
+  font-size: 17px;
+}
+#shopDialog .sc-brand h2 { font-size: 16px; white-space: nowrap; }
+#shopDialog :is(.sc-name,.sc-info strong,.sc-gallery button span,.sc-cycle span,.sc-tile>span) {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#shopDialog .sc-name { margin-left: 4px; padding-left: 12px; border-left: 1px solid #586478; color: #d3dbea; }
+#shopDialog .sc-toggle input { width: 16px; height: 16px; accent-color: var(--gold); cursor: pointer; }
+#shopDialog .sc-close { background: #243042; border-color: #455264; padding: 6px 15px; }
+#shopDialog .sc-nav { padding: 11px var(--sc-panel); border-bottom: 1px solid var(--sc-edge); flex-wrap: wrap; }
+#shopDialog .sc-tabs { gap: 2px; }
+#shopDialog .sc-tabs button { border-color: transparent; padding: 8px 14px; font-size: 14px; font-weight: 600; }
+#shopDialog .sc-tabs button[aria-pressed=true] { border-color: transparent; }
+#shopDialog .sc-settings { flex-wrap: wrap; gap: 15px; }
+#shopDialog #shopSize { width: 82px; }
+#shopDialog .sc-work { display: grid; grid-template-columns: clamp(226px,21%,290px) minmax(0,1fr) clamp(294px,28%,395px); min-height: 0; }
+#shopDialog :is(.sc-rail,.sc-stage,.sc-inspector,.sc-overview,.sc-list,.sc-gallery) {
+  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+#shopDialog :is(.sc-rail,.sc-stage,.sc-edit,.sc-overview) { padding: var(--sc-panel); }
+#shopDialog :is(.sc-rail,.sc-edit,.sc-preview,.sc-insert) { display: flex; flex-direction: column; gap: 13px; }
+#shopDialog .sc-rail { border-right: 1px solid var(--sc-edge); }
+#shopDialog :is(.sc-stage,.sc-overview) { background: #eef1f6; }
+#shopDialog .sc-inspector { border-left: 1px solid var(--sc-edge); }
+#shopDialog .sc-heading b { font-size: 14px; color: var(--text-strong); }
+#shopDialog :is(.sc-heading span,.sc-tile>span,.sc-info small,.sc-hint,.sc-status,.sc-ranges,.sc-overview small,.sc-gallery button span) {
+  font-size: 12px; color: var(--sc-muted); font-weight: 400;
+}
+#shopDialog .sc-list { flex: 1 1 auto; min-height: 84px; display: grid; align-content: start; gap: 6px; padding: 3px; margin: -3px; }
+#shopDialog .sc-line {
+  display: grid;
+  grid-template-columns: 19px 42px minmax(0,1fr);
+  align-items: center;
+  padding: 7px 8px;
+  text-align: left;
+  gap: 8px;
+}
+#shopDialog .sc-line[draggable=true] { cursor: grab; }
+#shopDialog .sc-line.sc-move { border-color: var(--sc-blue); box-shadow: inset 0 -3px var(--sc-blue); }
+#shopDialog .sc-num { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: center; }
+#shopDialog .sc-info { min-width: 0; }
+#shopDialog .sc-info strong { font-weight: 600; margin-bottom: 2px; }
+#shopDialog .sc-info small { font-size: 11px; }
+#shopDialog .sc-thumb {
+  display: grid; width: 42px; height: 42px; align-items: center; overflow: hidden;
+  background: #eef1f6; border: 1px solid var(--sc-edge); border-radius: 5px; pointer-events: none;
+}
+#shopDialog .sc-thumb .shop-card--raw { aspect-ratio: 1; }
+#shopDialog .sc-thumb .shop-raw { height: 100%; position: absolute; inset: 0; }
+#shopDialog .sc-thumb .sc-empty { font-size: 10px; min-height: 38px; padding: 2px; }
+#shopDialog :is(.sc-spec-icon,.sc-block-icon) { width: 28px; height: 31px; place-self: center; border-radius: 2px; }
+#shopDialog .sc-spec-icon { background: linear-gradient(#1a2a42 23%,transparent 23%),repeating-linear-gradient(white 1px,white 4px,#b9c8df 5px,#b9c8df 6px); }
+#shopDialog .sc-block-icon { background: linear-gradient(#193451 25%, #ddd 25% 32%,#5676b2 32% 69%,white 69% 78%, #dbb56b 78%); }
+#shopDialog :is(.sc-ops,.sc-modes) { gap: 5px; }
+#shopDialog :is(.sc-ops,.sc-modes) button { flex: 1 1 auto; padding: 7px 4px; }
+#shopDialog .sc-rail .sc-ops button { padding-inline: 2px; font-size: 12px; }
+#shopDialog .sc-insert { gap: 7px; border-top: 1px solid var(--sc-edge); padding-top: 10px; }
+#shopDialog .sc-add { color: var(--sc-blue); font-weight: 600; }
+#shopDialog .sc-label { color: var(--sc-muted); font-size: 12px; margin-top: 2px; }
+#shopDialog .sc-picture { width: min(100%, 60vh); margin: 0 auto; box-shadow: 0 3px 12px #14233c12; }
+#shopDialog .sc-picture .shop-layer { cursor: move; touch-action: none; user-select: none; }
+#shopDialog .sc-picture .shop-layer.is-selected { outline: 2px dashed #2675ff; outline-offset: -2px; box-shadow: inset 0 0 0 2px white; }
+#shopDialog .sc-cycle { max-width: min(100%,60vh); margin: 0 auto; width: 100%; }
+#shopDialog .sc-cycle button { flex-shrink: 0; }
+#shopDialog .sc-cycle span { font-weight: 550; }
+#shopDialog .sc-empty { display: grid; align-content: center; min-height: 250px; padding: 20px; background: white; text-align: center; color: var(--sc-muted); gap: 10px; }
+#shopDialog .sc-empty b { font-size: 16px; color: var(--text-strong); }
+#shopDialog .sc-section { padding: 8%; background: white; color: #192b41; overflow-wrap: anywhere; }
+#shopDialog .sc-section img { width: 100%; height: auto; display: block; margin-top: 10px; }
+#shopDialog .sc-section strong { display: block; font-size: 1.5em; }
+#shopDialog .sc-section p { margin-top: 10px; }
+#shopDialog .sc-hint { padding: 9px 11px; background: var(--bg-app); border-radius: 7px; line-height: 1.7; }
+#shopDialog :is(.sc-color,.sc-field) { display: grid; min-width: 0; gap: 5px; }
+#shopDialog :is(.sc-field input,.sc-field select,.sc-field textarea,.sc-color input,#shopSection) { width: 100%; }
+#shopDialog .sc-field textarea { resize: vertical; }
+#shopDialog .sc-form { display: grid; grid-template-columns: minmax(0,1fr) 45px; gap: 8px; }
+#shopDialog .sc-color input { padding: 3px; height: 35px; cursor: pointer; }
+#shopDialog .sc-ranges { display: grid; gap: 5px; }
+#shopDialog .sc-ranges label { display: grid; grid-template-columns: 2.5em minmax(0,1fr) 45px; gap: 5px; align-items: center; }
+#shopDialog .sc-ranges output { text-align: right; font-variant-numeric: tabular-nums; }
+#shopDialog .sc-ranges input { width: 100%; min-width: 0; accent-color: var(--sc-blue); }
+#shopDialog .sc-crop { color: var(--sc-muted); font-size: 12px; background: var(--bg-app); padding: 8px 10px; border-radius: 7px; }
+#shopDialog .sc-crop summary { cursor: pointer; color: var(--text-primary); }
+#shopDialog .sc-crop summary span { float: right; color: var(--sc-muted); }
+#shopDialog .sc-crop p { margin-top: 7px; }
+#shopDialog .sc-crop div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px 12px; margin-block: 9px; }
+#shopDialog .sc-crop label { display: flex; gap: 4px; align-items: center; }
+#shopDialog .sc-crop input { font: inherit; width: 100%; min-width: 0; border-radius: 5px; padding: 5px; border: 1px solid var(--sc-edge); }
+#shopDialog .sc-gallery { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; max-height: 350px; padding: 3px; margin: -3px; }
+#shopDialog .sc-gallery button { padding: 4px; }
+#shopDialog .sc-gallery button[aria-pressed=true] span { color: inherit; }
+#shopDialog .sc-gallery img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 4px; background: #f4f6f9; }
+#shopDialog .sc-gallery button span { font-size: 11px; margin-top: 5px; }
+#shopDialog .sc-foot { padding: 12px 20px; gap: 12px; border-top: 1px solid var(--sc-edge); background: white; }
+#shopDialog .sc-message { min-width: 0; overflow-wrap: anywhere; }
+#shopDialog .sc-status { margin-top: 2px; }
+#shopDialog .sc-status.is-error { color: var(--err-text); font-weight: 600; }
+#shopDialog .sc-foot .sc-save { flex-shrink: 0; background: var(--sc-blue); border-color: var(--sc-blue); color: white; font-size: 14px; font-weight: 600; padding: 10px 25px; }
+#shopDialog .sc-foot .sc-save:hover:not(:disabled) { color: white; background: #173fa8; }
+#shopDialog .sc-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 34%); gap: 25px; align-items: start; }
+#shopDialog .sc-overview h3 { margin: 0 0 12px; font-size: 15px; }
+#shopDialog .sc-whole, #shopDialog .sc-sheets { min-width: 0; }
+#shopDialog .sc-tile { display: block; width: 100%; text-align: left; overflow: hidden; }
+#shopDialog .sc-whole .sc-tile { padding: 0; border: 0; border-radius: 0; }
+#shopDialog .sc-whole .sc-tile:hover { outline: 2px solid var(--sc-blue); outline-offset: -2px; }
+#shopDialog .sc-tiles { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 10px; margin-bottom: 25px; }
+#shopDialog .sc-tiles button { max-width: 320px; }
+#shopDialog .sc-tiles .sc-tile>span { margin-top: 9px; }
+#shopDialog .sc-index { display: grid; gap: 6px; margin-bottom: 12px; }
+#shopDialog .sc-index button { display: flex; gap: 12px; padding: 12px; text-align: left; overflow-wrap: anywhere; }
+#shopDialog .sc-index b { color: var(--sc-blue); font-variant-numeric: tabular-nums; }
+@media (max-width: 1060px), (max-height: 760px) {
+  #shopDialog { --sc-panel: 12px; height: 97vh; width: 98vw; }
+  #shopDialog .sc-work { grid-template-columns: 218px minmax(0,1fr) 280px; }
+  #shopDialog :is(.sc-bar,.sc-nav,.sc-foot) { padding: 8px 13px; }
+  #shopDialog :is(.sc-rail,.sc-preview,.sc-edit) { gap: 9px; }
+  #shopDialog .sc-tabs button { padding-inline: 9px; }
+}
+@media (max-width: 825px) {
+  #shopDialog { display: none; width: 100vw; max-width: none; height: 100dvh; border-radius: 0; }
+  #shopDialog[open] { display: grid; }
+  #shopDialog .sc-work { grid-template-columns: minmax(200px,32%) minmax(0,1fr); grid-template-rows: minmax(0, 1fr) minmax(180px,38%); }
+  #shopDialog .sc-inspector { grid-column: 1/-1; border: none; border-top: 1px solid var(--sc-edge); }
+  #shopDialog .sc-edit { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  #shopDialog .sc-edit>*:not(.sc-field,.sc-color,.sc-form,.sc-ops,.sc-hint) { grid-column: 1/-1; }
+  #shopDialog .sc-gallery { grid-template-columns: repeat(5,minmax(0,1fr)); }
+  #shopDialog .sc-tiles { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) {
+  #shopDialog .sc-work,#shopDialog .sc-overview { display: block; }
+  #shopDialog .sc-work { overflow-y: auto; }
+  #shopDialog .sc-rail { border: none; }
+  #shopDialog .sc-list { max-height: 155px; }
+  #shopDialog .sc-edit { display: flex; }
+  #shopDialog .sc-edit>* { width: 100%; }
+  #shopDialog .sc-name { display: none; }
+  #shopDialog .sc-brand h2 { font-size: 14px; }
+  #shopDialog .sc-bar { gap: 6px; }
+  #shopDialog .sc-tabs { flex: 1; }
+  #shopDialog .sc-tabs button { font-size: 13px; padding-inline: 4px; flex: 1; }
+  #shopDialog .sc-settings { gap: 7px; }
+  #shopDialog .sc-settings label { gap: 4px; }
+  #shopDialog :is(#shopSize,#shopTarget) { width: 95px; font-size: 12px; }
+  #shopDialog #shopSize { width: 67px; }
+  #shopDialog .sc-gallery { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #shopDialog .sc-foot .sc-save { padding-inline: 12px; }
+  #shopDialog .sc-whole { margin-top: 20px; }
+}

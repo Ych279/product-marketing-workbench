@@ -42,8 +42,10 @@ import {
   resolveSkuDir,
 } from '../../workflows/pdp-generator/paths.mjs';
 import { renderWorkflowPage } from '../../workflows/pdp-generator/renderer.mjs';
+import { normalizeComposition, anchorSections, prepareComposition, readShopTable } from '../../workflows/ecommerce-detail/composition.mjs';
 import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
 import { normalizeFlyerExtras } from '../../workflows/pdp-generator/flyer-extras.mjs';
+import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
 import {
   getSectionTableRef,
   loadTableFile,
@@ -750,6 +752,13 @@ export function createStudioServer({
       const url = new URL(req.url || '/', `http://${STUDIO_HOST}`);
       const pathname = url.pathname;
 
+      // These browser-safe modules come from the running program, never the personal workspace.
+      if (req.method === 'GET' && (pathname === '/shop-card.js' || pathname === '/shop-specifications.mjs')) {
+        const name = pathname === '/shop-card.js' ? 'card-render.mjs' : 'specifications.mjs';
+        const file = path.resolve(import.meta.dirname, '../../workflows/ecommerce-detail', name);
+        return sendText(res, 200, fs.readFileSync(file, 'utf8'), MIME_TYPES['.js']);
+      }
+
       if (req.method === 'GET' && pathname === '/api/update/status') {
         return sendJson(res, 200, updater.status());
       }
@@ -968,7 +977,10 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
         const settings = { template, preset, options: null };
-        if (workflowId === 'pdp-generator') settings.flyerExtras = normalizeFlyerExtras(body.flyerExtras);
+        if (workflowId === 'pdp-generator') {
+          settings.flyerExtras = normalizeFlyerExtras(body.flyerExtras);
+          if (body.flyerOutputs !== undefined) settings.flyerOutputs = normalizeFlyerOutputs(body.flyerOutputs);
+        }
         if (body.imageFit !== undefined) {
           settings.imageFit = imageFitSettings(definition, body.imageFit).mode;
         }
@@ -1111,6 +1123,7 @@ export function createStudioServer({
 
         const { html } = await renderWorkflowPage({
           spec,
+          compositionPreview: url.searchParams.get('compositionPreview') === 'main' ? 'main' : undefined,
           skuDir,
           rootDir,
           workflowId,
@@ -1171,7 +1184,44 @@ export function createStudioServer({
           productsRoot: resolveProductsRoot(rootDir),
         });
         const data = collectProductData(rootDir, skuDir, previewAssets);
+        if (url.searchParams.get('shop') === '1' && !data.yamlError) {
+          if (data.spec?.ecommerce !== undefined) {
+            data.spec.ecommerce = normalizeComposition(data.spec.ecommerce);
+          }
+          try { data.shopTable = readShopTable(data.spec, skuDir); }
+          catch (error) { data.shopTable = []; data.shopTableError = error.message; }
+        }
         return sendJson(res, 200, data);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/shop-plan') {
+        const body = await readJsonBody(req);
+        if (!body.revision || Boolean(body.sku) === Boolean(body.dir)) {
+          return sendJson(res, 400, {error:'保存组合前请先载入一个明确的型号和资料版本。'});
+        }
+        const skuDir = resolveSkuDir({skuArg:body.sku,dirArg:body.dir,rootDir,productsRoot:resolveProductsRoot(rootDir)});
+        assertWritableSkuDir(rootDir, skuDir);
+        const file = productFile(skuDir,'spec.yaml');
+        try {
+          requireOutputRoot({rootDir,outRootOverride:body.outRoot});
+          checkVersion(file,body.revision);
+          const spec = yaml.load(fs.readFileSync(file,'utf8'));
+          if (!Array.isArray(spec?.sections)) throw new Error('请先修复已有产品模块。');
+          if (spec.ecommerce !== undefined && spec.ecommerce?.version !== 1) {
+            throw new Error('电商配置格式不兼容，已保留原始资料。');
+          }
+          const plan = normalizeComposition(body.plan);
+          spec.ecommerce = plan;
+          if (plan.enabled) {
+            if (plan.target !== 'main') anchorSections(plan,spec);
+            prepareComposition(spec,skuDir);
+          }
+          const content = yaml.dump(spec, {lineWidth:120, noRefs:true});
+          const next = writeEditedFile(file,content,body.revision);
+          return sendJson(res,200,{ok:true,revision:next});
+        } catch (err) {
+          return sendJson(res,err.status || 400,{error:err.message,code:err.code});
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/pdp/table-preview') {
@@ -1196,6 +1246,7 @@ export function createStudioServer({
 
       if (req.method === 'POST' && pathname === '/api/pdp/upload-image') {
         const body = await readJsonBody(req, MAX_UPLOAD_JSON_BYTES);
+        if (body.shopUpload) requireOutputRoot({rootDir,outRootOverride:body.outRoot});
         const skuDir = resolveSkuDir({
           skuArg: body.sku,
           dirArg: body.dir,
@@ -1376,6 +1427,7 @@ export function createStudioServer({
               template: body.template || undefined,
               imageFit: body.imageFit,
               flyerExtras: body.flyerExtras,
+              flyerOutputs: body.flyerOutputs,
               logo: body.logo,
               logoPosition: body.logoPosition,
               logoSize: body.logoSize,
@@ -1393,12 +1445,12 @@ export function createStudioServer({
           });
 
           const delivery = renderDelivery(ctx);
-          if (delivery.outDir && delivery.sliceReport.length) {
+          if (delivery.outDir && (delivery.sliceReport.length || delivery.documents?.length)) {
             recentExports.add(delivery);
           }
           return sendJson(res, 200, { ...delivery, qa: ctx.state.qa });
         } catch (err) {
-          const status = err.code === 'OUTPUT_PATH_REQUIRED' || err.code === 'INVALID_FLYER_EXTRAS' ? 400 : 500;
+          const status = ['OUTPUT_PATH_REQUIRED', 'INVALID_FLYER_EXTRAS', 'INVALID_FLYER_OUTPUTS'].includes(err.code) ? 400 : 500;
           return sendJson(res, status, {
             ok: false,
             code: err.code || 'WORKFLOW_ERROR',
@@ -1410,17 +1462,24 @@ export function createStudioServer({
       if (req.method === 'GET' && pathname === '/api/output-file') {
         const base = path.resolve(url.searchParams.get('base') || '');
         const rel = url.searchParams.get('rel') || '';
+        const document = rel === 'preview.html' || rel === 'qa-report.md';
         const allowed = recentExports.load().some(entry =>
-          entry.outDir === base && entry.sliceReport.some(item => item.file === rel));
+          entry.outDir === base && (document ? entry.documents : entry.sliceReport)?.some(item => item.file === rel));
         if (!allowed) return sendText(res, 403, 'Forbidden output file');
         const target = path.resolve(base, rel);
-        if (!isInsideDir(base, target) || !fs.existsSync(target) || !fs.statSync(target).isFile() ||
+        if (!isInsideDir(base, target) || !fs.existsSync(target) || !fs.lstatSync(target).isFile() ||
+            (document && fs.statSync(target).nlink !== 1) ||
             !isInsideDir(fs.realpathSync(base), fs.realpathSync(target))) {
           return sendText(res, 404, 'File not found');
         }
         const ext = path.extname(target).toLowerCase();
         res.writeHead(200, {
-          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Type': document ? 'application/octet-stream' : MIME_TYPES[ext] || 'application/octet-stream',
+          ...(document && {
+            'Content-Disposition': 'attachment; filename="' + rel + '"',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+          }),
           'Cache-Control': 'no-store',
         });
         fs.createReadStream(target).pipe(res);

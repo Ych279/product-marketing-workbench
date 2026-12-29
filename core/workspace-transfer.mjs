@@ -11,6 +11,7 @@ import { requireOutputRoot } from './config.mjs';
 import { pickFolderDialog } from './select-folder.mjs';
 import { withLibrary } from '../workflows/kb-manager/store.mjs';
 import { normalizeFlyerExtras } from '../workflows/pdp-generator/flyer-extras.mjs';
+import { normalizeFlyerOutputs } from '../workflows/pdp-generator/flyer-outputs.mjs';
 
 const app = fs.realpathSync(path.resolve(import.meta.dirname, '..'));
 const install = path.basename(app) === 'app' && fs.existsSync(path.join(app, '../工作台.exe')) ? path.dirname(app) : app;
@@ -139,6 +140,9 @@ function design(config) {
       }
       if (workflow === 'pdp-generator' && src.flyerExtras !== undefined) {
         item.flyerExtras = normalizeFlyerExtras(src.flyerExtras);
+      }
+      if (workflow === 'pdp-generator' && src.flyerOutputs !== undefined) {
+        item.flyerOutputs = normalizeFlyerOutputs(src.flyerOutputs);
       }
       if (src.options) {
         const options = {};

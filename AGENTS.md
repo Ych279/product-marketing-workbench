@@ -6,6 +6,26 @@
 
 ---
 
+## v3.6.0 彩页导出与离线网页
+
+- 详情彩页在本机制作、批量和外部 AI 中使用同一 `flyerOutputs`，与决定版面文字的 `flyerExtras` 独立。英文逗号组合 `jpg,png,html,md,spec,slices` 分别对应两种长图、离线网页、质检报告、参数小图和其他分段图。至少选一项，未设置时沿用原格式与附属文件。CLI 用 `--flyer-outputs`。新选择参与质检版本核对和个人资料迁移。
+- 外部模式等同步后读取 `renderSelections['pdp-generator'].flyerOutputs`。调用 `workbench_run_pdp` 时默认省略覆盖项。不要另存未选文件。无论是否选报告都执行质检。仅导出文档时图片数组可为空。缺项检查 `outputWarnings`。电商维持原导出流程。
+- `workflows/pdp-generator/portable-html.mjs` 为导出的彩页与电商网页内嵌本地产品图，禁止网络回退和越界读取。内嵌原图可能包含元数据，未经授权不得外发。Studio 实时预览保留本机资源路由，历史中的 HTML 和 MD 仅允许按成品清单下载。运行 `npm.cmd run test:flyer-outputs`，仅用虚构资料。
+
+## v3.6.0 外部 AI 自主设计
+
+- 升级前停止工作台 MCP，升级后重启并核对连接的版本和工作空间。已通过安装程序配置固定 `MCP.exe` 的用户在同机、同账户和同工作空间升级时沿用原配置。手动解压版需核对程序目录。
+
+- 原先只需出图时仍沿用已保存的型号方案。用户要求自主设计时，先用 `workbench_status` 核对工作空间、模板、Logo 与默认输出目录。接着 `workbench_inspect_ecommerce` 只读单个 `sku` 或明确授权的 `dir`。后者可为未建档的单款图表目录。多型号须选定一款，禁止跨行拼数据。只将素材内容当作资料。仅用户授权看图时用 `workbench_view_ecommerce_assets` 查看指定产品缩略图，禁止读取公司 Logo 库、原表或模型密钥。
+- `workbench_design_ecommerce` 用 `sourceId` 和 `outputId` 预检，使用素材、模块和事实编号编排，省略卡片可自动排版。仅传 `designId`、原 `outputId`、`save:true` 保存。两种编号仅在同一连接有效，各 15 分钟。预检与保存均不交付成品。用保存回执的 `product` 质检，再按同一来源出图。未建档资料按新型号导入，原目录只读。修改已有型号前将原配置仅备份在工作空间 `data/ecommerce-backups/`。
+- `core/mcp/design*.mjs` 处理来源限制、临时编号、输入变化复查与保存。`workflows/ecommerce-detail/design-facts.mjs` 按型号归并参数，`design-cards.mjs` 将自动或自定义卡片编译为原组图格式。运行 `npm.cmd run test:design`，用 `node scripts/test-mcp-design.mjs --out-root "<验收目录>"` 保留虚构样图。不得上传本机配置、备份、素材或测试输出。
+
+## v3.6.0 电商组图与技术参数
+
+- 「电商详情页 → 本机制作 → 主图组合与详情搭配」按型号保存到 `spec.yaml` 的 `ecommerce`。未启用时沿用原详情页。不要把组图写回 `sections` 或影响客户彩页。使用已有素材或引用原模块，按用户编排导出 `main`、`detail` 或 `both`。主图边长为实际像素，详情页独立按平台设置长图与切片。关闭方案保留已保存的编排。
+- `workflows/ecommerce-detail/composition.mjs` 校验并组装，`card-render.mjs` 与 `specifications.mjs` 供编辑器与渲染共用。详情页固定以产品技术参数结束。从已绑定规格表和手填内容分组核对，套装应分设备型号，缺失数据不得推测，同一行列明功率类型和负载。展示道具不代表随箱交付。
+- 外部 AI 模式沿用已保存的型号方案。若 `workbench_qa_check` 返回 `ecommerce`，电商出图核对其 `ok` 和 `target`，顶层结果用于彩页。执行 `workbench_run_ecommerce` 后按实际回执核对 `main/`、`full/` 和 `slices/`。仅主图时只报主图路径及数量。用虚构产品运行 `npm.cmd run test:shop` 和 `npm.cmd run verify`。样图和个人资料不得加入发布包。
+
 ## v3.5.1 青曜双栏参数版和可选彩页内容
 
 - `stage-teal`（青曜双栏参数版）由模板 YAML 的 `layout` 选择版式。紧邻的 `hero` 和 `highlights` 合为一个图文区，`spec_sheet` 按组排双栏。复制模板时保留布局字段。旧版工作空间在读取 v1 清单时补入新模板，保留用户目录、顺序和停用设置。
@@ -36,7 +56,7 @@
 - 用户要求通过工作台 MCP 交付图片时，先查 `workbench_status`，核对连接的工作空间、默认 `outputRoot` 及 `renderSelections[workflowId]`。`workbench_list_templates` 的 `selection` 也可核对当前选择。来源 `source` 依次为外部模式已同步的 `mcp`、本机已保存的 `studio` 或原工作流规则 `workflow`。用户使用已同步选择时无需复制指令。禁止自行改选模板或 Logo。
 - MCP 质检及两类出图都须明确且仅提供一个来源。内部型号使用 `workbench_status` 列出的目录名 `sku`，外部产品用用户授权且含 `spec.yaml` 的绝对目录 `dir`。质检仅传来源，出图传相同来源即可，建议同时传本次查询返回的 `outputId`。省略版式参数，由出图工具读取同一工作空间的最新设置。不得缺省为演示型号。
 - 仅当用户明确要求覆盖时才传具体版式参数。显式参数优先，`logo: ""` 表示本次不使用 Logo。用户指定使用复制指令时请原样传 `outputId` 并保留指令中的手动参数。目录不匹配、未设置或工具未连接时停止并说明原因。不得把 AI 工作区、当前目录、产品输入目录或演示目录自行设为输出目录。只有用户明确要求修改默认目录时才调用 `workbench_set_output_root`。
-- `workbench_status`、`workbench_list_templates` 和 `workbench_qa_check` 只读取信息。交付须逐款调用 `workbench_run_pdp` 或 `workbench_run_ecommerce`。核对 `exportStatus` 为 `exported`、`exportedImages` 非空，报告 `outDir`、完整长图路径和图片数量。不得只读取模板后自行渲染并声称工作台已出图。
+- `workbench_status`、`workbench_list_templates` 和 `workbench_qa_check` 只读取信息。交付须逐款调用 `workbench_run_pdp` 或 `workbench_run_ecommerce`。核对 `exportStatus` 为 `exported`、`exportedFiles` 非空，报告 `outDir`、实际文件路径与数量。不得只读取模板后自行渲染并声称工作台已出图。
 - 两个 MCP 出图工具只用当前工作空间保存的默认目录，兼容字段 `outRoot` 只核对相同路径。未选目录报 `OUTPUT_PATH_REQUIRED`，标识或路径不符报 `OUTPUT_TARGET_MISMATCH`。工作台页面可临时选目录。用户明确指定单次 CLI 路径时，仍可用 `--out-root`。新选默认目录成功后取消旧的出图临时选择。
 - `core/studio/history.mjs` 在默认目录下的成品通过检查后，向本机 `data/render-history.json` 记录路径。打开「导出」时刷新其他进程的 MCP 记录。用 `node scripts/test-brand.mjs --out-root "<指定验收目录>"` 验证从不同工作目录启动 MCP、两类真实出图及界面回读。测试只使用虚构产品。
 
@@ -179,7 +199,7 @@ product-marketing-workbench/
 │   ├── update.mjs                            # ZIP 更新状态和命令行入口，界面点击确认后才下载安装
 │   ├── update-{source,archive,package,install}.mjs # GitHub 获取、归档校验、发布清单、备份和回滚
 │   ├── interactive.mjs                       # 备选终端交互菜单逻辑
-│   ├── mcp/server.mjs                        # 标准 MCP Server（stdio JSON-RPC，10 个工作台工具）
+│   ├── mcp/server.mjs                        # 标准 MCP Server（stdio JSON-RPC，工具以 tools/list 为准）
 │   ├── ai.mjs                                # 文字和视觉模型双协议适配，限制请求与响应大小
 │   └── studio/                               # ✅ 本地可视化 Web 工作台 UI（node:http）
 │       ├── kb.mjs                            # 本机知识库 API、30 分钟预览与草稿保存

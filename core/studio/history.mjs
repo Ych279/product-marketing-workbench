@@ -13,7 +13,11 @@ export function renderDelivery({ state, workflow, stepLogs }, source = 'studio')
     ok: true, source, workflowId: workflow.id, skuLabel: state.skuLabel, time: new Date().toISOString(),
     skuDir: state.skuDir, outDir: state.outDir, htmlPath: state.htmlPath, reportPath: state.reportPath,
     template: { id: state.template?.id, name: state.template?.name },
-    ...(workflow.id === 'pdp-generator' && { flyerExtras: state.flyerExtras }),
+    ...(workflow.id === 'pdp-generator' && {
+      flyerExtras: state.flyerExtras, flyerOutputs: state.flyerOutputs, documents: state.documents ?? [],
+      outputWarnings: state.outputWarnings ?? [],
+    }),
+    ...(state.mainHtmlPath && { mainHtmlPath:state.mainHtmlPath }),
     logo: state.logo?.id, theme: state.theme, width: state.width, sliceReport: state.sliceReport, stepLogs,
   };
 }
@@ -30,9 +34,15 @@ export function exportHistory(rootDir, kind) {
         !inside(fs.realpathSync(savedRoot), fs.realpathSync(item.outDir))) return false;
     if (kind === 'table') return typeof item.title === 'string' && Array.isArray(item.files) &&
       item.files.every(f => typeof f === 'string' && inside(item.outDir, f));
+    if (item.outputWarnings !== undefined && (!Array.isArray(item.outputWarnings) ||
+        !item.outputWarnings.every(w => typeof w === 'string'))) return false;
+    if (item.documents !== undefined && (item.workflowId !== 'pdp-generator' ||
+        !Array.isArray(item.documents) || item.documents.length > 2 ||
+        !item.documents.every(d => ['preview.html', 'qa-report.md'].includes(d?.file) &&
+          Number.isFinite(Number(d.sizeKb))))) return false;
     return ['ecommerce-detail', 'pdp-generator'].includes(item.workflowId) &&
       typeof item.template?.name === 'string' && Array.isArray(item.sliceReport) &&
-      item.sliceReport.every(s => typeof s?.file === 'string' && /^(?:slices|full)[\\/][^\\/:]+\.(?:png|jpe?g)$/i.test(s.file)
+      item.sliceReport.every(s => typeof s?.file === 'string' && /^(?:slices|full|main)[\\/][^\\/:]+\.(?:png|jpe?g)$/i.test(s.file)
         && [s.width, s.height, s.sizeKb].every(v => Number.isFinite(Number(v))));
   }
   function load(refresh = false) {

@@ -31,7 +31,7 @@ try {
   const template = 'workflows/pdp-generator/templates/catalog-clean/override.css';
   const custom = { template:'catalog-clean', preset:'', logo, logoPosition:'left', logoSize:'small', flyerExtras:'usage,footer',
     imageFit:'auto', options:{ width:750, format:'png', theme:'studio-silver', maxSliceHeight:1500 } };
-  const external = { ...custom, template:'stage-teal', flyerExtras:'notes' };
+  const external = { ...custom, template:'stage-teal', flyerExtras:'notes', flyerOutputs:'png,html' };
   saveWorkbenchConfig(workspace,{
     paths:{ kbDir:path.join(workspace,'kb'), outputRoot:path.join(workspace,'inbox','成品') },
     ai:{ text:{apiKey:'test-secret-value', baseUrl:'test-secret-value'} },
