@@ -177,18 +177,33 @@ function hiddenColumns(xml) {
   return changes;
 }
 
-export function readMediaSheet(bytes, sheetName, { skipFormulas = false } = {}) {
+// Several sheets of the same catalog share a ZIP directory, shared strings
+// and the same 96 MiB decompression budget. Read rows only on demand.
+export function openMediaWorkbook(bytes) {
   const book = workbook(bytes);
-  const warnings = new Set();
-  const warn = message => warnings.add(message);
   const all = parseWorkbookSheets(book,{strict:true});
   if (all.length > 64) throw new Error('Excel 超过 64 张工作表，请拆分后导入。');
   const tabs = all.filter(item => !item.hidden);
-  if (tabs.length < all.length) warn('已跳过隐藏的工作表。');
   const sheets = tabs.map(item=>item.name);
   if (new Set(sheets).size !== sheets.length) throw new Error('Excel 含重名工作表，请先更名。');
-  const selected = sheetName ? tabs.find(item=>item.name === sheetName) : tabs[0];
-  if (!selected || !/^xl\/worksheets\/[^/]+\.xml$/i.test(selected.target)) throw new Error('工作表不存在、已隐藏或类型不支持。');
+  let strings;
+  function readSheet(sheetName, { skipFormulas = false } = {}) {
+    const selected = sheetName ? tabs.find(item=>item.name === sheetName) : tabs[0];
+    if (!selected || !/^xl\/worksheets\/[^/]+\.xml$/i.test(selected.target)) throw new Error('工作表不存在、已隐藏或类型不支持。');
+    const warnings = new Set();
+    if (tabs.length < all.length) warnings.add('已跳过隐藏的工作表。');
+    strings ??= parseSharedStrings(book);
+    return readSheetRows(book,selected,sheets,strings,skipFormulas,warnings);
+  }
+  return { sheets, readSheet };
+}
+
+export function readMediaSheet(bytes, sheetName, options) {
+  return openMediaWorkbook(bytes).readSheet(sheetName, options);
+}
+
+function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
+  const warn = message => warnings.add(message);
   const xml = book.getText(selected.target);
   if (!xml) throw new Error('无法读取 Excel 工作表内容。');
 
@@ -211,7 +226,7 @@ export function readMediaSheet(bytes, sheetName, { skipFormulas = false } = {}) 
     images.push({ row,column,...photo });
   }
   let wps, rich;
-  const rows = parseWorksheetRows(xml,parseSharedStrings(book),{
+  const rows = parseWorksheetRows(xml,strings,{
     positioned:true,
     skipRow(row,attrs) {
       if (!Number.isInteger(row) || row <= last || row > maxRow) throw new Error('Excel 行号重复或无效，请重新保存表格。');

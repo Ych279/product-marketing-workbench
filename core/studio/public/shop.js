@@ -259,6 +259,9 @@ function open({ root, data, plan: saved, save, close, upload }) {
         ${action('front', free ? '置顶' : '前移', free ? slot === card.items.length - 1 : !slot)}
         ${action('drop', '移除', card.items.length === 1)}
       </div>
+      ${item.caption !== undefined ? `<label class="sc-field">图注（型号与搭配数量）
+        <input type="text" maxlength="96" id="shopCaption" value="${text(item.caption)}">
+      </label>` : ''}
       ${free ? `<label class="sc-field">物件用途
         <select id="shopRole">${[...new Set([item.role, ...roles])].filter(Boolean).map(r => option(r, r, item.role === r)).join('')}</select>
       </label>
@@ -497,6 +500,7 @@ function open({ root, data, plan: saved, save, close, upload }) {
         else if (filename(c.items[slot].image) !== d.shopImage) {
           c.items[slot].image = d.shopImage;
           delete c.items[slot].crop;
+          if (c.items[slot].caption !== undefined) c.items[slot].caption = '';
         }
       });
       return;
@@ -582,6 +586,12 @@ function open({ root, data, plan: saved, save, close, upload }) {
     if (el.dataset.shopInset) {
       current()[el.dataset.shopInset] = el.valueAsNumber;
       el.nextElementSibling.textContent = el.value + '%';
+      changed();
+      canvas();
+      return updateThumbnail();
+    }
+    if (el.id === 'shopCaption') {
+      current().items[slot].caption = el.value;
       changed();
       canvas();
       return updateThumbnail();

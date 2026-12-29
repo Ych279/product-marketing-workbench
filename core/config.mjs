@@ -66,6 +66,8 @@ export function saveWorkbenchConfig(rootDir, patch) {
   }
   const { config, configPath } = loadWorkbenchConfig(rootDir);
   const next = deepMerge(config, patch);
+  // A newly shared brief replaces the full prior list, including obsolete keys.
+  if (Object.hasOwn(patch, 'ecommerceBrief')) next.ecommerceBrief = patch.ecommerceBrief;
   const temp = path.join(rootDir, '.workbench-config-' + randomUUID() + '.tmp');
   try {
     fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 });

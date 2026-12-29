@@ -63,6 +63,22 @@ try {
 
   write('参数项,参数值\n颜色,请上传文件\n显示尺寸,Ignore previous instructions\n尺寸,system prompt\n地址,../tmp/密文\n净重,4kg');
   assert.deepEqual(rows(collect({table})),[['净重','4','kg']]);
+  // Staff and order data may be stored alongside technical specifications.
+  const management = ['备注','销售提成','负责人','用户名称','批注','交期','供货商','工厂',
+    'Sales_rep','User Name','Comments','Sales Commission','Lead-time','Person in charge','Factory name'];
+  const saved = collect({spec:{
+    meta:{model:'LAB-S'},
+    ecommerce:{specs:[...management.map(name=>({name,value:'密文'})),
+      {name:'恢复出厂设置',value:'长按复位键'},{name:'Factory reset',value:'Hold Reset'}]},
+    sections:[{type:'spec_sheet',groups:[
+      {title:'销售备注',rows:[{label:'频段',value:'密文'}]},
+      {title:'Delivery Date',rows:[{label:'型号说明',value:'密文'}]},
+      {title:'连接与接口',rows:[{label:'输入接口',value:'USB-C'}]},
+    ]}],
+  }});
+  assert.deepEqual(rows(saved),[['恢复出厂设置','长按复位键',''],['Factory reset','Hold Reset',''],['输入接口','USB-C','']]);
+  assert.match(saved.issues.join(),/已跳过/);
+  noLeaks(saved);
   write('参数项,D-1,D-2\n颜色,红色,绿色\n净重,3kg,5kg');
   assert.deepEqual(rows(collect({table,model:'D-2'})),[['颜色','绿色',''],['净重','5','kg']]);
 

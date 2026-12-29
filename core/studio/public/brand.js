@@ -51,7 +51,7 @@ function shopDesignBrief(outputId, target, count) {
 }
 
 export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConfigs, getTemplate,
-  getOutput, pickOutput, getMcpOutputId, isExporting, onChange, onLogoError, getRequest }) {
+  getOutput, pickOutput, getMcpOutputId, kitBrief, isExporting, onChange, onStatusChange, getRequest }) {
   let logos = [], busy = false, loadError = '', requestId = 0;
   const card = $('logoCard');
   const list = $('logoList');
@@ -73,16 +73,25 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
   for (let n = 1; n <= 20; n++) $('mcpShopCount').add(new Option(n + ' 张', String(n), n === 6, n === 6));
   function updateBrief() {
     const design = !brief.hidden && $('mcpShopAuto').checked;
+    const kit = !brief.hidden && $('mcpShopKit').checked;
+    $('kitBrief').hidden = $('kitStatus').hidden = !kit;
     $('mcpShopDetails').hidden = !design;
     $('mcpShopCountField').hidden = $('mcpShopTarget').value === 'detail';
-    $('mcpShopHint').textContent = design
+    $('mcpShopHint').textContent = kit
+      ? '让外部 AI 从授权的产品表中选品，按下方模板搭配成套。临时要求可直接在对话中指定。'
+      : design
       ? '新版 MCP 可按授权资料设计组图、整理参数。以上选项只用于复制指令，也可直接告诉外部 AI。'
       : '按型号已保存的组图方案出图。未启用组图时沿用普通详情页。';
-    $('copyAiDesignLabel').textContent = design ? '复制 AI 自主设计指令' : '复制外部 AI 指令（可选）';
-    copyButton.title = design ? '只复制本次需求，需在外部 AI 客户端发起任务。' : defaultTitle;
+    $('copyAiDesignLabel').textContent = kit ? '复制套装指令（可选）' : design ? '复制 AI 自主设计指令' : '复制外部 AI 指令（可选）';
+    copyButton.title = kit ? '让外部 AI 通过 MCP 读取已保存的要求。指令不附带要求原文、型号或资料。' :
+      design ? '只复制本次需求，需在外部 AI 客户端发起任务。' : defaultTitle;
     $('designText').hidden = true;
   }
-  brief.onchange = updateBrief;
+  brief.onchange = event => {
+    if ($('kitBrief').contains(event.target)) return;
+    updateBrief();
+    onStatusChange();
+  };
 
   function describe() {
     const cfg = getConfig();
@@ -96,8 +105,13 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     const cfg = getConfig();
     if (!cfg) return;
     const empty = !logos.length && !cfg.logo;
+    const wasHidden = brief.hidden;
     brief.hidden = $('externalActions').hidden || !document.querySelector('[data-view="ecom"][aria-current="page"]');
     updateBrief();
+    if (wasHidden && !brief.hidden) {
+      $('brandPane').scrollTop = 0;
+      brief.closest('.pdp-layout').scrollTop = 0;
+    }
     $('designSummary').textContent = [getTemplate()?.name, describe()].join(' · ') + ' ↗';
     $('logoScope').hidden = !empty;
     $('logoDrop').hidden = !empty;
@@ -145,7 +159,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
           logos = logos.filter(item => item.id !== id);
           loadError = '部分 Logo 无法读取，请重新载入。';
           sync();
-          onLogoError();
+          onStatusChange();
         };
         frame.append(img);
       }
@@ -259,9 +273,14 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     if (!outputId || $('externalActions').hidden) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, imageFit, width, format, maxSliceHeight } = request;
     const ecom = workflowId === 'ecommerce-detail';
-    if (ecom && !brief.hidden && $('mcpShopAuto').checked) {
+    if (ecom && !brief.hidden && ($('mcpShopAuto').checked || $('mcpShopKit').checked)) {
       const state = $('mcpSyncState').dataset.state;
-      if (state === 'error' || state === 'pending') return showToast('请先完成版式同步，再复制自主设计指令。', 'err');
+      if (state === 'error' || state === 'pending') return showToast('请先完成版式同步，再复制设计指令。', 'err');
+      if ($('mcpShopKit').checked) {
+        const text = kitBrief.instruction(outputId);
+        if (text) await copy(text, '已复制套装指令，尚未提交任务。请在外部 AI 中指定授权的产品表。');
+        return;
+      }
       return copy(shopDesignBrief(outputId, $('mcpShopTarget').value, Number($('mcpShopCount').value)),
         '已复制设计指令，尚未提交任务。请在外部 AI 中指定授权的产品资料。');
     }

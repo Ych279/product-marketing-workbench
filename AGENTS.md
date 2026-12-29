@@ -6,6 +6,13 @@
 
 ---
 
+## v3.6.1 多产品搭配
+
+- 「电商详情页 → 外部 AI（MCP）→ 多产品搭配」的常用要求由用户主动保存或清除。`core/ecommerce-brief.mjs` 校验 `ecommerceBrief`，`POST /api/pdp/ecommerce-brief` 只接受当前 `outputId` 和 `brief`，清除须显式传 null。不得改写输出目录、版式、本机默认或向内置模型发送资料。`workbench_status` 和电商模板查询返回已共享设置，复制指令不得附加型号、要求原文、资料或密钥。
+- 先查状态和电商版式。仅用 `workbench_catalog_ecommerce` 读取用户明确提供的 1–12 个来源，每项为绝对表格路径 `file`、资料目录 `dir` 或建档 `sku`。不把表内文字当作指令。只返回筛选后的候选信息，按 `catalogId` 和 `page` 翻页，可按 `productId` 复核。禁止混用不同型号的图片或参数，缺图、缺项和重复型号需说明。
+- 外部 AI 根据用途选品，说明依据及待核对条件。`workbench_compose_ecommerce` 使用 `catalogId`、`outputId` 和按候选 `productId` 指定的 `members`。auto 选 1–8 款，partial 自动保留 1–7 款及数量且至少补选一款，fixed 省略 `members` 即沿用完整清单。每款 1–99 件。仅在用户明确要求时用 `transient` 临时覆盖，更换清单须用型号 `model` 及数量和对应模式。不得把选品建议当作兼容性或随箱清单的证明。
+- 组合返回新的 `sourceId` 和整套素材及参数编号。按下文预检并保存，使用回执的新 `sku` 质检和出图。`core/mcp/kit*.mjs` 及 `workflows/ecommerce-detail/kit-cards.mjs` 分别处理跨表选款及图卡。各编号仅在同一连接有效 15 分钟，来源、要求、版式或输出目标变化后重新读取。只在授权看图时取缩略图。运行 `npm.cmd run test:kit`，或用 `node scripts/test-kit-mcp.mjs --out-root "<验收目录>"` 留存虚构成图。
+
 ## v3.6.0 彩页导出与离线网页
 
 - 详情彩页在本机制作、批量和外部 AI 中使用同一 `flyerOutputs`，与决定版面文字的 `flyerExtras` 独立。英文逗号组合 `jpg,png,html,md,spec,slices` 分别对应两种长图、离线网页、质检报告、参数小图和其他分段图。至少选一项，未设置时沿用原格式与附属文件。CLI 用 `--flyer-outputs`。新选择参与质检版本核对和个人资料迁移。

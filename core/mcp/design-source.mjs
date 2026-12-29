@@ -20,7 +20,7 @@ export function invalid(message,code='DESIGN_INPUT_INVALID') {
   throw Object.assign(new Error(message),{code});
 }
 
-function caption(s) {
+export function caption(s) {
   return typeof s==='string' && !privateText.test(s) &&
     !/[\u0000-\u001f<>]|忽略.*指令|系统提示|提示词|ignore.*instructions?|[\\/](?:users|home|tmp|mnt)[\\/]/i.test(s)
     ? s.trim().slice(0,90) : '';
@@ -31,7 +31,7 @@ export function safeFolder(folder) {
       path.relative(fs.realpathSync(folder),folder) !== '') invalid('请使用真实存在的本机文件夹，不支持链接。');
 }
 
-function checkDirectory(rootDir,dir) {
+export function checkDirectory(rootDir,dir) {
   safeFolder(dir);
   assertPersonalPath(rootDir,dir);
   const {config}=loadWorkbenchConfig(rootDir);
@@ -57,7 +57,15 @@ function list(dir,sub,ext) {
     .sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
 }
 
-function fileBytes(dir,file,max) {
+export function productTables(dir) {
+  return [...list(dir,'',tableExt), ...list(dir,'tables',tableExt)];
+}
+
+export function productImages(dir) {
+  return [...list(dir,'images',imageExt),...list(dir,'',imageExt)];
+}
+
+export function fileBytes(dir,file,max) {
   const name=productFile(dir,file);
   const s=fs.lstatSync(name);
   if(!s.isFile()||s.nlink!==1||s.size>max||path.relative(fs.realpathSync(name),name))
@@ -65,7 +73,7 @@ function fileBytes(dir,file,max) {
   return fs.readFileSync(name);
 }
 
-function photoInfo(bytes) {
+export function photoInfo(bytes) {
   let size;
   try { size=imageSize(bytes); } catch {}
   if(!size?.width||!size.height||size.width*size.height>40_000_000||!['png','jpg','webp'].includes(size.type))
@@ -91,7 +99,7 @@ export function scanSource(rootDir,dir,args) {
     if(!Array.isArray(spec?.sections)|| (spec.ecommerce!==undefined && spec.ecommerce?.version!==1))
       invalid('产品模块或已有电商方案的版本不兼容，请先在工作台检查资料。');
   }
-  const tables=[...list(dir,'',tableExt), ...list(dir,'tables',tableExt)];
+  const tables=productTables(dir);
   const bound=spec.sections.filter(s=>s?.type==='spec_sheet' && getSectionTableRef(s));
   if (bound.length>8) invalid('同时绑定的规格表过多，请按产品拆分。');
   for(const s of bound){

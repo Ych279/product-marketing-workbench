@@ -15,6 +15,7 @@ import {
   saveWorkbenchConfig,
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
+import { normalizeEcommerceBrief, sharedBrief } from '../ecommerce-brief.mjs';
 import { isAiConfigured } from '../ai.mjs';
 import { addLogo, deleteLogo, listLogos, logoLimit, readLogo, resolveLogo } from '../brand-logos.mjs';
 import { createUpdater } from '../update.mjs';
@@ -103,7 +104,7 @@ function studioConfig(rootDir, config) {
     ai[key] = { provider, baseUrl, model, keyConfigured: Boolean(apiKey), configured: isAiConfigured(config.ai?.[key]) };
   }
   const outputRoot = configuredOutputRoot(rootDir, config);
-  return { activePack: config.activePack, paths: { ...config.paths, outputRoot },
+  return { activePack: config.activePack, paths: { ...config.paths, outputRoot }, ...sharedBrief(config),
     outputId: outputId(rootDir, outputRoot), ai, renderDefaults: config.renderDefaults || {}, mcpDesigns: config.mcpDesigns || {} };
 }
 
@@ -946,6 +947,19 @@ export function createStudioServer({
             err.code ? '请检查工作空间的 Logo 目录及读写权限。' : err.message;
           return sendJson(res, err.status || 400, { error, code: err.code });
         }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/ecommerce-brief') {
+        const body = await readJsonBody(req, 16384);
+        let target;
+        try { target = requireOutputRoot({ rootDir }); }
+        catch (err) { return sendJson(res, 400, { code:err.code, error:'请先在工作台选择默认输出目录。' }); }
+        if (!body || body.outputId !== outputId(rootDir,target) || Object.keys(body).some(k => !['outputId','brief'].includes(k))) {
+          return sendJson(res, 409, {code:'OUTPUT_TARGET_MISMATCH', error:'请刷新页面核对默认目录后再保存搭配要求。'});
+        }
+        const brief = body.brief === null ? null : normalizeEcommerceBrief(body.brief);
+        saveWorkbenchConfig(rootDir, {ecommerceBrief:brief});
+        return sendJson(res, 200, {brief});
       }
 
       if (req.method === 'POST' && (pathname === '/api/render-defaults' || pathname === '/api/pdp/mcp-design')) {

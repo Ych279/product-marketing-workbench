@@ -124,10 +124,10 @@
 #mcpShopBrief .card__head { margin-bottom: 8px; }
 #mcpShopBrief :is(small,p) { color: var(--text-muted); font-size: 12px; }
 #mcpShopBrief p { margin: 8px 0 0; line-height: 1.5; }
-.mcp-shop-modes, #mcpShopDetails { display: flex; gap: 6px; flex-wrap: wrap; }
+.mcp-shop-modes, #mcpShopDetails { display: flex; gap: 5px; flex-wrap: wrap; }
 .mcp-shop-modes label {
-  display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 6px;
-  font-size: 12px; font-weight: 600; padding: 7px 6px; cursor: pointer;
+  display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 4px;
+  font-size: 12px; font-weight: 600; padding: 7px 3px; cursor: pointer;
   border-radius: 7px; border: 1px solid var(--border);
 }
 .mcp-shop-modes input { margin: 0; accent-color: var(--accent); }
@@ -137,6 +137,27 @@
 #mcpShopDetails { margin-top: 9px; }
 #mcpShopDetails label { flex: 1 0 auto; font-size: 12px; display: flex; align-items: center; gap: 5px; }
 #mcpShopDetails .input { flex: 1 0 auto; width: auto; height: 30px; font-size: 12px; padding: 0 4px; }
+#mcpShopBrief #kitStatus[data-state="saved"] { color: #007052; }
+#mcpShopBrief #kitStatus[data-state="draft"] { color: #975600; }
+#mcpShopBrief #kitError, #mcpShopBrief #kitStatus[data-state="error"] { color: var(--err-text); }
+#kitBrief { border: 0; padding: 0; margin: 0; min-width: 0; font-size: 12px; }
+#kitBrief .input { font-size: 12px; height: 31px; padding: 0 6px; }
+.kit-row { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin-top: 10px; }
+#kitMode { flex: 1; }
+#kitLocks { padding: 8px; margin-top: 8px; background: #f4f7fc; border-radius: 8px; }
+.kit-member {
+  display: grid; grid-template-columns: minmax(0, 1fr) 62px 42px; align-items: center;
+  gap: 6px; margin-bottom: 6px;
+}
+#kitMembers .link-btn { color: var(--text-muted); padding-block: 6px; }
+#kitMembers .link-btn:hover, #kitClear:hover { color: var(--err-text); }
+#kitBrief #kitRequirements { display: block; height: 70px; resize: vertical; min-height: 52px; margin-top: 5px; padding: 6px 8px; line-height: 1.5; }
+.kit-range { align-items: flex-start; }
+.kit-range label { flex: 1; display: grid; gap: 5px; min-width: 0; }
+.kit-range label:first-child { flex: 1.4; }
+.kit-actions { flex-wrap: wrap; }
+#kitSave { margin-right: auto; font-size: 12px; padding-inline: 8px; }
+#kitClear { color: var(--text-muted); }
 #designText { resize: vertical; min-height: 78px; padding: 7px; }
 #designSummary { display: block; margin: 0 0 14px; text-align: left; overflow-wrap: anywhere; }
 #designPanel .action-bar { position: static; margin: 0; padding: 12px var(--inset); background: #fff; }

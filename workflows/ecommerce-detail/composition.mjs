@@ -46,6 +46,7 @@ function normalizeCard(c, detail) {
     image: image(item?.image), x:number(item?.x,50,0,100), y:number(item?.y,50,0,100),
     w:number(item?.w,60,1,100), h:number(item?.h,60,1,100), angle:number(item?.angle,0,-360,360),
     role:text(item?.role,32),
+    ...(c.type!=='raw' && item?.caption ? {caption:text(item.caption,96)} : {}),
     ...(c.type === 'free' && item?.multiply === true ? {multiply:true} : {}),
     ...(item?.crop && c.type === 'free' ? {crop:cropMargins(item.crop)} : {}),
   }));

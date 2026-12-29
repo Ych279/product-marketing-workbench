@@ -27,15 +27,22 @@ export function destination(rootDir,source,request,newSku) {
     if(newSku!==undefined) invalid('已建档产品请沿用原型号。');
     return request.sku ? {sku:request.sku.trim()} : {dir:source.dir};
   }
-  const sku=newSku ?? (source.model || '电商组图-'+source.digest.slice(0,8));
+  let sku=newSku ?? (source.model || '电商组图-'+source.digest.slice(0,8));
   if(typeof sku!=='string'||sku.length>100||sku!==sku.trim()||/^[-.]|^studio-demo$/i.test(sku)||
     outputParts(sku).length!==1) invalid('请用 newSku 指定单个有效的新型号名称。');
   const parent=resolveProductsRoot(rootDir);
+  if (source.members && newSku===undefined) {
+    const base=sku;
+    for (let n=2; n<=10000 && fs.lstatSync(path.join(parent,sku),{throwIfNoEntry:false}); n++) sku=base+'-'+n;
+  }
   const folder=path.join(parent,sku);
   assertPersonalPath(rootDir,folder);
   if(fs.lstatSync(folder,{throwIfNoEntry:false})) invalid('该型号目录已存在，请换用 newSku 或直接按已有 sku 读取。','DESIGN_SKU_EXISTS');
-  if(!path.relative(source.dir,folder)||folder.startsWith(source.dir+path.sep))
-    invalid('产品库必须在原始素材目录以外。');
+  for (const dir of source.sourceDirs || [source.dir]) {
+    const relative=path.relative(dir,folder);
+    if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..')
+      invalid('产品库必须在原始素材目录以外。');
+  }
   return {sku};
 }
 

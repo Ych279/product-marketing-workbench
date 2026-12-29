@@ -2,7 +2,7 @@
 // round an image anchor to a nearby row or combine two variants with the same SKU.
 const categories = {
   model: /^(?:(?:产品|商品|设备|机器|规格)?型号(?:规格)?|型号\/规格|货号|料号|款号|(?:产品|商品|物料)编[号码]|sku(?:编码|编号|型号)?|(?:product|item)?(?:model|sku|part|item)(?:name|no\.?|number|id|code|#)?)$/,
-  title: /^(?:(?:产品|商品|设备)?(?:名称|品名|中文名|标题)|中文名称|品名规格|(?:product|item)?name|title)$/,
+  title: /^(?:(?:产品|商品|设备)?(?:名称|品名|中文名|标题)|(?:产品|商品|设备)名|中文名称|品名规格|(?:product|item)?name|title)$/,
   brand: /^(?:品牌(?:名称|名)?|商标|brand(?:name)?)$/,
   image: /^(?:(?:产品|商品|实物|细节|外观|包装|场景|主|副|正面|背面|侧面|详情|效果|高清|渲染|展示)?(?:图(?:片|像|示)?|照(?:片)?)(?:文件|链接|地址|路径|说明)?|(?:product|main|detail)?(?:image|photo|picture|pic)s?(?:url|path)?)[一二三四五六七八九十\d]*$/,
   tag: /^(?:系列(?:名|名称)?|(?:产品|商品)?(?:分类|类别|类型|品类|标签|系列)|首屏标签|tag|series|category)$/,
@@ -126,7 +126,7 @@ export function sheetProducts(work, options={}) {
     if (!pictures.has(key)) pictures.set(key,[]);
     pictures.get(key).push(id);
   });
-  const add = (row,index,pairs,imageIds) => {
+  const add = (row,index,pairs,imageIds,headerRow) => {
     const notes = new Set(), unique = new Map();
     for (const [rawName,cell,source] of pairs) {
       const name = clean(rawName), value = clean(cell);
@@ -148,7 +148,7 @@ export function sheetProducts(work, options={}) {
     const location = layout === 'rows' ? '第 ' + row + ' 行' : address(row,index).replace(/\d+$/,'')+' 列';
     if (!model) notes.add('未识别到明确型号，请先核对产品。');
     if (imageIds.length > 1) notes.add('有多张产品图，请确认主图。');
-    products.push({ id:layout+'-'+row+'-'+index, row, model,
+    products.push({ id:layout+'-'+row+'-'+index, row, model, headerRow,
       label:[model,title,location].filter(Boolean).join(' · '), fields, imageIds, warnings:[...notes] });
   };
 
@@ -172,7 +172,7 @@ export function sheetProducts(work, options={}) {
         continue;
       }
       const pairs = active.headers.map(h => [h.name,cells[h.index],address(row,h.index)]);
-      add(row,0,pairs,pictures.get(row) || []);
+      add(row,0,pairs,pictures.get(row) || [],active.row.row);
     }
   } else if (header) {
     const first = header.row.row;

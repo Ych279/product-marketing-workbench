@@ -230,10 +230,11 @@
                 <strong>导出内容</strong><span id="flyerOutputBrief"></span><span>调整 ↓</span>
               </button>
               <section class="card" id="mcpShopBrief" aria-labelledby="mcpShopHeading" hidden>
-                <div class="card__head"><h3 id="mcpShopHeading">电商出图指令</h3><small>可选</small></div>
+                <div class="card__head"><h3 id="mcpShopHeading">电商出图方式</h3><small id="kitStatus" role="status" hidden></small></div>
                 <div class="mcp-shop-modes" role="radiogroup" aria-label="电商出图方式">
                   <label><input type="radio" name="mcpShopMode" value="saved" checked>沿用已保存方案</label>
                   <label><input type="radio" name="mcpShopMode" id="mcpShopAuto" value="design">AI 自主设计</label>
+                  <label><input type="radio" name="mcpShopMode" id="mcpShopKit" value="kit" aria-controls="kitBrief">多产品搭配</label>
                 </div>
                 <div id="mcpShopDetails" hidden>
                   <label>出图范围
@@ -246,6 +247,50 @@
                   <label id="mcpShopCountField">主图数量<select id="mcpShopCount" class="input"></select></label>
                 </div>
                 <p id="mcpShopHint"></p>
+                <fieldset id="kitBrief" aria-label="多产品搭配常用要求" hidden>
+                  <label class="kit-row" for="kitMode">搭配方式
+                    <select id="kitMode" class="input">
+                      <option value="auto">AI 自动挑选型号</option>
+                      <option value="partial">指定部分型号，AI 补齐</option>
+                      <option value="fixed">全部指定，按清单搭配</option>
+                    </select>
+                  </label>
+                  <div id="kitLocks" hidden>
+                    <div class="kit-member">
+                      <strong>指定型号</strong><strong>数量</strong>
+                      <button type="button" class="link-btn" id="kitAdd">＋ 添加</button>
+                    </div>
+                    <div id="kitMembers"></div>
+                    <template id="kitMember">
+                      <div class="kit-member">
+                        <input class="input" type="text" placeholder="填写表内型号" maxlength="80" autocomplete="off" required>
+                        <input class="input" type="number" min="1" max="99" value="1" required>
+                        <button type="button" class="link-btn">移除</button>
+                      </div>
+                    </template>
+                    <small id="kitLimit"></small>
+                  </div>
+                  <label for="kitRequirements" class="kit-row">常用要求（可选）<small id="kitLength"></small></label>
+                  <textarea id="kitRequirements" class="input" maxlength="500" rows="3" autocomplete="off"
+                    placeholder="例如，为小型会议室搭配一套音响，优先同系列，主图突出整套设备。"></textarea>
+                  <div class="kit-row kit-range">
+                    <label>出图范围
+                      <select id="kitTarget" class="input">
+                        <option value="both">主图和详情页</option>
+                        <option value="main">仅主图</option>
+                        <option value="detail">仅详情页</option>
+                      </select>
+                    </label>
+                    <label id="kitCountField">主图数量<select id="kitCount" class="input"></select></label>
+                  </div>
+                  <p id="kitPrivacy">保存后，连接此工作空间的 MCP 客户端可读取要求、型号及数量。请勿填写路径、密钥或客户资料。</p>
+                  <p id="kitError" role="alert" hidden></p>
+                  <div class="kit-row kit-actions">
+                    <button type="button" class="btn btn--primary btn--sm" id="kitSave" aria-describedby="kitPrivacy">保存并共享给 MCP</button>
+                    <button type="button" class="link-btn" id="kitReset" hidden>撤销修改</button>
+                    <button type="button" class="link-btn" id="kitClear" hidden>清除已保存</button>
+                  </div>
+                </fieldset>
               </section>
               <div class="shop-launch" id="shopLaunch" hidden>
                 <button id="openShop" type="button" aria-haspopup="dialog" aria-controls="shopDialog">
@@ -1055,6 +1100,7 @@
                   <strong>选好模板、Logo 和导出内容</strong>
                   <p>在「外部 AI（MCP）」模式选择版式。详情彩页可单选或多选导出内容，例如只要 JPG 长图，或同时要离线网页。显示「已同步」后，直接告诉已连接的 AI 产品型号或资料目录和出图类型，无需复制指令。</p>
                   <p>电商组图可让外部 AI 按授权的图片和表格设计主图、搭配详情并整理技术参数。请连接支持自主设计的新版工作台 MCP，无需内置 API Key。只在同意向客户端提供图片时授权查看缩略图。</p>
+                  <p>制作套装时，在电商「多产品搭配」保存常用要求，再在外部对话中指定可用的产品表。AI 可自动选品、补齐指定型号或按清单搭配。只用一次的要求直接在对话里说明。</p>
                   <div class="mcp-links"><button type="button" class="link-btn" id="mcpPdp">详情彩页 →</button><button type="button" class="link-btn" id="mcpEcom">电商详情页 →</button></div>
                 </li>
                 <li>
@@ -1077,10 +1123,12 @@
           <details class="card mcp-tools">
             <summary>查看外部客户端可调用的工具</summary>
             <div class="planned-steps" style="margin-top:12px;">
-              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看默认输出目录、彩页和电商当前的模板与 Logo、可用型号及环境状态</span></div>
+              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看默认输出目录、模板与 Logo、已共享的搭配要求、可用型号及环境状态</span></div>
               <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查询当前选择、可用模板和平台预设，按需列出 Logo 名称和编号</span></div>
               <div class="planned-step"><strong>workbench_new_sku</strong><br><span class="muted-hint">一键初始化新产品型号目录与初始模板</span></div>
               <div class="planned-step"><strong>workbench_inspect_ecommerce</strong><br><span class="muted-hint">整理指定型号或授权目录的素材、参数和待核对项</span></div>
+              <div class="planned-step"><strong>workbench_catalog_ecommerce</strong><br><span class="muted-hint">从授权的产品表或已建档型号中整理候选产品</span></div>
+              <div class="planned-step"><strong>workbench_compose_ecommerce</strong><br><span class="muted-hint">核对选中型号和数量，按产品分别准备套装素材与参数</span></div>
               <div class="planned-step"><strong>workbench_view_ecommerce_assets</strong><br><span class="muted-hint">经用户授权后，按编号查看指定产品图缩略图</span></div>
               <div class="planned-step"><strong>workbench_design_ecommerce</strong><br><span class="muted-hint">按素材和参数编号编排主图与详情，预检通过后保存方案</span></div>
               <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>

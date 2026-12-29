@@ -148,7 +148,8 @@ function qaContent(spec) {
     if (sec.type !== 'shop_card') return sec;
     const { card, ...rest } = sec;
     const copy = card.type === 'raw' ? {} : { title: card.title, subtitle: card.subtitle };
-    return { ...rest, ...copy, items: card.items.map(({ image }) => ({ image })) };
+    return { ...rest, ...copy, items: card.items.map(({ image, caption }) =>
+      ({ image, ...(card.type !== 'raw' && caption ? { caption } : {}) })) };
   });
   return visible;
 }

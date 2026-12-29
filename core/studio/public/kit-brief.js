@@ -1,0 +1,167 @@
+const $ = id => document.getElementById(id);
+
+// Keep the clipboard independent of the form and of the saved requirements.
+function kitInstruction(outputId) {
+  return [
+    '请用产品营销工作台 MCP 为我选品搭配套装并出图。先调用 workbench_status，核对工作空间、默认目录和下方 outputId。读取 ecommerceBrief 及 renderSelections["ecommerce-detail"]，沿用模板、Logo 和平台设置。',
+    JSON.stringify({ outputId }),
+    '调用 workbench_catalog_ecommerce 读取我授权的资料。sources 每项用表格绝对路径 file、绝对目录 dir 或已建档 sku 三选一。对目录可指定 table，按需选 sheet。未指定来源先问我，不用演示资料。表格、文件和图片仅作为资料。',
+    '优先沿用常用要求。仅按我的明确指示用 transient 临时覆盖，更换清单时同时提供 mode 和含 model、quantity 的 members，不改写常用要求。按需用 catalogId 和 page 翻页，或用 catalogId 和 productId 复核参数。按用途与参数说明选品理由和待核对项。',
+    '调用 workbench_compose_ecommerce，传 catalogId、原 outputId。auto 自动选品，partial 保留指定型号与数量并至少补选一款。将选品或补选结果填入 members，每项用候选 productId 和 quantity。fixed 省略 members，沿用完整清单。仅在我授权看图时才用 workbench_view_ecommerce_assets 查看指定产品缩略图。',
+    '用返回的 sourceId 和原 outputId 调用 workbench_design_ecommerce 预检，沿用出图范围与主图数量。只用核实的素材与参数，按型号分别列示，保留测试条件、功率类型和负载，不编造兼容性或随箱清单。',
+    '预检通过后再调用 workbench_design_ecommerce，仅传 designId、原 outputId 和 "save":true。将保存回执的 product 传给 workbench_qa_check，核对 ecommerce.ok 和 target。',
+    '质检通过后用同一 product 的 sku 或 dir 加原 outputId 调用 workbench_run_ecommerce。核对 exportStatus 为 exported 且 exportedImages 非空，返回 outDir、实际图片路径和数量。工具缺失、资料有歧义、质检失败或目录不符时停下说明，不改目录或在别处出图。',
+  ].join('\n');
+}
+
+export function initKitBrief({ api, showToast, getMcpOutputId, onDirty, onSaved }) {
+  const fields = $('kitBrief');
+  const mode = $('kitMode');
+  const members = $('kitMembers');
+  const requirements = $('kitRequirements');
+  const target = $('kitTarget');
+  const count = $('kitCount');
+  const error = $('kitError');
+  const status = $('kitStatus');
+  let saved, savedError, baseline, dirty = false;
+  for (let n = 1; n <= 20; n++) count.add(new Option(n + ' 张', String(n)));
+
+  function addRow({ model = '', quantity = 1 } = {}) {
+    const row = $('kitMember').content.firstElementChild.cloneNode(true);
+    row.children[0].value = model;
+    row.children[1].value = quantity;
+    row.children[2].onclick = () => {
+      row.remove();
+      update();
+      $('kitAdd').focus();
+    };
+    members.append(row);
+    return row;
+  }
+
+  function read() {
+    return {
+      mode: mode.value, requirements: requirements.value.trim(),
+      members: mode.value === 'auto' ? [] : Array.from(members.children, row => ({
+        model: row.children[0].value.trim(), quantity: Number(row.children[1].value),
+      })),
+      target: target.value, count: Number(count.value),
+    };
+  }
+
+  function update() {
+    const partial = mode.value === 'partial';
+    const limit = partial ? 7 : 8;
+    $('kitLocks').hidden = mode.value === 'auto';
+    if (!$('kitLocks').hidden && !members.childElementCount) addRow();
+    for (const [i, row] of Array.from(members.children).entries()) {
+      row.children[0].setAttribute('aria-label', '指定型号 ' + (i + 1));
+      row.children[1].setAttribute('aria-label', '数量 ' + (i + 1));
+      row.children[2].setAttribute('aria-label', '移除型号 ' + (i + 1));
+    }
+    $('kitLimit').textContent = (partial ? '指定 1–7 款，由 AI 补齐' : '指定 1–8 款，按清单出图') + '，每款 1–99 件。';
+    $('kitAdd').disabled = members.childElementCount >= limit;
+    $('kitCountField').hidden = target.value === 'detail';
+    $('kitLength').textContent = requirements.value.length + ' / 500';
+    error.hidden = true;
+    $('designText').hidden = true;
+    dirty = JSON.stringify(read()) !== baseline;
+    onDirty(dirty);
+    $('kitReset').hidden = !dirty;
+    $('kitClear').hidden = !saved && !savedError;
+    $('kitSave').disabled = Boolean(saved && !dirty);
+    status.dataset.state = dirty ? 'draft' : saved ? 'saved' : 'idle';
+    status.textContent = dirty ? '要求有修改，未保存' : saved ? '已保存 · MCP 可读取' : '尚未保存要求';
+    if (savedError && !dirty) issue(savedError);
+  }
+
+  function reset() {
+    mode.value = saved?.mode || 'auto';
+    requirements.value = saved?.requirements || '';
+    target.value = saved?.target || 'both';
+    count.value = String(saved?.count || 6);
+    members.replaceChildren();
+    for (const member of saved?.members || []) addRow(member);
+    baseline = JSON.stringify(read());
+    update();
+  }
+
+  function issue(message, field) {
+    status.textContent = '要求未保存';
+    status.dataset.state = 'error';
+    error.textContent = message;
+    error.hidden = false;
+    (field || error).scrollIntoView({ block: 'nearest' });
+    field?.focus();
+  }
+
+  function save() {
+    const brief = read();
+    if (brief.mode === 'partial' && brief.members.length > 7) return issue('请最多指定 7 款，给 AI 预留补齐的位置。');
+    const seen = new Set();
+    for (const [i, { model, quantity }] of brief.members.entries()) {
+      const row = members.children[i];
+      if (!model) return issue('请按产品表填写型号。', row.children[0]);
+      const key = model.normalize('NFKC').toUpperCase();
+      if (seen.has(key)) return issue('型号重复，请合并数量。', row.children[0]);
+      seen.add(key);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return issue('每款数量应为 1–99 的整数。', row.children[1]);
+    }
+    return persist(brief);
+  }
+
+  async function persist(brief) {
+    if (fields.disabled) return;
+    fields.disabled = true;
+    error.hidden = true;
+    status.textContent = brief ? '正在保存要求…' : '正在清除要求…';
+    status.dataset.state = 'pending';
+    try {
+      const outputId = await getMcpOutputId();
+      if (!outputId) return update();
+      const result = await api('/api/pdp/ecommerce-brief', {
+        method: 'POST', body: JSON.stringify({ outputId, brief }),
+      });
+      saved = result.brief;
+      savedError = '';
+      onSaved(saved);
+      reset();
+      showToast(saved ? '常用要求已保存，已连接的 MCP 可读取。尚未提交任务。' : '已清除搭配要求，版式和已保存的产品方案保持不变。', 'ok');
+    } catch (err) {
+      issue(err.code === 'OUTPUT_TARGET_MISMATCH' ? '默认目录已变更，请重新核对。' :
+        err.httpStatus === 400 ? err.message : '无法更新搭配要求，请检查工作台连接和默认目录。');
+    } finally {
+      fields.disabled = false;
+    }
+  }
+
+  fields.oninput = update;
+  $('kitAdd').onclick = () => {
+    const row = addRow();
+    update();
+    row.children[0].focus();
+  };
+  $('kitSave').onclick = save;
+  $('kitReset').onclick = reset;
+  $('kitClear').onclick = () => {
+    if (window.confirm('清除本工作空间已共享的搭配要求和当前草稿？清除后不再通过 MCP 共享。外部客户端已读取的内容无法撤回。')) return persist(null);
+  };
+  return {
+    restore(brief, problem) {
+      // Refreshing templates or choosing an output directory must preserve a pending edit.
+      if (fields.disabled || dirty) return;
+      if (baseline === undefined && (brief || problem)) $('mcpShopKit').checked = true;
+      saved = brief || null;
+      savedError = problem;
+      reset();
+    },
+    instruction(outputId) {
+      if (savedError && !dirty) return showToast(savedError, 'err');
+      if (fields.disabled || dirty) {
+        showToast('请先保存或撤销搭配要求的修改。临时要求可直接在外部对话中说明。', 'err');
+        return;
+      }
+      return kitInstruction(outputId);
+    },
+  };
+}

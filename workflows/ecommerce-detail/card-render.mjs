@@ -46,6 +46,21 @@ export const shopCss = `
   .shop-card .pdp-logo-row { position:absolute; inset:2.5cqw 4cqw auto; margin:0; pointer-events:none; }
   .shop-card .pdp-logo-row img { max-width:32cqw; max-height:8cqw; }
   .shop-card:has(.pdp-logo-row) .shop-copy { padding-top:12cqw; }
+  .shop-card .shop-labelled { display:flex; flex-direction:column; gap:1.6cqw; }
+  .shop-card .shop-media { flex:1; min-height:0; padding:1.5cqw; border-radius:1.4cqw;
+    background:#fff; overflow:hidden; }
+  .shop-card .shop-media img { width:100%; height:100%; object-fit:contain; }
+  .shop-card .shop-caption { color:inherit; text-align:center; font:650 3.1cqw/1.22 "Segoe UI","Microsoft YaHei",sans-serif;
+    font-variant-numeric:tabular-nums; overflow-wrap:anywhere; text-wrap:balance; }
+  .shop-card:has(.shop-caption) .shop-grid { padding:3.5cqw 5.5cqw 5cqw; gap:3cqw; }
+  .shop-card:has(.shop-caption) .shop-title { border-inline-start:.75cqw solid var(--accent,#ba914c); padding-left:2.2cqw; }
+  .shop-card:has(.shop-caption) .shop-subtitle { margin-top:2.1cqw; font-variant-numeric:tabular-nums; }
+  .shop-card:has(.pdp-logo-row):has(.shop-caption) .shop-grid:first-child { padding-top:12cqw; }
+  [data-template="ecom-warm-story"] .shop-card:has(.shop-caption) .shop-copy { text-align:center; }
+  [data-template="ecom-warm-story"] .shop-card:has(.shop-caption) .shop-title {
+    font-family:"Source Han Serif SC","Songti SC","SimSun",serif; border:none; padding:0; }
+  [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-title { font-weight:900; color:#ffbc75; }
+  [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-grid { padding:2cqw 3.5cqw 4cqw; }
 `;
 
 // The caller validates the saved design. During editing a new slot can be
@@ -61,6 +76,12 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
     return `<img class="${cls}" ${attrs}${cropStyle(crop)} alt="${escape(alt)}" draggable="false">`;
   };
   const items = card.items || [];
+  const labelled = (it, markup, width) => {
+    if (!it.caption) return markup;
+    const length = String(it.caption).replace(/[^\x00-\x7f]/g, 'xx').length;
+    const size = Math.max(1, Math.min(width < 32 ? 2.4 : 3.1, width*2.7/length));
+    return `<div class="shop-media">${markup}</div><div class="shop-caption" style="font-size:${size}cqw">${escape(it.caption)}</div>`;
+  };
   let body = '';
   if (layout === 'raw') {
     body = image(items[0]?.image, 'shop-raw', card.title || '商品成图');
@@ -78,14 +99,18 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
         (card.subtitle ? `<p class="shop-subtitle">${escape(card.subtitle)}</p>` : '') + '</div>'
       : '';
     if (layout === 'grid') {
-      const tiles = items.map((it, i) => `<div class="shop-tile">${image(it.image, 'shop-photo', '拼图素材 ' + (i + 1), { fit: true })}</div>`);
+      const tiles = items.map((it, i) => {
+        const photo = image(it.image, 'shop-photo', '拼图素材 ' + (i + 1), { fit:true });
+        return `<div class="shop-tile${it.caption ? ' shop-labelled' : ''}">${labelled(it, photo, items.length===1 ? 89 : 42)}</div>`;
+      });
       body += `<div class="shop-foreground">${copy}<div class="shop-grid shop-grid-${items.length}">${tiles.join('')}</div></div>`;
     } else {
       body += items.map((it, i) => {
         const style = `left:${Number(it.x)}%;top:${Number(it.y)}%;width:${Number(it.w)}%;height:${Number(it.h)}%;` +
           `transform:translate(-50%,-50%) rotate(${Number(it.angle || 0)}deg)` +
           (it.multiply ? ';mix-blend-mode:multiply' : '');
-        return `<div class="shop-layer" data-layer="${i}" style="${style}">${image(it.image, 'shop-photo', '产品素材 ' + (i + 1), { crop: it.crop })}</div>`;
+        const photo = image(it.image, 'shop-photo', '产品素材 ' + (i + 1), { crop: it.crop });
+        return `<div class="shop-layer${it.caption ? ' shop-labelled' : ''}" data-layer="${i}" style="${style}">${labelled(it,photo,it.w)}</div>`;
       }).join('') + copy;
     }
   }

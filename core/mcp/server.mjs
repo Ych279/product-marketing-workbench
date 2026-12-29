@@ -26,6 +26,7 @@ import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
 import { runFullQa, formatQaMarkdown, resolveRenderOptions } from '../../workflows/pdp-generator/steps.mjs';
 import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
 import { createDesigner, designTools, designInstructions } from './design.mjs';
+import { sharedBrief } from '../ecommerce-brief.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '..', '..');
 const rootDir = desktopChildRoot(appRoot);
@@ -38,7 +39,7 @@ const exportInstructions = '用户要求交付成品时，先查 workbench_statu
   '电商型号已保存组图方案时，另核对质检中的 ecommerce 字段，按方案导出轮播主图、详情长图及切片或其中一类。' +
   '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
   '彩页按 flyerOutputs 交付所选文件，HTML 已内嵌图片。不要另存网页、报告、参数小图或其他未选文件。' +
-  '每款只传一种来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。' +
+  '质检和出图只传一种产品来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。多表套装请用保存回执中的新 sku。' +
   '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。质检通过后，详情彩页调用 workbench_run_pdp，电商详情页调用 workbench_run_ecommerce。' +
   '出图只需同一产品来源，工作台自动读取当前工作流的模板、Logo 和导出参数。不要自行指定版式或把查询结果整包传入。仅在用户明确指定时覆盖相应参数。' +
   '请沿用已核对的 outputId。目录不匹配或选择失效时停下说明。' +
@@ -204,7 +205,7 @@ const TOOLS = [
   {
     name: 'workbench_status',
     description:
-      '出图前查询工作台默认输出路径、可用型号及两条工作流的当前选择 renderSelections。优先用外部 AI 模式同步的设置，其次用本机已保存的默认设置，最后按工作流规则。',
+      '出图前查询工作台默认输出路径、可用型号、套装常用要求 ecommerceBrief 及两条工作流的当前选择 renderSelections。优先用外部 AI 模式同步的设置，其次用本机已保存的默认设置，最后按工作流规则。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -333,7 +334,7 @@ const design = createDesigner({
     const {config}=loadWorkbenchConfig(rootDir);
     const id='ecommerce-detail';
     const {outputId,exportStatus}=readOnlyTarget(id,config);
-    return {outputId,exportStatus,selection:renderSelection(id,config).selection};
+    return {outputId,exportStatus,selection:renderSelection(id,config).selection,...sharedBrief(config)};
   },
 });
 
@@ -358,6 +359,7 @@ async function handleToolCall(name, args = {}) {
         productsRoot: resolveProductsRoot(rootDir),
         availableSkus: listAvailableSkus(),
         ecommerceDesignTools: designTools.map(t=>t.name),
+        ...sharedBrief(config),
         browserPath: findLocalBrowser(),
         workflows,
       };
@@ -379,6 +381,7 @@ async function handleToolCall(name, args = {}) {
         workflowId: wfId,
         ...readOnlyTarget(wfId, config),
         selection: renderSelection(wfId, config).selection,
+        ...(wfId==='ecommerce-detail' ? sharedBrief(config) : {}),
         workflowName: wf.name,
         defaultTemplate: wf.defaultTemplate,
         presets: wf.presets || {},

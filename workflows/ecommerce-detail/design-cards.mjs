@@ -2,6 +2,7 @@
 // image paths, module references or technical rows in an editable composition.
 import { normalizeComposition } from './composition.mjs';
 import { getSpecGroups } from './specifications.mjs';
+import { prepareKit, autoKitCards, customKitCards } from './kit-cards.mjs';
 
 const range = (minimum, maximum) => ({ type:'number', minimum, maximum });
 const id = { type:'string', minLength:1, maxLength:40 };
@@ -18,7 +19,7 @@ const card = {
     type:'object', required:['asset'], properties:layer, additionalProperties:false,
   }},
   title:{type:'string',maxLength:80}, subtitle:{type:'string',maxLength:180},
-  fact:{...id,description:'用已选参数编号如 F1 将原始数值、单位及测试条件附在副标题，不要自行填写数字。'},
+  fact:{...id,description:'用已选参数编号如 F1 将原始数值、单位及测试条件附在副标题。套装仅引用该画面内的设备。'},
   background:{type:'string',pattern:'^#[a-fA-F0-9]{6}$'},
   backgroundAsset:{...id,description:'仅自由同框可用，背景素材编号。'},
   copyTop:range(0,85), copyLeft:range(0,85),
@@ -35,7 +36,7 @@ export const designFields = {
   size:{type:'integer',minimum:600,maximum:2400,description:'主图边长，实际像素，默认 1000。'},
   count:{type:'integer',minimum:1,maximum:20,description:'自动编排主图数量，默认 6。指定 main 时省略或与数组长度一致。'},
   main:cards(false), detail:cards(true),
-  factIds:{type:'array',maxItems:300,items:id,uniqueItems:true,description:'选取技术参数编号，省略时保留全部有效参数。'},
+  factIds:{type:'array',maxItems:300,items:id,uniqueItems:true,description:'选取技术参数编号，省略时保留全部有效参数。套装详情每个型号至少保留一项技术参数。'},
 };
 
 function fail(message) {
@@ -100,7 +101,8 @@ function contextFor(ctx, options) {
     chosen = options.factIds.map(ref=>lookup(chosen,ref,'技术参数'));
   }
   const category = ctx.category || 'other';
-  const facts = chosen.map(row=>factData(row,category));
+  const facts = chosen.map(row=>ctx.members===undefined ? factData(row,category) :
+    {...factData(row,category),productId:row.productId});
   const model = typeof ctx.model==='string' && safe(ctx.model) ? ctx.model.trim() : '';
   const literals = facts.map(f=>compact(f.caption));
   if (model && !/^\d+$/.test(model)) literals.push(compact(model));
@@ -138,7 +140,8 @@ function compile(c, ctx, isDetail) {
   const copyHeight = (title ? Math.max(1,title.split('\n').length,Math.ceil(units(title)/24))*8 : 0) +
     (subtitle ? Math.max(1,subtitle.split('\n').length,Math.ceil(units(subtitle)/45))*5+2 : 0);
   if (c.copyTop!==undefined && !Number.isFinite(c.copyTop)) fail('文字顶部位置必须为数值。');
-  const start = copyHeight ? Math.min(80,Math.max(12,c.copyTop??0)+copyHeight+3) : 3;
+  const start = copyHeight ? Math.min(80,Math.max(12,c.copyTop??0)+copyHeight+3) :
+    ctx.members && ctx.hasLogo ? 12 : 3;
   const items = c.items.map((it,i)=>{
     object(it,free?layer:{asset:true,role:true});
     const image = lookup(ctx.assets,it.asset,'图片素材').file;
@@ -250,14 +253,16 @@ export function buildDesignPlan(ctx, options={}) {
   if (!Number.isInteger(count) || count<1 || count>20 || options.main!==undefined && count!==options.main?.length) {
     fail('轮播主图应为 1 至 20 张，自定义主图数量必须与 count 相符。');
   }
-  const context = contextFor(ctx,options);
+  const selected = contextFor(ctx,options);
+  const context = ctx.members===undefined ? selected : prepareKit(selected,target,safe);
   const specs = context.facts.map(f=>f.spec);
   const groups = getSpecGroups({category:context.category,specs});
   if (target!=='main' && !groups.length) fail('详情页缺少可核实的技术参数，请补充产品资料后重试。');
   function design(detail) {
     const input = detail?options.detail:options.main;
-    if (input===undefined) return autoCards(context,count,detail);
+    if (input===undefined) return context.members ? autoKitCards(context,count,detail) : autoCards(context,count,detail);
     array(input,1,detail?40:20,detail?'详情内容':'轮播主图');
+    if (context.members) return customKitCards(context,input,detail,compile);
     return input.map(c=>compile(c,context,detail));
   }
   return normalizeComposition({

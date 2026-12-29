@@ -1,6 +1,7 @@
 import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
 import { initBrand, logoParams, describeFlyerExtras, flyerOutputKeys, describeFlyerOutputs, exportTotals } from './brand.js';
+import { initKitBrief } from './kit-brief.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -403,8 +404,10 @@ function renderMcpStatus() {
       saved && '跟随本机默认', () => queueMcpDesign(id, true));
   }
   if (saved || inherited?.template) {
-    return show('ready', saved ? '已同步 · ' + kind : '已同步 · 跟随本机默认',
-      '直接告诉已连接的 AI 用工作台给指定型号出' + kind + '，无需复制指令。',
+    const kit = id === 'ecommerce-detail' && $('mcpShopKit').checked;
+    return show('ready', (kit ? '版式' : '') + (saved ? '已同步 · ' + kind : '已同步 · 跟随本机默认'),
+      kit ? '在外部对话中指定可用的产品表和本次要求。已保存的搭配要求可直接使用，无需复制。' :
+        '直接告诉已连接的 AI 用工作台给指定型号出' + kind + '，无需复制指令。',
       saved && '跟随本机默认', () => queueMcpDesign(id, true));
   }
   show('idle', '选好版式后自动同步', '尚未单独选择模板，出图时按工作流规则处理。',
@@ -2008,6 +2011,7 @@ function switchSubtab(name) {
 async function loadState(preservePreview = false) {
   const [state] = await Promise.all([api('/api/state'), brand.load()]);
   appState.serverState = state;
+  kitBrief.restore(state.config.ecommerceBrief, state.config.ecommerceBriefError);
   for (const id of ['pdp-generator', 'ecommerce-detail']) {
     if (!appState.renderState[id]) applyPreferences(id);
     if (!pendingDesigns.has(id) && !brand.busy()) appState.mcpState[id] = preferredRender(id, true);
@@ -2773,12 +2777,20 @@ function bindEvents() {
   });
 }
 
+const kitBrief = initKitBrief({
+  api, showToast, getMcpOutputId,
+  onDirty: dirty => dirty ? draftSettings.add('多产品搭配要求') : draftSettings.delete('多产品搭配要求'),
+  onSaved: brief => {
+    appState.serverState.config.ecommerceBrief = brief;
+    delete appState.serverState.config.ecommerceBriefError;
+  },
+});
 const brand = initBrand({
   api, readFileAsBase64, showToast, getConfig: currentRenderCfg,
   allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState)],
   getTemplate: () => getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === currentRenderCfg().template),
   getOutput: getEffectiveOutRoot, pickOutput: title => appState.externalMode ? pickDefaultOutput() : pickTempOutput(title),
-  getMcpOutputId, isExporting: () => appState.exporting, onLogoError: renderMcpStatus,
+  getMcpOutputId, kitBrief, isExporting: () => appState.exporting, onStatusChange: renderMcpStatus,
   getRequest: renderRequest,
   onChange(cfg = currentRenderCfg()) {
     invalidateQuality();
