@@ -153,6 +153,7 @@ try {
   const text = await page.evaluate(() => window.copied);
   assert.match(text, /workbench_status.*ecommerceBrief.*renderSelections.*workbench_catalog_ecommerce.*transient.*workbench_compose_ecommerce.*sourceId.*workbench_design_ecommerce.*designId.*workbench_qa_check.*workbench_run_ecommerce/s);
   assert.ok(text.includes((await config()).outputId));
+  assert.match(text,/sceneBackgrounds.*workbench_attach_ecommerce_scenes/s);
   for (const value of [requirements, 'SP-D228', 'studio-demo', rootDir, outputRoot, 'data:image', 'apiKey']) assert.ok(!text.includes(value));
 
   await choose('#kitMode', 'fixed');

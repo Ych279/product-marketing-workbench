@@ -5,6 +5,7 @@ const styles = {
   'ecom-conversion': { colors:['#18151b','#2b2021','#12141d'], gutter:3.5 },
   'ecom-clean-light':{ colors:['#eef2f7','#ffffff','#f5f7fa'], gutter:5 },
   'ecom-warm-story': { colors:['#251b15','#17120f','#312317'], gutter:6 },
+  'ecom-stage-orange': { colors:['#30252a','#41271d','#122144'], gutter:5 },
 };
 const categories = {speaker:'音箱',mic:'话筒',amp:'功放',display:'显示屏',kit:'套装',other:'设备'};
 const identity = /^(?:(?:设备|产品|商品)?(?:名称|型号|类别|品类|类型|品牌)|品名|sku|model|brand|category|product name)$/i;

@@ -42,7 +42,11 @@ try {
   const teal = templates.find(t => t.id === 'stage-teal');
   assert.equal(teal.layout, 'stage-teal');
   assert.ok(teal.cssPath && fs.existsSync(teal.cssPath));
-  assert.equal(listWorkflowTemplates(root, 'ecommerce-detail').length, 4);
+  const shopTemplates = listWorkflowTemplates(root, 'ecommerce-detail');
+  assert.equal(shopTemplates.length, 5);
+  const orange = shopTemplates.find(t => t.id === 'ecom-stage-orange');
+  assert.equal(orange.layout, 'stage-orange');
+  assert.ok(fs.existsSync(orange.cssPath));
   assert.ok(!fs.readdirSync(root, { recursive: true }).some(name => /\.(?:m?js|bat|exe)$/.test(name)));
   assert.equal(fs.existsSync(inRoot('workbench.config.json')), false);
   assert.throws(() => requireOutputRoot({ rootDir: root }), { code: 'OUTPUT_PATH_REQUIRED' });
@@ -106,6 +110,11 @@ try {
     { id: 'my-old' }, { id: 'hifi-flagship' }, { id: 'compact-cards', enabled: false },
   ] };
   put(catalog, JSON.stringify(v1));
+  const shopCatalog = '旧版/workflows/ecommerce-detail/templates/registry.json';
+  const shopV1 = {version:1,defaultTemplate:'ecom-warm-story',templates:[
+    {id:'ecom-warm-story'}, {id:'ecom-flagship',enabled:false}, {id:'ecom-clean-light'},
+  ]};
+  put(shopCatalog, JSON.stringify(shopV1));
   put('旧版/workflows/pdp-generator/templates/my-old/template.yaml', 'id: my-old\nname: 旧模板\n');
   put('旧版/workflows/pdp-generator/steps.mjs', 'throw Error("workspace script executed");');
   put('旧版/scripts/new-sku.mjs', 'throw Error("workspace script executed");');
@@ -130,6 +139,16 @@ try {
   assert.deepEqual(available.map(t => t.id), ['my-old', 'hifi-flagship', 'stage-teal']);
   assert.equal(available[0].isDefault, true);
   assert.equal(fs.readFileSync(file(catalog), 'utf8'), JSON.stringify(v1));
+  const shopIds = () => listWorkflowTemplates(prepare(legacy),'ecommerce-detail').map(t => t.id);
+  assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light','ecom-stage-orange']);
+  assert.equal(fs.readFileSync(file(shopCatalog),'utf8'),JSON.stringify(shopV1));
+  for (const changed of [
+    {...shopV1,templates:[...shopV1.templates,{id:'ecom-stage-orange',enabled:false}]},
+    {...shopV1,version:2},
+  ]) {
+    fs.writeFileSync(file(shopCatalog),JSON.stringify(changed));
+    assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light']);
+  }
   for (const changed of [
     { ...v1, templates: [...v1.templates, { id: 'stage-teal', enabled: false }] },
     { ...v1, version: 2 },

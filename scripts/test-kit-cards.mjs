@@ -32,7 +32,7 @@ function fixture(n,templateId='ecom-flagship') {
   }
   return {category:'kit',model:'LAB-SET',title:'桌面设备组合',hasLogo:true,templateId,members,assets,facts,sections:[]};
 }
-const templates = ['ecom-flagship','ecom-clean-light','ecom-conversion','ecom-warm-story'];
+const templates = ['ecom-flagship','ecom-clean-light','ecom-conversion','ecom-warm-story','ecom-stage-orange'];
 const source=fixture(4);
 const untouched=structuredClone(source);
 const all=buildDesignPlan(source);
@@ -43,7 +43,7 @@ assert.equal(all.category,'kit');
 assert.deepEqual(normalizeComposition(all),all);
 assert.deepEqual(buildDesignPlan(source),all);
 assert.deepEqual(source,untouched);
-assert.equal(new Set(templates.map(templateId=>buildDesignPlan({...source,templateId}).main[0].background)).size,4);
+assert.equal(new Set(templates.map(templateId=>buildDesignPlan({...source,templateId}).main[0].background)).size,templates.length);
 assert.match(all.detail[2].subtitle,/额定输出功率 RMS  80 W（8 Ω，每声道）/);
 assert.doesNotMatch(JSON.stringify(all),/装箱|随箱|兼容|附送/);
 const staged=new Set(source.assets.map(a=>a.file));

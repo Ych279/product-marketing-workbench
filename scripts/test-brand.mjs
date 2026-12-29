@@ -524,13 +524,24 @@ try {
     await click('#copyAiDesign');
     const instruction = await page.evaluate(() => window.copied);
     const params = JSON.parse(instruction.split('\n').find(line => line.startsWith('{')));
-    assert.deepEqual(params, { outputId:status.outputId, target, ...(count ? { count } : {}) });
+    assert.deepEqual(params, { outputId:status.outputId, target, ...(count ? { count } : {}),sceneBackgrounds:'auto',sceneMode:'series' });
+    assert.match(instruction,/白底图不加背景.*workbench_attach_ecommerce_scenes/s);
     assert.match(instruction, /workbench_status.*workbench_inspect_ecommerce.*workbench_view_ecommerce_assets.*workbench_design_ecommerce.*designId.*workbench_qa_check.*workbench_run_ecommerce/s);
     for (const secret of [sku, rootDir, outputRoot, file.name, other.id, 'apiKey', 'data:image']) {
       assert.ok(!instruction.includes(secret), '自主设计指令不应带入本机资料、Logo 或用户凭据');
     }
   }
   await screenshot('电商自主设计指令');
+  await el('#mcpSceneMode').selectOption('shared');
+  await click('#mcpKeepLayout');
+  assert.ok(!await el('#mcpShopDetails').isVisible());
+  await click('#copyAiDesign');
+  const keep=await page.evaluate(()=>window.copied);
+  assert.deepEqual(JSON.parse(keep.split('\n')[1]),{outputId:status.outputId,keepLayout:true,sceneMode:'shared',sceneBackgrounds:'auto'});
+  await el('#mcpSceneMode').selectOption('off');
+  assert.ok(await el('#mcpShopDetails').isVisible());
+  await click('#copyAiDesign');
+  assert.doesNotMatch(await page.evaluate(()=>window.copied),/sceneBackgrounds|workbench_attach_ecommerce_scenes/);
   assert.deepEqual(await selections(), current);
   await click('[name=mcpShopMode][value=saved]');
   assert.deepEqual(await copyForAi('workbench_run_ecommerce'), ecomTask);

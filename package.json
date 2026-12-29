@@ -1,6 +1,6 @@
 {
   "name": "product-marketing-workbench",
-  "version": "3.6.1",
+  "version": "3.7.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
@@ -31,8 +31,8 @@
     "test:assistant": "node scripts/test-assistant.mjs && node scripts/test-assistant-ui.mjs",
     "test:sheet": "node scripts/test-sheet-media.mjs && node scripts/test-sheet-products.mjs && node scripts/test-sheet-copy.mjs && node scripts/test-sheet-api.mjs && node scripts/test-sheet-fill.mjs",
     "test:brand": "node scripts/test-brand.mjs",
-    "test:shop": "node scripts/test-shop.mjs",
-    "test:design": "node scripts/test-design-facts.mjs && node scripts/test-design-cards.mjs && node scripts/test-mcp-design.mjs",
+    "test:shop": "node scripts/test-shop.mjs && node scripts/test-variants.mjs",
+    "test:design": "node scripts/test-design-facts.mjs && node scripts/test-design-cards.mjs && node scripts/test-mcp-design.mjs && node scripts/test-scenes.mjs",
     "test:kit": "node scripts/test-kit-catalog.mjs && node scripts/test-kit-cards.mjs && node scripts/test-kit-mcp.mjs && node scripts/test-kit-ui.mjs",
     "test:flyer-outputs": "node scripts/test-portable-html.mjs && node scripts/test-flyer-outputs.mjs",
     "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant && npm.cmd run test:sheet && npm.cmd run test:brand && npm.cmd run test:shop && npm.cmd run test:design && npm.cmd run test:kit && npm.cmd run test:flyer-outputs"

@@ -86,11 +86,12 @@ export function listWorkflowTemplates(rootDir, workflowId = 'pdp-generator') {
   const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
   // Desktop and ZIP upgrades preserve a user's v1 registry. Add the new
   // built-in only in memory, respecting custom registrations and opt-outs.
-  if (workflowId === 'pdp-generator' && (reg.version ?? 1) < 2 && reg.templates?.length &&
-      !reg.templates.some(t => t.id === 'stage-teal' || t.dir === 'stage-teal') &&
-      fs.existsSync(path.join(tplRoot, 'stage-teal/template.yaml')) &&
-      fs.existsSync(path.join(tplRoot, 'stage-teal/override.css'))) {
-    reg.templates.push({ id: 'stage-teal' });
+  const extra = workflowId==='pdp-generator' ? 'stage-teal' : workflowId==='ecommerce-detail' ? 'ecom-stage-orange' : '';
+  if (extra && (reg.version ?? 1) < 2 && reg.templates?.length &&
+      !reg.templates.some(t => t.id === extra || t.dir === extra) &&
+      fs.existsSync(path.join(tplRoot,extra,'template.yaml')) &&
+      fs.existsSync(path.join(tplRoot,extra,'override.css'))) {
+    reg.templates.push({ id:extra });
   }
   return (reg.templates || [])
     .filter((t) => t.enabled !== false)

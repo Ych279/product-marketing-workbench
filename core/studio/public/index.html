@@ -246,6 +246,17 @@
                   </label>
                   <label id="mcpShopCountField">主图数量<select id="mcpShopCount" class="input"></select></label>
                 </div>
+                <div id="mcpScenePanel" hidden>
+                  <label for="mcpSceneMode">AI 场景背景
+                    <select id="mcpSceneMode" class="input">
+                      <option value="series">按画面用途生成</option>
+                      <option value="shared">整套共用 1 张背景</option>
+                      <option value="off">不生成，使用模板背景</option>
+                    </select>
+                  </label>
+                  <label id="mcpKeepLayoutField"><input type="checkbox" id="mcpKeepLayout">只换已保存组图的背景</label>
+                  <p id="mcpSceneHint"></p>
+                </div>
                 <p id="mcpShopHint"></p>
                 <fieldset id="kitBrief" aria-label="多产品搭配常用要求" hidden>
                   <label class="kit-row" for="kitMode">搭配方式
@@ -292,6 +303,9 @@
                   </div>
                 </fieldset>
               </section>
+              <button id="openVariants" type="button" aria-haspopup="dialog" aria-controls="variantDialog" hidden>
+                <strong>同款多规格</strong><span>共用一张图，分行对比规格</span><b aria-hidden="true">›</b>
+              </button>
               <div class="shop-launch" id="shopLaunch" hidden>
                 <button id="openShop" type="button" aria-haspopup="dialog" aria-controls="shopDialog">
                   <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18M14 3v12M14 9h7M6 12l3-4 3 4"/></svg>
@@ -306,6 +320,7 @@
               <div class="card">
                 <div class="card__head">
                   <h3 id="tplCardHeading">彩页版式模板</h3>
+                  <button type="button" class="link-btn" id="suiteSample" aria-haspopup="dialog" aria-controls="suiteDialog" hidden>整套示例</button>
                   <button type="button" class="link-btn" id="btnJumpTemplates">编辑模板 ↗</button>
                 </div>
                 <div class="template-grid" id="templateGrid"></div>
@@ -1131,6 +1146,7 @@
               <div class="planned-step"><strong>workbench_compose_ecommerce</strong><br><span class="muted-hint">核对选中型号和数量，按产品分别准备套装素材与参数</span></div>
               <div class="planned-step"><strong>workbench_view_ecommerce_assets</strong><br><span class="muted-hint">经用户授权后，按编号查看指定产品图缩略图</span></div>
               <div class="planned-step"><strong>workbench_design_ecommerce</strong><br><span class="muted-hint">按素材和参数编号编排主图与详情，预检通过后保存方案</span></div>
+              <div class="planned-step"><strong>workbench_attach_ecommerce_scenes</strong><br><span class="muted-hint">接入外部 AI 生成的空场景，产品用原图，白底图跳过</span></div>
               <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>
               <div class="planned-step"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板导出 2x 超清产品详情彩页长图与分段图</span></div>
               <div class="planned-step"><strong>workbench_run_ecommerce</strong><br><span class="muted-hint">按已保存的方案导出轮播主图、详情长图与切片，或沿用普通详情页</span></div>
@@ -1341,6 +1357,19 @@
     </div>
   </dialog>
   <dialog id="shopDialog" aria-label="主图组合与详情搭配"></dialog>
+  <dialog id="variantDialog" aria-label="同款多规格"></dialog>
+  <dialog id="suiteDialog" aria-labelledby="suiteTitle">
+    <header><h2 id="suiteTitle"></h2><button type="button" class="link-btn" id="closeSuite">关闭</button></header>
+    <div class="suite-body">
+      <section><h3>轮播主图 <small>6 张 · 虚构示例</small></h3>
+        <iframe title="套版主图示例" sandbox="allow-same-origin" data-suite="main"></iframe>
+        <p>示例展示版式。实际出图以当前型号保存的方案为准。白底图仅用于主图，详情页末尾保留技术参数。</p>
+      </section>
+      <section><h3>配套详情 <small>5 屏图文和技术参数</small></h3>
+        <iframe title="套版详情示例" sandbox="allow-same-origin" data-suite="detail"></iframe>
+      </section>
+    </div>
+  </dialog>
   <div class="toast" id="toast" role="status" hidden></div>
 
   <script type="module" src="/app.js"></script>

@@ -1,4 +1,5 @@
 import { getSpecGroups, requiresMemberModel } from './shop-specifications.mjs';
+import { variantMarkup } from './variants.mjs';
 
 // These are field suggestions only. No product value enters a plan until typed.
 const categories = { kit: '组合套装', speaker: '音箱', amp: '功放', mic: '话筒', display: '显示屏', other: '其他品类' };
@@ -28,11 +29,13 @@ const same = (a, b) => (a.group || '') === (b.group || '') && (a.model || '') ==
 function validate(plan) {
   if (plan.includeTable !== false && plan.tableError) throw new Error(plan.tableError + '，请修正来源或取消绑定规格表。');
   const groups = getSpecGroups(plan, plan.tableRows);
-  if (!groups.length) throw new Error('请填写至少一项有效技术参数，或绑定当前产品的规格表。');
+  if (plan.variants && plan.category==='kit') throw new Error('同款多规格不能用于组合套装。');
+  if (!groups.length && !plan.variants) throw new Error('请填写至少一项有效技术参数，或绑定当前产品的规格表。');
   return groups;
 }
 
-function tableHtml(groups) {
+function tableHtml(groups,plan) {
+  if (!groups.length && plan.variants) return variantMarkup(plan.variants);
   return '<section class="shop-tech-paper"><div class="shop-tech-head"><span>SPECIFICATIONS</span><h3>产品技术参数</h3></div>'
     + '<table aria-label="产品技术参数"><colgroup><col style="width:39%"><col></colgroup>'
     + groups.map(g => '<tbody><tr><th colspan="2" scope="rowgroup">' + escapeHtml(g.title) + '</th></tr>'
@@ -40,8 +43,12 @@ function tableHtml(groups) {
       + '</tbody>').join('') + '</table></section>';
 }
 
+function hasRows(plan) {
+  try { return validate(plan).length>0; } catch { return false; }
+}
+
 function preview(plan) {
-  try { return tableHtml(validate(plan)); }
+  try { return tableHtml(validate(plan),plan); }
   catch (e) { return '<div class="shop-tech-empty"><strong>产品技术参数</strong><span>' + escapeHtml(e.message) + '</span></div>'; }
 }
 
@@ -58,7 +65,7 @@ function mount({ editor, preview: canvas, plan, onChange }) {
     const notice = find('[data-notice]');
     try {
       const groups = validate(plan);
-      canvas.innerHTML = tableHtml(groups);
+      canvas.innerHTML = tableHtml(groups,plan);
       notice.textContent = '';
       find('[data-count]').textContent = groups.reduce((n, g) => n + g.rows.length, 0) + ' 项';
     } catch (e) {
@@ -201,4 +208,4 @@ function mount({ editor, preview: canvas, plan, onChange }) {
   render();
 }
 
-window.ShopSpecs = Object.freeze({ mount, preview, validate });
+window.ShopSpecs = Object.freeze({ mount, preview, validate, hasRows });

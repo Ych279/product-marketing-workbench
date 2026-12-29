@@ -8,6 +8,7 @@ import { fitProductImages } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { prepareComposition } from '../ecommerce-detail/composition.mjs';
 import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
+import { variantCss, variantPageCss, variantMarkup, variantsFor } from '../ecommerce-detail/variants.mjs';
 
 const ESC_MAP = {
   '&': '&amp;',
@@ -659,8 +660,10 @@ export function specForWorkflow(spec, workflowId, skuDir, inputs) {
   if (workflowId === 'ecommerce-detail' && spec?.ecommerce?.enabled) {
     return prepareComposition(spec, skuDir, inputs);
   }
-  if (!spec?.ecommerce) return spec;
-  const { ecommerce, ...plain } = spec;
+  if (!spec?.ecommerce && !spec?.variants) return spec;
+  const { ecommerce, variants, ...plain } = spec;
+  const visible = variantsFor(variants,workflowId);
+  if (visible) plain.variants = visible;
   return plain;
 }
 
@@ -695,7 +698,7 @@ export async function renderWorkflowPage(options) {
     for (const sec of sections) {
       if (sec.image_fit === 'template') continue;
       if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
-      if (sec.type === 'highlights' || (sec.type === 'shop_card' && sec.card.type === 'grid')) {
+      if (sec.type === 'highlights' || (sec.type === 'shop_card' && ['grid','poster'].includes(sec.card.type))) {
         for (const item of sec.items || []) if (item.image) files.add(item.image);
       }
       if (sec.type === 'image_table') {
@@ -842,6 +845,9 @@ function renderDocument({
       (fit.transparent ? '' : 'background-color:white;');
     return src + ` data-product-fit="auto" style="${esc(style)}"`;
   };
+  const logoIndex = logo ? sections.findIndex(sec =>
+    !(sec.type === 'shop_card' && sec.card?.type === 'poster' && sec.card.scene === 'white')) : -1;
+  if (logo && logoIndex < 0) throw new Error('没有可放置 Logo 的画面。请增加一张非白底画面，或取消本次 Logo。');
   const bodySections = sections
     .map((sec, idx) => {
       const photo = photoFor(sec);
@@ -850,16 +856,17 @@ function renderDocument({
           if (!composition) throw new Error('电商组图仅可用于已启用的电商方案。');
           return renderShopCard(sec.card, {
             src: resolveUrl, productPhoto: photo, square: main, id: sec.id,
-            logoHtml: logo && idx === 0 ? renderBrand(logo) : '',
+            style: template?.layout || template?.id, brand: meta.brand, variants:spec.variants,
+            logoHtml: idx === logoIndex ? renderBrand(logo) : '',
           });
         case 'hero': {
           const hero = display.usage ? sec : flyerHero(sec);
           if (stage) {
             const next = sections[idx + 1];
             const highlights = next?.type === 'highlights' ? next : null;
-            return renderStageHero(hero, meta, photoFor, idx === 0 ? logo : null, highlights);
+            return renderStageHero(hero, meta, photoFor, idx === logoIndex ? logo : null, highlights);
           }
-          return renderHero(hero, meta, photo, idx === 0 ? logo : null);
+          return renderHero(hero, meta, photo, idx === logoIndex ? logo : null);
         }
         case 'highlights':
           if (stage && sections[idx - 1]?.type === 'hero') return '';
@@ -881,10 +888,20 @@ function renderDocument({
       }
     }).filter(Boolean);
 
-  // Attach to the first visible slice even when the template hides/reorders the hero.
-  if (logo && !['hero', 'shop_card'].includes(sections[0]?.type)) {
-    if (!bodySections.length) throw new Error('当前模板没有可放置公司 Logo 的可见模块。');
-    bodySections[0] = bodySections[0].replace(/<section\b[^>]*>/, start => start + renderBrand(logo));
+  // Keep white-background photos clean even when reordered to the front.
+  if (logo && !['hero', 'shop_card'].includes(sections[logoIndex].type)) {
+    bodySections[logoIndex] = bodySections[logoIndex].replace(/<section\b[^>]*>/, start => start + renderBrand(logo));
+  }
+
+  // Variant data belongs to the product, independent of template ordering.
+  // When no other technical rows exist it is itself the final shop sheet.
+  const compare = !main && spec.variants;
+  if (compare) {
+    const only = composition && !sections.at(-1)?.groups?.length;
+    const section = '<section data-slice="' + (only ? 'shop-specs' : 'variant-options') +
+      '" data-spec-sheet="variants">' + variantMarkup(compare) + '</section>';
+    if (only) bodySections.splice(-1,1,section);
+    else bodySections.splice(1,0,section);
   }
 
   const footerText =
@@ -896,6 +913,7 @@ function renderDocument({
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
+  ${spec.variants ? `<meta name="variant-count" content="${spec.variants.rows.length}" />` : ''}
   ${composition ? `<meta name="shop-target" content="${composition.target}" data-main-size="${composition.size}" />` : ''}
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imageSources}; style-src 'unsafe-inline'; base-uri 'none'" />
   <meta name="viewport" content="width=${effectiveWidth}, initial-scale=1.0" />
@@ -905,9 +923,11 @@ function renderDocument({
     ${themeCss}
     ${baseCss}
     ${logo ? logoCss : ''}
+    ${compare ? variantPageCss : ''}
     ${templateCss}
     ${imageFit && imageFit.mode !== 'template' ? fitCss : ''}
     ${composition ? shopCss + (main ? '' : shopSpecCss) : ''}
+    ${compare ? variantCss : ''}
   </style>
 </head>
 <body data-template="${esc(template?.id || 'default')}" data-theme="${esc(themeName)}">

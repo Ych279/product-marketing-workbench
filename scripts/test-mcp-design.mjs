@@ -90,6 +90,14 @@ try {
   assert.ok(ambiguous.needsModel);
   assert.deepEqual(ambiguous.assets,[]);
   await call(design,{sourceId:ambiguous.sourceId,outputId},'DESIGN_MODEL_REQUIRED');
+  saveWorkbenchConfig(rootDir,{mcpDesigns:{'ecommerce-detail':{...layout,template:'ecom-stage-orange'}}});
+  const forSuite=await call(inspect,input);
+  const suite=await call(design,{sourceId:forSuite.sourceId,outputId});
+  assert.deepEqual(suite.preview.main.map(c=>c.scene),['cover','focus','live','tech','white','extras']);
+  assert.deepEqual(suite.preview.detail.map(c=>c.scene),['cover','focus','live','tech','extras']);
+  assert.equal(suite.detailCount,6);
+  assert.doesNotMatch(JSON.stringify(suite.preview),/987654|底价|内部价格|16666|base64|LAB-B/);
+  saveWorkbenchConfig(rootDir,{mcpDesigns:{'ecommerce-detail':layout}});
   const source=await call(inspect,input);
   const {sourceId}=source;
   assert.equal(source.assets.length,2);
@@ -169,6 +177,18 @@ try {
   assert.notEqual(second.outDir,images.outDir);
   assert.equal(second.exportedImages.filter(i=>i.file.startsWith('main/')).length,2);
   assert.equal(exportHistory(rootDir,'render').load(true).length,2);
+  const customized=yaml.load(fs.readFileSync(spec,'utf8'));
+  const variants={version:1,scope:'shop',columns:['外观'],rows:[['LAB-A-1','灰色'],['LAB-A-2','黑色']]};
+  fs.writeFileSync(spec,yaml.dump({...customized,variants}));
+  const check=await call('workbench_qa_check',{sku});
+  assert.equal(check.ecommerce.variantCount,2);
+  assert.equal(check.ecommerce.detailCount,5);
+  assert.ok(!check.passed?.some(line=>line.includes('同款多规格')));
+  const withTable=await call(inspect,{sku});
+  const withoutFacts=await call(design,{sourceId:withTable.sourceId,outputId,factIds:[]});
+  assert.equal(withoutFacts.variantCount,2);
+  assert.equal(withoutFacts.detailCount,withoutFacts.preview.detail.length+1);
+  assert.deepEqual(yaml.load(fs.readFileSync(spec,'utf8')).variants,variants);
   const book=new ExcelJS.Workbook(),tab=book.addWorksheet('产品');
   tab.addRows([['型号','产品名称','屏幕尺寸','产品图','进价'],['LCD-A','触摸屏','23 英寸','','987654'],['LCD-B','显示屏','42 英寸','','554433']]);
   for (const [row,buffer] of [[1,photo],[2,png('#735512')]]) {

@@ -1,4 +1,6 @@
 import { renderShopCard, shopCss } from '/shop-card.js';
+import { posterForProduct, sceneLimit, scenes } from './poster.mjs';
+import { variantCss, variantMarkup, variantsFor } from './variants.mjs';
 
 const text = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -7,7 +9,7 @@ const sections = {
   hero: '首屏海报', highlights: '图文卖点', gallery_story: '图文故事', image_table: '图文对比',
   io_diagram: '接口图解', acoustic_metrics: '声学数据', notes_and_box: '清单与注意事项',
 };
-const modes = { raw: '整张成图', grid: '分格拼图', free: '自由同框' };
+const modes = { raw: '整张成图', grid: '分格拼图', free: '自由同框', poster:'套版画面' };
 const roles = ['待确认', '主商品', '套装成员', '内置部件', '随箱配件', '选配', '场景道具'];
 const limits = { main: 20, detail: 40, grid: 4, free: 16 };
 const option = (value, label, selected) =>
@@ -27,7 +29,7 @@ const specCard = { type: 'spec', title: '产品技术参数' };
 const clone = x => structuredClone(x);
 const mounted = new WeakMap();
 
-function open({ root, data, plan: saved, save, close, upload }) {
+function open({ root, data, plan: saved, save, close, upload, template }) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
   const { signal } = controller;
@@ -35,16 +37,19 @@ function open({ root, data, plan: saved, save, close, upload }) {
   const on = (type, fn) => root.addEventListener(type, fn, { signal });
   const $ = s => root.querySelector(s);
   const base = data.spec || {};
+  const variants = variantsFor(base.variants,'ecommerce-detail');
+  const style = template?.layout || template?.id;
   const moduleList = (base.sections || []).map((sec, index) => ({ ...sec, index }))
     .filter(s => Object.hasOwn(sections, s.type));
   const title = base.meta?.model || base.meta?.title || data.skuDir?.split(/[\\/]/).pop();
   const mainHero = moduleList.find(s => s.type === 'hero');
-  let images, byFile;
+  let images, backgrounds, byFile;
   function refreshMedia(product) {
     data = product;
     images = [...(data.images || [])].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
-    byFile = new Map(images.map(img => [img.relPath, img]));
-    for (const img of images) {
+    backgrounds = [...(data.sceneImages || []), ...images];
+    byFile = new Map(backgrounds.map(img => [img.relPath, img]));
+    for (const img of backgrounds) {
       if (img.location === 'images' && !byFile.has(img.name)) byFile.set(img.name, img);
     }
   }
@@ -71,21 +76,26 @@ function open({ root, data, plan: saved, save, close, upload }) {
   plan.specs ??= [];
   plan.tableRows = data.shopTable || [];
   plan.tableError = data.shopTableError || '';
+  // Editor-only data. Changing a gallery never writes back the variant table.
+  plan.variants = variants;
+  if (!saved && style==='stage-orange' && firstImage) {
+    Object.assign(plan, posterForProduct(base,firstImage.relPath));
+  }
   const positions = { main: 0, detail: 0 };
   let view = plan.target === 'detail' ? 'detail' : 'main';
   let slot = 0, busy = false, dirty = false, drag, moving;
   const rows = () => plan[view];
   const current = () => rows()?.[positions[view]] || (view === 'detail' ? specCard : null);
   const main = () => view === 'main';
-  const cardName = card => card.type === 'section' ? sectionName(moduleAt(card)) :
+  const cardName = card => card.type === 'poster' ? scenes[card.scene] : card.type === 'section' ? sectionName(moduleAt(card)) :
     card.title || imageFor(card.items?.[0]?.image)?.name || modes[card.type] || '待选素材';
   const count = () => main() ? rows().length : rows().length + 1;
   const canUpload = !data.isDemo && typeof upload === 'function';
 
   root.setAttribute('aria-labelledby', 'shopTitleBar');
-  root.innerHTML = `<style>${shopCss}</style>
+  root.innerHTML = `<style>${shopCss}\n${variantCss}</style>
     <header class="sc-bar">
-      <div class="sc-brand"><span class="sc-logo">W</span><h2 id="shopTitleBar">电商组图</h2><span class="sc-name" title="${text(title)}">${text(title)}</span></div>
+      <div class="sc-brand"><span class="sc-logo">W</span><h2 id="shopTitleBar">电商组图</h2><span class="sc-name" title="${text(title)}">${text(title)} · ${text(template?.name)}</span></div>
       <label class="sc-toggle"><input id="shopEnabled" type="checkbox" ${plan.enabled ? 'checked' : ''}>启用组图方案</label>
       ${action('close', '关闭', false, 'sc-close')}
     </header>
@@ -129,7 +139,7 @@ function open({ root, data, plan: saved, save, close, upload }) {
   function counts() {
     const parts = [];
     if (plan.target !== 'detail') parts.push(`${plan.main.length} 张主图`);
-    if (plan.target !== 'main') parts.push(`详情长图与切片（含参数共 ${plan.detail.length + 1} 屏）`);
+    if (plan.target !== 'main') parts.push(`详情长图与切片（${plan.detail.length} 屏图文 + 参数${variants ? ' · '+variants.rows.length+' 种规格' : ''}）`);
     $('#shopResult').textContent = [dirty ? '未保存' : '', plan.enabled ? parts.join(' · ') : '沿用普通详情页'].filter(Boolean).join(' · ');
     $('#shopSize').disabled = plan.target === 'detail';
   }
@@ -150,10 +160,10 @@ function open({ root, data, plan: saved, save, close, upload }) {
       </div>`;
     }
     if (card.type === 'spec') return window.ShopSpecs.preview(plan);
-    if (card.items.some(it => !src(it.image)) || (card.type === 'free' && card.backgroundImage && !src(card.backgroundImage))) {
+    if (card.items.some(it => !src(it.image)) || (card.backgroundImage && !src(card.backgroundImage))) {
       return '<div class="sc-empty">图片缺失，请重新选图</div>';
     }
-    return renderShopCard(card, { src, square });
+    return renderShopCard(card, { src, square, style, variants, brand:base.meta?.brand });
   }
   function line(card, i, selected) {
     const pinned = card.type === 'spec';
@@ -173,7 +183,8 @@ function open({ root, data, plan: saved, save, close, upload }) {
     const full = rows().length >= limits[view], pinned = !cards[i] || cards[i].type === 'spec';
     const destination = main() ? 'detail' : 'main';
     const top = $('.sc-list')?.scrollTop || 0;
-    rail.innerHTML = `<div class="sc-heading"><b>${main() ? '轮播顺序' : '详情顺序'}</b><span>${cards.length} ${main() ? '张' : '屏'}</span></div>
+    rail.innerHTML = `${action('apply-set','套用 6 张主图 + 配套详情',!images.length || plan.category==='kit','sc-apply-set')}
+      <div class="sc-heading"><b>${main() ? '轮播顺序' : '详情顺序'}</b><span>${cards.length} ${main() ? '张' : '屏'}</span></div>
       <div class="sc-list">${cards.map((card, n) => line(card, n, n === i)).join('')}</div>
       ${pinned ? '' : `<div class="sc-ops">${action('up', '上移', i < 1)}${action('down', '下移', i + 1 >= rows().length)}
         ${action('copy', '复制', full)}${action('remove', '移除')}</div>`}
@@ -244,12 +255,42 @@ function open({ root, data, plan: saved, save, close, upload }) {
     canvas();
     updateThumbnail();
   }
+  function pairedPoster(card) {
+    if (card?.type !== 'poster' || card.scene === 'white') return null;
+    const other = main() ? 'detail' : 'main';
+    const match = candidate => candidate.type === 'poster' && candidate.scene === card.scene;
+    if (plan[other].filter(match).length !== 1 || rows().filter(match).length !== 1) return null;
+    const index = plan[other].findIndex(match);
+    return {other, index, name:(main() ? '详情屏 ' : '主图 ') + pad(index)};
+  }
+  function backgroundOptions(card) {
+    return backgrounds.map(img=>option(img.relPath, data.sceneImages?.includes(img) ?
+      'AI 场景 · '+img.name.slice(10,18) : img.name, filename(card.backgroundImage)===img.relPath)).join('');
+  }
+  function posterControls(card) {
+    const max = sceneLimit[card.scene];
+    const white = card.scene === 'white';
+    const pair = pairedPoster(card);
+    const sceneList = Object.entries(scenes).map(([key,label])=>option(key,label,key===card.scene)).join('');
+    const slots = card.items.map((it,i)=>option(i,(i===0?'主体图':'辅助图 '+i)+' · '+(imageFor(it.image)?.name || '需要换图'),i===slot)).join('');
+    return `<label class="sc-field">画面用途<select id="shopScene">${sceneList}</select></label>
+      ${pair ? action('sync-poster', '同步到' + pair.name + ' · ' + scenes[card.scene]) : ''}
+      <label class="sc-field">选中图位后，从下方图库换图<select id="shopSlot">${slots}</select></label>
+      ${max>1?`<div class="sc-ops">${action('add-layer','＋ 辅助图',!images.length||card.items.length>=max)}${action('drop','移除辅助图',slot===0)}</div>`:''}
+      ${white ? '<p class="sc-hint">只展示商品，白底图不叠加文字或公司标识。请选用白底或透明图。</p>' : `
+      <label class="sc-field">标题<textarea id="shopTitle" rows="2" maxlength="80">${text(card.title)}</textarea></label>
+      <label class="sc-field">副标题<textarea id="shopSubtitle" rows="2" maxlength="180">${text(card.subtitle)}</textarea></label>
+      <label class="sc-field">卖点标签 · 每行一条，最多 4 条<textarea id="shopTags" rows="3" maxlength="92">${text(card.tags.join('\n'))}</textarea></label>
+      <label class="sc-field">场景背景<select id="shopBackdrop">${option('','使用模板背景',!card.backgroundImage)}
+        ${backgroundOptions(card)}</select></label>
+      <p class="sc-hint">建议用透明主体图。场景、技术可加 1 张辅助图，细节组合可加 6 张。展示图片不代表随箱提供。</p>`}`;
+  }
   function controls(card) {
+    if (card.type==='poster') return posterControls(card);
     const item = card.items[slot], free = card.type === 'free';
     const axis = (key, name, min, max, unit) =>
       `<label><span>${name}</span><input type="range" min="${min}" max="${max}" data-shop-axis="${key}" value="${Number(item[key])}">
         <output>${Number(item[key])}${unit}</output></label>`;
-    const imageOptions = images.map(img => option(img.relPath, img.name, filename(card.backgroundImage) === img.relPath)).join('');
     if (!item) return '';
     return `<label class="sc-field">${free ? '当前图层' : '当前图位'}
         <select id="shopSlot">${card.items.map((it, i) => option(i, pad(i) + ' · ' + (imageFor(it.image)?.name || '需要换图'), i === slot)).join('')}</select>
@@ -281,7 +322,8 @@ function open({ root, data, plan: saved, save, close, upload }) {
         <strong>文字位置</strong>
         <label><span>距左</span><input type="range" aria-label="文字左边距" data-shop-inset="copyLeft" min="0" max="85" step=".5" value="${card.copyLeft ?? 5.5}"><output>${card.copyLeft ?? 5.5}%</output></label>
         <label><span>距顶</span><input type="range" aria-label="文字上边距" data-shop-inset="copyTop" min="0" max="85" step=".5" value="${card.copyTop ?? 5}"><output>${card.copyTop ?? 5}%</output></label>
-      </div><label class="sc-field">背景图<select id="shopBackdrop">${option('', '使用纯色', !card.backgroundImage)}${imageOptions}</select></label>` : ''}`;
+      </div>` : ''}
+      <label class="sc-field">背景图<select id="shopBackdrop">${option('', '使用纯色', !card.backgroundImage)}${backgroundOptions(card)}</select></label>`;
   }
   function edit() {
     const card = current();
@@ -320,7 +362,7 @@ function open({ root, data, plan: saved, save, close, upload }) {
     </div>
     <div class="sc-whole">
       <h3>详情长图 <small>${plan.target === 'main' ? '本次不导出' : '连续预览'}</small></h3>
-      ${parts.map((r, i) => tile(r, i, 'detail')).join('')}
+      ${parts.map((r, i) => tile(r, i, 'detail')+(i===0 && variants && window.ShopSpecs.hasRows(plan)?variantMarkup(variants):'')).join('')}
     </div>`;
   }
   function render(reset = false) {
@@ -381,24 +423,26 @@ function open({ root, data, plan: saved, save, close, upload }) {
   }
   function mode(card, type) {
     if (type === card.type || !images.length) return;
-    const discards = card.items.length > (limits[type] || 1) ||
-      type === 'raw' && (card.title || card.subtitle) ||
+    const discards = type==='poster' || card.type==='poster' || card.items.length > (limits[type] || 1) ||
+      type === 'raw' && (card.title || card.subtitle || card.backgroundImage) ||
       card.type === 'free' && (card.backgroundImage || card.copyTop != null || card.copyLeft != null || card.items.some(it => it.crop || it.multiply));
     if (discards && !window.confirm('将清除当前画面中不适用的图位、取景、背景、叠底或文字设置。图库原图保留。继续吗？')) return;
     const first = card.items[slot]?.image || nextImage([]);
-    if (type === 'raw') {
+    if (type==='poster') {
+      rows()[positions[view]]=posterForProduct(base,first).main[0];
+    } else if (type === 'raw') {
       delete card.copyLeft;
       delete card.copyTop;
-      Object.assign(card, raw(first));
+      rows()[positions[view]]=raw(first);
     } else {
       if (type === 'grid') {
-        card.backgroundImage = '';
         card.items.forEach(item => { delete item.crop; delete item.multiply; });
         delete card.copyLeft;
         delete card.copyTop;
         card.items = card.items.slice(0, limits.grid);
         if (card.items.length === 1 && images.length > 1) card.items.push(layer(nextImage(card.items), 1));
       }
+      delete card.scene; delete card.tags;
       card.type = type;
     }
     slot = 0;
@@ -457,6 +501,14 @@ function open({ root, data, plan: saved, save, close, upload }) {
   }
   function persist() {
     if (data.isDemo || busy) return;
+    for (const key of ['main','detail']) {
+      const pos = plan[key].findIndex(c => c.type === 'poster' && c.items.some(item => !item.image));
+      if (pos < 0) continue;
+      select(key,pos);
+      slot = current().items.findIndex(item => !item.image);
+      edit();
+      return msg('请选择辅助图，或移除空白图位后再保存。', true);
+    }
     if (plan.enabled && plan.target !== 'detail' && (!plan.main.length || !$('#shopSize').checkValidity())) {
       select('main');
       return msg(!plan.main.length ? '请至少添加一张主图。' : '主图边长请输入 600 到 2400 之间的整数。', true);
@@ -471,7 +523,7 @@ function open({ root, data, plan: saved, save, close, upload }) {
         return msg(err.message, true);
       }
     }
-    const { tableRows, tableError, ...payload } = plan;
+    const { tableRows, tableError, variants:editorVariants, ...payload } = plan;
     running('正在保存方案…', async () => {
       await save(clone(payload));
       dirty = false;
@@ -506,11 +558,30 @@ function open({ root, data, plan: saved, save, close, upload }) {
       return;
     }
     switch (action) {
+      case 'apply-set': {
+        const image = card?.items?.[0]?.image || firstImage?.relPath || images[0]?.relPath;
+        if (!src(image)) return msg('请先选择当前产品的主体图片。',true);
+        if (!window.confirm('以「'+imageFor(image).name+'」为主体，重新生成 6 张主图和 5 屏配套详情？当前编排会被替换，技术参数保留，保存后生效。')) return;
+        Object.assign(plan,posterForProduct(base,image),{target:'both',enabled:true});
+        $('#shopTarget').value='both'; $('#shopEnabled').checked=true;
+        positions.main=0; positions.detail=0;
+        changed();select('all');
+        return msg('已生成可编辑草稿。点任一画面换图、修改文字。主图和详情可分别调整。');
+      }
       case 'prev': return select(view, i - 1);
       case 'next': return select(view, i + 1);
       case 'up': return move(i, i - 1);
       case 'down': return move(i, i + 1);
       case 'copy': return insert([clone(card)]);
+      case 'sync-poster': {
+        const pair = pairedPoster(card);
+        if (!pair) return;
+        if (card.items.some(it => !src(it.image))) return msg('请先补齐当前画面的图片。', true);
+        if (!window.confirm('用当前画面的图片、背景和文字覆盖' + pair.name + '「' + scenes[card.scene] + '」？仅同步这一次，保存方案后生效。')) return;
+        plan[pair.other][pair.index] = clone(card);
+        changed();
+        return msg('已同步到' + pair.name + '，两处仍可单独修改。');
+      }
       case 'reuse': {
         const dest = main() ? 'detail' : 'main';
         plan[dest].push(clone(card));
@@ -532,10 +603,14 @@ function open({ root, data, plan: saved, save, close, upload }) {
         if (window.confirm(`按文件名顺序加入 ${total} 张图片？已作为整张成图加入的素材会跳过。`)) insert(extras.map(img => raw(img.relPath)));
         return;
       }
-      case 'add-layer': return changeLayer(c => {
-        slot = c.items.length;
-        c.items.push(layer(nextImage(c.items), slot));
-      });
+      case 'add-layer': {
+        changeLayer(c => {
+          slot = c.items.length;
+          c.items.push(layer(c.type === 'poster' ? '' : nextImage(c.items), slot));
+        });
+        if (card.type === 'poster') msg('请在右侧图库中选择对应的辅助图。');
+        return;
+      }
       case 'drop': return changeLayer(c => {
         c.items.splice(slot, 1);
         slot = Math.min(slot, c.items.length - 1);
@@ -558,6 +633,17 @@ function open({ root, data, plan: saved, save, close, upload }) {
       }
       case 'shopEnabled': plan.enabled = el.checked; return changed();
       case 'shopTarget': plan.target = el.value; return changed();
+      case 'shopScene': {
+        const scene=el.value, card=current();
+        const discard=card.items.length>sceneLimit[scene] || scene==='white' && (card.title || card.subtitle || card.tags.length || card.backgroundImage);
+        if (discard && !window.confirm('新画面会移除不适用的图位或文字，原图保留。继续吗？')) {el.value=card.scene;return;}
+        slot=0;
+        return changeLayer(c=>{
+          c.scene=scene;
+          c.items=c.items.slice(0,sceneLimit[scene]);
+          if(scene==='white') Object.assign(c,{title:'',subtitle:'',tags:[],backgroundImage:''});
+        });
+      }
       case 'shopSlot':
         slot = Number(el.value); canvas(); edit(); return;
       case 'shopOrigin':
@@ -589,6 +675,10 @@ function open({ root, data, plan: saved, save, close, upload }) {
       changed();
       canvas();
       return updateThumbnail();
+    }
+    if (el.id === 'shopTags') {
+      current().tags = el.value.split('\n').map(t=>t.trim()).filter(Boolean);
+      changed(); canvas(); return updateThumbnail();
     }
     if (el.id === 'shopCaption') {
       current().items[slot].caption = el.value;

@@ -17,6 +17,8 @@ import { isDemoSkuDir, productFile, resolveAssetFile, resolveSkuDir } from './pa
 import { extractTablePlainText, getSectionTableRef, resolveSectionTablePath, loadTableFile, specColumns } from './table-loader.mjs';
 import { checkPowerRatings } from './power-check.mjs';
 import { mainImageSections, renderWorkflowPage, resolveTableRows, specForWorkflow } from './renderer.mjs';
+import { variantGroups } from '../ecommerce-detail/variants.mjs';
+import { posterOptionNames } from '../ecommerce-detail/poster.mjs';
 import { imageFitSettings } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { normalizeFlyerOutputs } from './flyer-outputs.mjs';
@@ -140,6 +142,14 @@ function collectAllText(obj, out = []) {
 // Check what will be delivered. Editable plans include inactive cards, asset
 // roles, and original table rows; these are not additional customer copy.
 function qaContent(spec) {
+  const visibleVariants = spec?.variants;
+  if (spec?.variants) {
+    const {variants, ...rest} = spec;
+    spec = rest;
+    if (rest.ecommerce?.target !== 'main') {
+      spec.sections = [...(rest.sections || []), {id:'variant-options',type:'spec_sheet',groups:variantGroups(variants)}];
+    }
+  }
   if (!spec?.ecommerce?.enabled) return spec;
   const { ecommerce, ...visible } = spec;
   const sections = ecommerce.target === 'both'
@@ -147,8 +157,9 @@ function qaContent(spec) {
   visible.sections = sections.map(sec => {
     if (sec.type !== 'shop_card') return sec;
     const { card, ...rest } = sec;
-    const copy = card.type === 'raw' ? {} : { title: card.title, subtitle: card.subtitle };
-    return { ...rest, ...copy, items: card.items.map(({ image, caption }) =>
+    const copy = card.type === 'raw' ? {} : { title: card.title, subtitle: card.subtitle, tags:card.tags };
+    const names = posterOptionNames(card, visibleVariants);
+    return { ...rest, ...copy, ...(names.length ? {variantNames:names} : {}), items: card.items.map(({ image, caption }) =>
       ({ image, ...(card.type !== 'raw' && caption ? { caption } : {}) })) };
   });
   return visible;
@@ -183,6 +194,10 @@ export function runComplianceCheck(spec, skuDir, rules = DEFAULT_RULES, rootDir 
   const passed = [];
 
   const composed = spec.ecommerce?.enabled;
+  if (spec.variants && spec.ecommerce?.target !== 'main') {
+    passed.push('同款多规格：已单独核对 ' + spec.variants.rows.length + ' 行规格格式，请确认共用图片与各型号相符。');
+    if (spec.variants.rows.some(row=>row.includes(''))) warnings.push('部分规格值缺失，表内以「—」标注，未使用其他型号数据补齐。');
+  }
   spec = qaContent(spec);
   const textCorpus = collectAllText(spec);
   for (const sec of spec.sections || []) {
@@ -475,6 +490,15 @@ async function loadOutputPage(page, htmlPath, html) {
     document.querySelectorAll('.shop-card').forEach((el, n) => {
       const copy = el.querySelector('.shop-copy');
       const grid = el.querySelector('.shop-grid');
+      const poster = el.querySelector('.poster-copy')?.getBoundingClientRect();
+      if (poster) {
+        const mark = el.querySelector('.poster-mark')?.getBoundingClientRect();
+        const below = el.querySelector('.poster-inset,.poster-options,.poster-focus .poster-subject');
+        const limit = below ? below.getBoundingClientRect().top : el.getBoundingClientRect().bottom;
+        if (poster.bottom > limit || (mark && mark.bottom>poster.top)) {
+          throw new Error('第 ' + (n+1) + ' 张套版文字与画面重叠，请精简标题、正文或卖点。');
+        }
+      }
       if ((copy && copy.offsetHeight > el.clientHeight) || (grid && grid.clientHeight < el.clientHeight * .15)) {
         throw new Error('第 ' + (n + 1) + ' 张组图文案过长，请缩短标题或副标题。');
       }
@@ -686,7 +710,7 @@ export const STEP_HANDLERS = {
           .filter(el => !custom || (el.offsetWidth && el.offsetHeight));
         return sections.map((el, idx) => {
           const rect = el.getBoundingClientRect();
-          const blockBreaks = Array.from(el.querySelectorAll('.spec-group, .card-table-item')).map(
+          const blockBreaks = Array.from(el.querySelectorAll('.spec-group, .card-table-item, .variant-band')).map(
             (child) => {
               const r = child.getBoundingClientRect();
               const mb = parseFloat(getComputedStyle(child).marginBottom) || 0;
@@ -696,7 +720,7 @@ export const STEP_HANDLERS = {
           // The side-by-side cover photo can span several feature rows.
           const photoBottom = el.querySelector('.stage-display .hero-stage')?.getBoundingClientRect().bottom || 0;
           const rowBreaks = Array.from(
-            el.querySelectorAll('.img-table tbody tr, .spec-table tbody tr, .stage-features > .bento-card')
+            el.querySelectorAll('.img-table tbody tr, .spec-table tbody tr, .variant-grid tbody tr, .stage-features > .bento-card')
           ).map(row => row.getBoundingClientRect().bottom)
             .filter(bottom => bottom >= photoBottom)
             .map(bottom => Math.round(bottom + window.scrollY));
@@ -738,7 +762,7 @@ export const STEP_HANDLERS = {
           sliverTolerance,
           sec.blockBreaks,
           sec.rowBreaks,
-          (custom && isSpec) || (state.spec.ecommerce?.enabled && sec.name === 'shop-specs')
+          (custom && isSpec) || sec.specSheet === 'variants' || (state.spec.ecommerce?.enabled && sec.name === 'shop-specs')
         );
 
         for (let c = 0; c < ranges.length; c++) {

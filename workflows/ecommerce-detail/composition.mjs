@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import { resolveAssetFile } from '../pdp-generator/paths.mjs';
 import { getSectionTableRef, resolveSectionTablePath, loadTableFile, specColumns } from '../pdp-generator/table-loader.mjs';
 import { normalizeSpecs, getSpecGroups } from './specifications.mjs';
+import { variantsFor } from './variants.mjs';
+import { sceneLimit } from './poster.mjs';
+import { sceneFilePattern } from './scene-plan.mjs';
 
 const prepared = Symbol('prepared shop composition');
 const moduleTypes = new Set(['hero', 'highlights', 'gallery_story', 'image_table', 'io_diagram', 'acoustic_metrics', 'notes_and_box']);
@@ -39,18 +42,24 @@ function normalizeCard(c, detail) {
     if (!Number.isSafeInteger(c.index) || c.index < 0) invalid('引用的产品模块无效。');
     return {type:'section', index:c.index, sectionId:text(c.sectionId,160), sectionType:text(c.sectionType,50)};
   }
-  if (!['raw','grid','free'].includes(c?.type)) invalid('画面类型应为整张成图、分格拼图或自由同框。');
+  if (!['raw','grid','free','poster'].includes(c?.type)) invalid('请选择整张成图、分格拼图、自由同框或模板画面。');
+  const poster = c.type === 'poster';
+  if (poster && (typeof c.scene !== 'string' || !Object.hasOwn(sceneLimit,c.scene))) invalid('请选择套版画面的用途。');
+  const tags = poster ? list(c.tags ?? [],4,'每张图的卖点').map(v=>text(v,22)).filter(Boolean) : [];
+  if (poster && c.scene === 'white' && (c.backgroundImage || c.title || c.subtitle || tags.length)) invalid('纯白底图仅支持主体图。');
   const background = c.background || '#ffffff';
   if (typeof background !== 'string' || !/^#[\da-f]{6}$/i.test(background)) invalid('请选择有效的背景色。');
-  const items = list(c.items, {raw:1, grid:4, free:16}[c.type], '每张图的素材').map(item => ({
+  const items = list(c.items, poster ? sceneLimit[c.scene] : {raw:1, grid:4, free:16}[c.type], '每张图的素材').map(item => ({
     image: image(item?.image), x:number(item?.x,50,0,100), y:number(item?.y,50,0,100),
     w:number(item?.w,60,1,100), h:number(item?.h,60,1,100), angle:number(item?.angle,0,-360,360),
     role:text(item?.role,32),
-    ...(c.type!=='raw' && item?.caption ? {caption:text(item.caption,96)} : {}),
+    ...(!poster && c.type!=='raw' && item?.caption ? {caption:text(item.caption,96)} : {}),
     ...(c.type === 'free' && item?.multiply === true ? {multiply:true} : {}),
     ...(item?.crop && c.type === 'free' ? {crop:cropMargins(item.crop)} : {}),
   }));
+  if (items.some(item=>sceneFilePattern.test(item.image.split('/').at(-1)))) invalid('AI 场景只可用作背景，不能当作产品图。');
   return {type:c.type, title:text(c.title,80), subtitle:text(c.subtitle,180), background,
+    ...(poster ? {scene:c.scene,tags} : {}),
     ...(c.type === 'free' && c.copyTop != null ? {copyTop:number(c.copyTop,5,0,85)} : {}),
     ...(c.type === 'free' && c.copyLeft != null ? {copyLeft:number(c.copyLeft,5.5,0,85)} : {}),
     backgroundImage:image(c.backgroundImage), items};
@@ -125,9 +134,35 @@ export function anchorSections(plan, spec) {
   return plan;
 }
 
+// A comparison without common technical rows takes the place of the
+// final spec sheet. Count it once in both planning and QA receipts.
+export function compositionCounts(spec) {
+  const plan = spec.ecommerce;
+  const separateTable = spec.variants && (!plan || spec.sections.at(-1)?.groups?.length);
+  const files = new Set();
+  const sceneUsage = {main:0,detail:0,white:0};
+  for (const group of ['main','detail']) {
+    for (const card of plan?.[group] || []) {
+      if (card.scene==='white') sceneUsage.white++;
+      if (card.backgroundImage && sceneFilePattern.test(card.backgroundImage.split('/').at(-1))) {
+        sceneUsage[group]++;
+        files.add(card.backgroundImage);
+      }
+    }
+  }
+  return {
+    mainCount: plan?.main.length || 0,
+    detailCount: plan?.target === 'main' ? 0 : spec.sections.length + (separateTable ? 1 : 0),
+    ...(spec.variants ? {variantCount:spec.variants.rows.length} : {}),
+    ...(files.size ? {sceneUsage:{...sceneUsage,backgrounds:files.size}} : {}),
+  };
+}
+
 export function prepareComposition(spec, skuDir, inputs, stagedImages) {
   if (!spec?.ecommerce?.enabled || spec[prepared]) return spec;
   const p = normalizeComposition(spec.ecommerce);
+  const variants = variantsFor(spec.variants, 'ecommerce-detail');
+  if (variants && p.category === 'kit') invalid('同款多规格与多产品套装含义不同，请为单款商品设置规格。');
   const sections = [];
   if (p.target !== 'detail' && !p.main.length) invalid('请至少添加一张轮播主图。');
   if (p.target !== 'main' && !p.detail.length) invalid('请在技术参数上方至少添加一屏详情内容。');
@@ -136,7 +171,7 @@ export function prepareComposition(spec, skuDir, inputs, stagedImages) {
     if (card.type === 'section') return {...originalSection(spec.sections, card), id};
     const label = (main ? '主图' : '详情第')+(i+1)+(main?'':'屏');
     if (!card.items.length || card.items.some(it=>!it.image)) invalid(label+' 尚未选齐素材。');
-    if (card.type !== 'free') card.backgroundImage = '';
+    if (card.type === 'raw') card.backgroundImage = '';
     for (const file of [card.backgroundImage,...card.items.map(it=>it.image)].filter(Boolean)) {
       // During an MCP dry run only, the selected Excel images are still in memory.
       if (stagedImages?.has(file)) continue;
@@ -153,11 +188,11 @@ export function prepareComposition(spec, skuDir, inputs, stagedImages) {
   if (p.target !== 'main') {
     sections.push(...p.detail.map((c,i)=>build(c,i,false)));
     const groups = getSpecGroups(p, p.includeTable ? readShopTable(spec,skuDir,inputs) : []);
-    if (!groups.length) invalid('请在详情页末尾填写产品技术参数，或绑定一份有效的规格表。');
+    if (!groups.length && !variants) invalid('请在详情页末尾填写产品技术参数，或绑定一份有效的规格表。');
     sections.push({id:'shop-specs',type:'spec_sheet',eyebrow:'SPECIFICATIONS',title:'产品技术参数',groups});
   } else {
     p.detail=[];
     p.specs=[];
   }
-  return {...spec, sections, ecommerce:p, [prepared]:true};
+  return {...spec, variants, sections, ecommerce:p, [prepared]:true};
 }

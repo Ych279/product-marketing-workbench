@@ -8,6 +8,7 @@ import { revision } from '../studio/review.mjs';
 import { productFile, isDemoSkuDir } from '../../workflows/pdp-generator/paths.mjs';
 import { getSectionTableRef, resolveSectionTablePath } from '../../workflows/pdp-generator/table-loader.mjs';
 import { collectDesignFacts } from '../../workflows/ecommerce-detail/design-facts.mjs';
+import { sceneFilePattern } from '../../workflows/ecommerce-detail/scene-plan.mjs';
 
 const MB = 1024 * 1024;
 const privateText = /成本|采购|底价|供货价|进价|利润|内部|密钥|密码|报价|客户|联系|电话|地址|保密|https?:|file:|@|[a-z]:[\\\/]|1[3-9]\d{9}|sk-[\w-]{10}|api[ _-]?key|secret|token|password|private|confidential|customer|supplier|cost|price/i;
@@ -51,7 +52,7 @@ function list(dir,sub,ext) {
   const folder=path.join(dir,sub);
   if(!fs.existsSync(folder)) return [];
   safeFolder(folder);
-  return fs.readdirSync(folder,{withFileTypes:true}).filter(e=>e.isFile() && ext.test(e.name) &&
+  return fs.readdirSync(folder,{withFileTypes:true}).filter(e=>e.isFile() && ext.test(e.name) && !sceneFilePattern.test(e.name) &&
     !/^[.~]|[:?\\]|[\u0000-\u001f]/.test(e.name) && caption(e.name) && !excluded.test(e.name))
     .map(e=>sub ? sub+'/'+e.name : e.name)
     .sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));

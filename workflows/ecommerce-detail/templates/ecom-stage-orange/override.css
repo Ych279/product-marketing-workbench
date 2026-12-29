@@ -1,0 +1,27 @@
+/* Template: ecom-stage-orange — 可在复制的模板中调整主图与详情的共用色彩。 */
+.pdp-canvas {
+  --accent: #ff853e;
+  --variant-head: #28232a;
+  --variant-accent: #ac450b;
+  --variant-bg: #fff7ef;
+  --variant-text: #28232a;
+  --variant-card: #fff;
+  --variant-head-text: #fff;
+  --variant-note: #60584e;
+  --variant-border: #eee4db;
+  --variant-stripe: #fffaf5;
+}
+.pdp-canvas .shop-card--poster {
+  --spot: #d85100;
+  --glow: #ffc888;
+  --beam: #ff5224;
+  --stage: #332b29;
+  --floor: #b88768;
+}
+.pdp-section--hero { background: radial-gradient(ellipse at 85% 62%, #995534, #262226 64%); }
+.pdp-section--hero .hero-title { font-weight: 900; }
+.pdp-section--hero .hero-badge { border-left: 4px solid var(--accent); }
+.pdp-canvas [data-slice="shop-specs"] .sec-header { background: linear-gradient(120deg, #161315, #49332e); }
+.pdp-canvas [data-slice="shop-specs"] .sec-eyebrow { color: #ffac70; }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head { background: #28232a; color: white; }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head::before { background: #ff8f41; }

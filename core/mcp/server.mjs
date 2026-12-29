@@ -25,6 +25,7 @@ import { listLogos } from '../brand-logos.mjs';
 import { tableTool, tableTools } from '../../workflows/product-table/steps.mjs';
 import { runFullQa, formatQaMarkdown, resolveRenderOptions } from '../../workflows/pdp-generator/steps.mjs';
 import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
+import { compositionCounts } from '../../workflows/ecommerce-detail/composition.mjs';
 import { createDesigner, designTools, designInstructions } from './design.mjs';
 import { sharedBrief } from '../ecommerce-brief.mjs';
 
@@ -307,7 +308,7 @@ const TOOLS = [
         },
         template: {
           type: 'string',
-          description: '电商模板 ID（ecom-flagship / ecom-conversion / ecom-clean-light / ecom-warm-story）',
+          description: '电商主图和详情模板 ID（ecom-flagship / ecom-conversion / ecom-clean-light / ecom-warm-story / ecom-stage-orange）',
         },
         ...designFields,
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
@@ -417,16 +418,16 @@ async function handleToolCall(name, args = {}) {
     case 'workbench_qa_check': {
       const skuDir = productDirectory(args);
       const qa = runFullQa(skuDir, rootDir);
-      const saved = yaml.load(fs.readFileSync(productFile(skuDir,'spec.yaml'),'utf8'))?.ecommerce;
+      const source = yaml.load(fs.readFileSync(productFile(skuDir,'spec.yaml'),'utf8'));
+      const saved = source?.ecommerce;
       let ecommerce;
-      if (saved?.enabled) {
+      if (saved?.enabled || ['shop','both'].includes(source?.variants?.scope)) {
         try {
           const id = 'ecommerce-detail';
           const wf = loadWorkflowDefinition(rootDir,id);
           const shop = runFullQa(skuDir,rootDir,wf.steps?.find(s=>s.id==='load-spec')?.rulesFile,undefined,id);
           const plan = shop.spec.ecommerce;
-          ecommerce = {ok:!shop.errors.length,target:plan.target,mainCount:plan.main.length,
-            detailCount:plan.target==='main'?0:shop.spec.sections.length,
+          ecommerce = {ok:!shop.errors.length,target:plan?.target || 'detail',...compositionCounts(shop.spec),
             errors:shop.errors,warnings:shop.warnings,passed:shop.passed};
         } catch (err) { ecommerce = {ok:false,errors:[err.message]}; }
       }

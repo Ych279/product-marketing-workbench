@@ -9,7 +9,7 @@ const marker = '.pmw-workspace.json';
 const workflows = ['pdp-generator', 'ecommerce-detail', 'kb-manager', 'daily-content', 'product-table'];
 const templates = {
   'pdp-generator': ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic', 'stage-teal'],
-  'ecommerce-detail': ['ecom-flagship', 'ecom-conversion', 'ecom-clean-light', 'ecom-warm-story'],
+  'ecommerce-detail': ['ecom-flagship', 'ecom-conversion', 'ecom-clean-light', 'ecom-warm-story', 'ecom-stage-orange'],
 };
 // Only these public files are seeded. Never copy a whole products, workflows,
 // or application directory (it may contain local edits, credentials, or code).

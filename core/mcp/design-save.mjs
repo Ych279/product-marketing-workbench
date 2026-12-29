@@ -7,7 +7,7 @@ import { assertPersonalPath } from '../desktop-workspace.mjs';
 import { outputParts } from '../output.mjs';
 import { checkVersion, revision, writeEditedFile } from '../studio/review.mjs';
 import { loadWorkflowDefinition } from '../registry.mjs';
-import { prepareComposition, normalizeComposition } from '../../workflows/ecommerce-detail/composition.mjs';
+import { compositionCounts, prepareComposition, normalizeComposition } from '../../workflows/ecommerce-detail/composition.mjs';
 import { loadRulesPack, runAssetCheck, runComplianceCheck } from '../../workflows/pdp-generator/steps.mjs';
 import { assetBytes, invalid, safeFolder } from './design-source.mjs';
 
@@ -72,7 +72,7 @@ export function checkDesign(rootDir,dir,spec,staged) {
     invalid('请核对卖点文案和参数，移除敏感词、演示内容或无依据的描述。','DESIGN_QA');
   if(!staged?.size && runAssetCheck(prepared,dir).errors.length)
     invalid('引用模块中有图片或表格缺失，请先修正。','DESIGN_QA');
-  return {mainCount:prepared.ecommerce.main.length,detailCount:prepared.ecommerce.target==='main'?0:prepared.sections.length,
+  return {...compositionCounts(prepared),
     warnings:qa.warnings.length ? ['请在出图前核对工作台质检结果。'] : []};
 }
 

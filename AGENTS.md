@@ -6,6 +6,21 @@
 
 ---
 
+## v3.7.0 外部 AI 场景背景
+
+- 通过工作台 MCP 进行单品或套装自主设计时，按用户要求在预检中传 `sceneBackgrounds`（用途枚举或 `auto`）。`sceneMode` 默认为 `series`，主详复用，`shared` 全套一张。仅换已有组图的背景传 `keepLayout:true`，省略数量、范围、卡片、参数。常规出图不重复生图。查看已接入的版本和工具列表。
+- 收到 `exportStatus: awaiting_scenes` 时，外部客户端使用自己的生图工具按 `scenePlan.jobs` 制作空背景。只传通用环境描述。不得传产品原件、Logo、参数、工作空间、密钥或客户信息。核对无商品、人物、文字或额外设备。禁止重绘主体。白底图、整张成图、引用模块和参数表跳过。
+- 仅将生成的副本按任务指定文件名放入本次 `inbox`。只传 `sceneId`、`outputId` 调 `workbench_attach_ecommerce_scenes`。没有生图或写入能力时明确说明，不得拿模板代替生成结果。取得 `designId` 后按原流程保存，质检时核对 `ecommerce.sceneUsage`。原图和方案均保存在本机。各阶段编号仅同一连接有效 15 分钟。
+- `workflows/ecommerce-detail/scene-plan.mjs` 负责用途、留白和白底排除。`core/mcp/scene-io.mjs` 仅在已验证输出目录后使用工作空间 `data/ecommerce-scene-inbox/` 的专属子目录。限定文件名、体积、尺寸和本机路径，禁止网络或任意路径读取。保存时重验并转码背景，随产品事务写入 `images/pmw-scene-<摘要>.jpg`。排除背景作为商品的候选项。仅清理已成功保存且核对一致的暂存副本。
+- 运行 `npm.cmd run test:design` 和 `npm.cmd run test:kit`。使用虚构产品与离线场景。可用 `node scripts/test-scenes.mjs --out-root "<指定验收目录>" --test-plate "<已目检的空场景 PNG>"` 验证实际背景。请勿提交测试输出。
+
+## v3.7.0 同款多规格与电商主图套版
+
+- 同款的可选规格只写在产品 `spec.yaml` 的 `variants`。版本为 1，`scope` 为 `shop`、`flyer`、`both` 或 `off`。每行首格是唯一型号或规格名，其余格按列对应，限 2–24 行及 1–6 个对比项。禁止自动从相邻产品补值、补图或假设某个型号的参数适用全系列。套装继续按设备分组。
+- `core/studio/public/variants.js` 与 `POST /api/pdp/variants` 负责本机表格、版本和输出目录检查。`workflows/ecommerce-detail/variants.mjs` 由编辑器、质检、两条出图工作流共用。切换范围不改原始模块。彩页的参数小图可以包含对比表。电商仅有规格对比时它也是末尾技术参数表。
+- 新版式 `ecom-stage-orange` 使用 `layout: stage-orange`。`poster.mjs` 用现有素材编排六张可编辑主图与五屏详情。仅在未保存组图时初始化草稿，替换编排与单屏同步须确认。白底画面无文案和 Logo，禁止推断配件。整套示例仅读取演示资料。MCP 沿用型号已保存的方案，自主设计在选定此版式后可自动生成单品套版。
+- 验收用 `npm.cmd run test:shop`、`npm.cmd run test:design` 和 `npm.cmd run verify`。需要目检时用 `node scripts/test-variants.mjs --out-root "<指定验收目录>"` 保留虚构样品和界面截图。参考图片、真实产品资料及验收输出均不进入发布包。
+
 ## v3.6.1 多产品搭配
 
 - 「电商详情页 → 外部 AI（MCP）→ 多产品搭配」的常用要求由用户主动保存或清除。`core/ecommerce-brief.mjs` 校验 `ecommerceBrief`，`POST /api/pdp/ecommerce-brief` 只接受当前 `outputId` 和 `brief`，清除须显式传 null。不得改写输出目录、版式、本机默认或向内置模型发送资料。`workbench_status` 和电商模板查询返回已共享设置，复制指令不得附加型号、要求原文、资料或密钥。
@@ -131,7 +146,7 @@
    * 去除电商平台预设干扰，内置 **5 套彩页版式模板**（`hifi-flagship` / `catalog-clean` / `compact-cards` / `retro-acoustic` / `stage-teal`）+ **3 套配色主题**；
    * 支持产品图片 + 带对应产品图的 **Excel (`.xlsx` / `.xlsm`) / CSV / YAML** 表格 + 文字说明（含 Web UI 内直接上传素材与可视化表单编辑）→ 自动质检 → 导出 `2x` 超清 PNG/JPG 完整长图与分段图。
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
-   * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **4 套独立电商高转化模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story`），支持广告法合规体检与 DOM 边界防截断切片。
+   * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **5 套电商模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story` / `ecom-stage-orange`），支持广告法合规体检与 DOM 边界防截断切片。
 4. **创作与发布中心 `daily-content`（✅ v2.6.0）**
    * 知识库引文或自主写稿 → 小红书、搜狐号或知乎定稿 → 规则检查和人工复核 → 本机队列。标题、正文、附文和封面排版文字中的限制词与别名合计最多两次。排期到点只提醒。
    * 支持三个平台的网页辅助发布和知乎已授权账号的逐篇纯文字投稿。真实投稿必须单篇预览和二次确认。禁止代用户确认、提取 Cookie 或在结果不明时重投。测试使用模拟接口。回归运行 `npm.cmd run test:daily`。
@@ -233,7 +248,7 @@ product-marketing-workbench/
 │   ├── ecommerce-detail/                     # ✅ 工作流 2：电商详情页（淘宝/天猫/京东/抖音上架专用）
 │   │   ├── workflow.yaml                     # 含 4 组电商平台预设 + 可修改步骤 + 独立输出规则
 │   │   ├── steps.mjs                         # 复用共享渲染切片引擎
-│   │   └── templates/                        # ★ 4 套电商详情页转化模板 (ecom-flagship 等)
+│   │   └── templates/                        # ★ 5 套电商模板 (ecom-flagship 等)
 │   ├── product-table/                        # 智能选表，来源核对、分级方案、字段权限与成表
 │   ├── daily-content/                       # 三平台稿件、排期、网页辅助与知乎单篇接口
 │   │   ├── editorial.mjs / cards.mjs         # 引文、关键词、规则审核与离线封面

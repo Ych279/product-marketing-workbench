@@ -1,5 +1,6 @@
 // Shared by the editor and Chromium export. This file is also served as a
 // browser module, so image URLs and logo markup are supplied by the caller.
+import { posterCss, renderPoster } from './poster.mjs';
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => entities[c]);
 
@@ -61,11 +62,12 @@ export const shopCss = `
     font-family:"Source Han Serif SC","Songti SC","SimSun",serif; border:none; padding:0; }
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-title { font-weight:900; color:#ffbc75; }
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-grid { padding:2cqw 3.5cqw 4cqw; }
+  ${posterCss}
 `;
 
 // The caller validates the saved design. During editing a new slot can be
 // temporarily blank; never turn an empty URL into a request to the current page.
-export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto } = {}) {
+export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants } = {}) {
   const color = /^#[a-f0-9]{6}$/i.test(card.background) ? card.background : '#111b2a';
   const [r, g, b] = color.slice(1).match(/../g).map(v => parseInt(v, 16));
   const ink = r * .299 + g * .587 + b * .114 > 143 ? '#101928' : '#ffffff';
@@ -75,6 +77,8 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
     const attrs = fit && productPhoto ? productPhoto(file) : `src="${escape(src(file))}"`;
     return `<img class="${cls}" ${attrs}${cropStyle(crop)} alt="${escape(alt)}" draggable="false">`;
   };
+  const slice = id ? ` data-slice="${escape(id)}"` : '';
+  if (card.type==='poster') return renderPoster(card,{image,style,brand,variants,logoHtml,shape:'shop-card--square',slice});
   const items = card.items || [];
   const labelled = (it, markup, width) => {
     if (!it.caption) return markup;
@@ -86,7 +90,7 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
   if (layout === 'raw') {
     body = image(items[0]?.image, 'shop-raw', card.title || '商品成图');
   } else {
-    if (layout === 'free' && card.backgroundImage) body = image(card.backgroundImage, 'shop-background', '背景');
+    if (card.backgroundImage) body = image(card.backgroundImage, 'shop-background', '背景');
     const titleSize = String(card.title || '').replace(/[^\x00-\x7f]/g, 'xx').length > 24 ? '5.3cqw' : '6.6cqw';
     // Use padding so the overflow check also measures the chosen offset.
     const top = layout === 'free' && Number.isFinite(card.copyTop)
@@ -114,7 +118,6 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
       }).join('') + copy;
     }
   }
-  const slice = id ? ` data-slice="${escape(id)}"` : '';
   const shape = square || layout !== 'raw' ? ' shop-card--square' : '';
   return `<section class="shop-card shop-card--${layout}${shape}"${slice} style="--shop-bg:${color};--shop-ink:${ink}">${body}${logoHtml}</section>`;
 }

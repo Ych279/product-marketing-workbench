@@ -56,6 +56,7 @@ function showToast(msg, type = 'info') {
 
 let pendingWrites = 0;
 let shopSession = null;
+let variantSession = null;
 let shopLoading = false;
 let shopTarget = '';
 let shopSize = 0;
@@ -216,6 +217,7 @@ function canCloseDesktop() {
   if (assistant.isDirty()) unsaved.push('业务记忆草稿');
   if (editedFields.size) unsaved.push('素材与文案');
   if (shopSession?.isDirty()) unsaved.push('电商组图');
+  if (variantSession?.isDirty()) unsaved.push('多规格表');
   if (hasTemplateDraft()) unsaved.push('新模板');
   if (!$('newSkuModal').hidden && $('newSkuName').value.trim()) unsaved.push('新型号');
   if (hasTemporaryRenderSettings()) unsaved.push('临时导出设置');
@@ -639,9 +641,11 @@ function updateRunButton() {
     shopPreview = 'detail';
   }
   $('shopLaunch').hidden = !localShop;
+  $('openVariants').hidden = appState.externalMode;
+  $('openVariants').disabled = appState.exporting || shopLoading;
   $('openShop').disabled = !localShop || shopLoading || appState.exporting;
   $('shopSummary').textContent = !getProductSource() ? '先到「产品与导出」选择型号' :
-    ({both:'已启用 · 轮播主图和详情页', main:'已启用 · 仅导出轮播主图', detail:'已启用 · 仅导出详情页'})[shopTarget] || '轮播主图、自由拼图与技术参数';
+    ({both:'已启用 · 轮播主图和详情页', main:'已启用 · 仅导出轮播主图', detail:'已启用 · 仅导出详情页'})[shopTarget] || '打开可套用 6 张主图与配套详情，保存后生效';
   $('shopPreviewSwitch').hidden = !localShop || shopTarget !== 'both';
   for (const button of $('shopPreviewSwitch').querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.shopPreview === shopPreview));
@@ -799,7 +803,8 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
   const cfg = currentRenderCfg();
 
-  $('tplCardHeading').textContent = isEcom ? '电商详情页模板' : '彩页版式模板';
+  $('tplCardHeading').textContent = isEcom ? '主图与详情页套版' : '彩页版式模板';
+  $('suiteSample').hidden = !isEcom || !appState.serverState.hasTemplateSample;
   $('flyerExtras').hidden = isEcom;
   $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
   $('imageFormatField').hidden = !isEcom;
@@ -871,6 +876,40 @@ function previewParams(templateId) {
   else if (appState.selectedSku) params.set('sku', appState.selectedSku);
   else if (appState.serverState.hasTemplateSample) params.set('sample', '1');
   return params;
+}
+
+function showSuite() {
+  const cfg=currentRenderCfg();
+  const template=getWfTemplates('ecommerce-detail').find(t=>t.id===cfg.template);
+  if (!template || appState.activeRenderWorkflow!=='ecommerce-detail') return;
+  const dialog=$('suiteDialog');
+  $('suiteTitle').textContent=template.name+' · 整套示例';
+  dialog.showModal();
+  const observer=new ResizeObserver(entries=>{
+    for(const {target} of entries) {
+      const frame=target.ownerDocument.defaultView?.frameElement;
+      if(frame && dialog.open) frame.style.height=Math.ceil(target.getBoundingClientRect().height)+'px';
+    }
+  });
+  for(const frame of dialog.querySelectorAll('iframe')) {
+    const params=new URLSearchParams({workflow:'ecommerce-detail',template:template.id,
+      sample:'1',suite:'1',compositionPreview:frame.dataset.suite,imageFit:cfg.imageFit});
+    if (!brand.missing()) for(const [k,v] of Object.entries(logoParams(cfg))) params.set(k,v);
+    frame.onload=()=>{
+      const doc=frame.contentDocument, canvas=doc?.querySelector('.pdp-canvas');
+      if(!canvas || !dialog.open) return;
+      const style=doc.createElement('style');
+      style.textContent='html,body {width:100%;min-width:0;margin:0;background:transparent;overflow:hidden} .pdp-canvas {width:100%;min-width:0}'+
+        (frame.dataset.suite==='main'?'.pdp-canvas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:500px){.pdp-canvas{grid-template-columns:repeat(2,minmax(0,1fr))}}':'');
+      doc.head.appendChild(style);
+      observer.observe(canvas);
+    };
+    frame.src='/api/pdp/preview?'+params;
+  }
+  dialog.onclose=()=>{
+    observer.disconnect();
+    for(const frame of dialog.querySelectorAll('iframe')) {frame.onload=null;frame.removeAttribute('src');}
+  };
 }
 
 function renderTemplates() {
@@ -977,6 +1016,8 @@ function applyPreviewZoom() {
 function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
   const cfg = currentRenderCfg();
   const frame = $('previewFrame');
+  const variantLabel = $('openVariants').querySelector('span');
+  variantLabel.textContent = '共用一张图，分行对比规格';
   $('fitSummary').textContent = '';
   if (!hasPreviewSource()) {
     frame.removeAttribute('src');
@@ -990,6 +1031,8 @@ function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
   if (cfg.theme) params.set('theme', cfg.theme);
   if (cfg.width) params.set('width', cfg.width);
   frame.onload = () => {
+    const variants = Number(frame.contentDocument?.querySelector('meta[name="variant-count"]')?.content);
+    if (variants && !appState.externalMode) variantLabel.textContent = '已启用 · ' + variants + ' 种规格可选';
     if (localShop) {
       const meta = frame.contentDocument?.querySelector('meta[name="shop-target"]');
       shopTarget = meta?.content || '';
@@ -1521,6 +1564,43 @@ async function loadProductEditorData({ resetOverrides = false, saved = false } =
   }
 }
 
+async function openVariantEditor() {
+  if (appState.externalMode || shopLoading || appState.exporting || productSaving) return;
+  if (!getProductSource()) return showToast('请先选择产品或新建一个型号。');
+  if (editedFields.size) return showToast('请先保存「素材与文案」中的修改。','err');
+  const source = productQueryString(), wf = appState.activeRenderWorkflow;
+  const check = () => {
+    if (source !== productQueryString() || appState.externalMode || wf !== appState.activeRenderWorkflow ||
+        editedFields.size || productSaving || appState.exporting) throw Error('产品或制作状态已变化，请重新打开规格表。');
+  };
+  shopLoading = true;
+  updateRunButton();
+  try {
+    const [data, {editVariants}] = await Promise.all([api('/api/pdp/product-data?' + source),import('./variants.js')]);
+    check();
+    if (data.yamlError) throw Error('请先修复产品资料中的 YAML 错误。');
+    if (!data.isDemo && !getEffectiveOutRoot()) {
+      await pickTempOutput('选择本次成品输出目录');
+      if (!getEffectiveOutRoot()) return;
+      check();
+    }
+    const outRoot = getEffectiveOutRoot();
+    variantSession = editVariants({root:$('variantDialog'),data,scope:wf==='pdp-generator'?'flyer':'shop',
+      save:async variants => {
+        check();
+        await api('/api/pdp/variants',{method:'POST',body:JSON.stringify({
+          ...productPayloadBase(),revision:data.revision,variants,outRoot,
+        })});
+        invalidateQuality();
+        await loadProductEditorData({saved:true});
+        renderTemplates();
+        refreshPreview();
+        showToast(variants.scope==='off'?'已停用多规格展示。':'规格表已保存，请核对展示范围与首屏文案。','ok');
+      },
+    });
+  } finally {shopLoading=false;updateRunButton();}
+}
+
 async function openShop() {
   if (appState.externalMode || appState.activeRenderWorkflow !== 'ecommerce-detail' || shopSession ||
       shopLoading || appState.exporting || productSaving) return;
@@ -1558,6 +1638,7 @@ async function openShop() {
     root.showModal();
     shopSession = window.ShopComposer.open({
       root, data, plan:data.spec.ecommerce || null, close,
+      template:getWfTemplates('ecommerce-detail').find(t=>t.id===currentRenderCfg().template),
       upload:async files => {
         check();
         for (const file of files) await uploadEditorFile('image', file, source, outRoot);
@@ -2299,7 +2380,7 @@ function bindEvents() {
     refreshPreview({ switchToPreview: false });
   };
   window.addEventListener('beforeunload', e => {
-    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty() || shopSession?.isDirty()) {
+    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty() || shopSession?.isDirty() || variantSession?.isDirty()) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -2308,6 +2389,9 @@ function bindEvents() {
     switchSubtab('editor');
   });
   $('openShop').onclick = () => openShop().catch(error => showToast(error.message,'err'));
+  $('openVariants').onclick = () => openVariantEditor().catch(error => showToast(error.message,'err'));
+  $('suiteSample').onclick=showSuite;
+  $('closeSuite').onclick=()=>$('suiteDialog').close();
   $('shopDialog').addEventListener('cancel', event => {
     event.preventDefault();
     shopSession?.requestClose();

@@ -44,6 +44,9 @@ import {
 } from '../../workflows/pdp-generator/paths.mjs';
 import { renderWorkflowPage } from '../../workflows/pdp-generator/renderer.mjs';
 import { normalizeComposition, anchorSections, prepareComposition, readShopTable } from '../../workflows/ecommerce-detail/composition.mjs';
+import { normalizeVariants, variantsFor } from '../../workflows/ecommerce-detail/variants.mjs';
+import { posterForProduct } from '../../workflows/ecommerce-detail/poster.mjs';
+import { sceneFilePattern } from '../../workflows/ecommerce-detail/scene-plan.mjs';
 import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
 import { normalizeFlyerExtras } from '../../workflows/pdp-generator/flyer-extras.mjs';
 import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
@@ -280,7 +283,7 @@ function collectProductData(rootDir, skuDir, previewAssets) {
     yamlError = err.message;
   }
 
-  const images = [];
+  const images = [], sceneImages = [];
   const assetTokens = [];
   const scanImageDir = (dirPath, location) => {
     if (!fs.existsSync(dirPath)) return;
@@ -292,7 +295,8 @@ function collectProductData(rootDir, skuDir, previewAssets) {
       const relPath = location === 'images' ? `images/${dirent.name}` : dirent.name;
       const sizeKb = (fs.statSync(fullPath).size / 1024).toFixed(1);
       assetTokens.push(relPath, dirent.name);
-      images.push({
+      const group = sceneFilePattern.test(dirent.name) ? sceneImages : images;
+      group.push({
         name: dirent.name,
         relPath,
         location,
@@ -334,6 +338,7 @@ function collectProductData(rootDir, skuDir, previewAssets) {
     revision: revision(rawYaml),
     yamlError,
     images,
+    sceneImages,
     tables,
   };
 }
@@ -754,8 +759,10 @@ export function createStudioServer({
       const pathname = url.pathname;
 
       // These browser-safe modules come from the running program, never the personal workspace.
-      if (req.method === 'GET' && (pathname === '/shop-card.js' || pathname === '/shop-specifications.mjs')) {
-        const name = pathname === '/shop-card.js' ? 'card-render.mjs' : 'specifications.mjs';
+      const sharedModules = { '/shop-card.js':'card-render.mjs', '/shop-specifications.mjs':'specifications.mjs',
+        '/specifications.mjs':'specifications.mjs', '/variants.mjs':'variants.mjs', '/poster.mjs':'poster.mjs' };
+      if (req.method === 'GET' && Object.hasOwn(sharedModules,pathname)) {
+        const name = sharedModules[pathname];
         const file = path.resolve(import.meta.dirname, '../../workflows/ecommerce-detail', name);
         return sendText(res, 200, fs.readFileSync(file, 'utf8'), MIME_TYPES['.js']);
       }
@@ -841,6 +848,7 @@ export function createStudioServer({
             id: t.id,
             name: t.name,
             tagline: t.tagline,
+            layout: t.layout,
             description: t.description,
             isDefault: t.isDefault,
             defaults: t.defaults,
@@ -1114,7 +1122,8 @@ export function createStudioServer({
         const width = url.searchParams.get('width') ? Number(url.searchParams.get('width')) : undefined;
 
         const productsRoot = resolveProductsRoot(rootDir);
-        const skuDir = url.searchParams.get('sample') === '1' && !sku && !dir
+        const sample = url.searchParams.get('sample') === '1' && !sku && !dir;
+        const skuDir = sample
           ? path.join(rootDir, 'products/studio-demo') : resolveSkuDir({ skuArg: sku, dirArg: dir, rootDir, productsRoot });
         const specPath = productFile(skuDir, 'spec.yaml');
         if (!fs.existsSync(specPath)) {
@@ -1122,6 +1131,19 @@ export function createStudioServer({
         }
 
         const spec = yaml.load(fs.readFileSync(specPath, 'utf8'));
+        if (sample && workflowId==='ecommerce-detail' && url.searchParams.get('suite')==='1') {
+          const hero = spec.sections.find(s=>s.type==='hero');
+          const cards = posterForProduct(spec,hero?.image);
+          // Use only the public sample's own two illustrated colourways.
+          const demoRoot = path.join(skuDir,'images');
+          for (const list of [cards.main,cards.detail]) {
+            const tray = list.find(c=>c.scene==='extras');
+            for (const image of ['amber.svg','slate.svg']) {
+              if (fs.existsSync(path.join(demoRoot,image))) tray.items.push({image,role:'场景道具'});
+            }
+          }
+          spec.ecommerce = {version:1,enabled:true,category:'speaker',target:'both',size:800,...cards};
+        }
         const { config } = loadWorkbenchConfig(rootDir);
         const workflow = loadWorkflowDefinition(rootDir, workflowId);
         const render = resolveRenderOptions(rootDir, workflow, spec, {
@@ -1206,6 +1228,36 @@ export function createStudioServer({
           catch (error) { data.shopTable = []; data.shopTableError = error.message; }
         }
         return sendJson(res, 200, data);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/variants') {
+        const body = await readJsonBody(req);
+        if (!body.revision || Boolean(body.sku) === Boolean(body.dir)) {
+          return sendJson(res,400,{error:'请先选择一个产品并读取资料版本。'});
+        }
+        const skuDir = resolveSkuDir({skuArg:body.sku,dirArg:body.dir,rootDir,productsRoot:resolveProductsRoot(rootDir)});
+        assertWritableSkuDir(rootDir,skuDir);
+        const file = productFile(skuDir,'spec.yaml');
+        try {
+          requireOutputRoot({rootDir,outRootOverride:body.outRoot});
+          checkVersion(file, body.revision);
+          const spec = yaml.load(fs.readFileSync(file,'utf8'));
+          if (!Array.isArray(spec?.sections) || (spec.variants != null && spec.variants.version !== 1)) {
+            throw new Error('产品资料或多规格版本不兼容，已保留原始资料。');
+          }
+          const wasInShop = ['shop','both'].includes(spec.variants?.scope);
+          spec.variants = normalizeVariants(body.variants);
+          if (spec.ecommerce?.enabled) {
+            if (spec.ecommerce.category === 'kit' && variantsFor(spec.variants,'ecommerce-detail')) {
+              throw new Error('该产品已启用组合套装，请为单款商品设置电商规格。');
+            }
+            if (wasInShop && variantsFor(spec.variants,'ecommerce-detail') === null) prepareComposition(spec,skuDir);
+          }
+          const next = writeEditedFile(file,yaml.dump(spec,{lineWidth:120,noRefs:true}),body.revision);
+          return sendJson(res,200,{ok:true,revision:next});
+        } catch (err) {
+          return sendJson(res,err.status || 400,{error:err.message,code:err.code});
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/pdp/shop-plan') {

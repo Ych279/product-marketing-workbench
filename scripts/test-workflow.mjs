@@ -142,7 +142,7 @@ await test('工作台注册表包含彩页、电商详情页、知识库、智�
   assert.equal(map['product-table']?.status, 'active');
 });
 
-await test('彩页与电商详情页可选模板库：5 套彩页和 4 套电商模板均有独立 override.css', () => {
+await test('彩页与电商详情页可选模板库：5 套彩页和 5 套电商模板均有独立 override.css', () => {
   const pdpTpls = listWorkflowTemplates(rootDir, 'pdp-generator');
   for (const expected of ['hifi-flagship', 'catalog-clean', 'compact-cards', 'retro-acoustic', 'stage-teal']) {
     const item = pdpTpls.find((t) => t.id === expected);
@@ -150,7 +150,7 @@ await test('彩页与电商详情页可选模板库：5 套彩页和 4 套电商
   }
 
   const ecomTpls = listWorkflowTemplates(rootDir, 'ecommerce-detail');
-  for (const expected of ['ecom-flagship', 'ecom-conversion', 'ecom-clean-light', 'ecom-warm-story']) {
+  for (const expected of ['ecom-flagship', 'ecom-conversion', 'ecom-clean-light', 'ecom-warm-story','ecom-stage-orange']) {
     const item = ecomTpls.find((t) => t.id === expected);
     assert.ok(item && item.cssPath && fs.existsSync(item.cssPath), `缺少电商详情页模板: ${expected}`);
   }
@@ -767,7 +767,7 @@ try {
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.ok(data.templates.some(t => t.id === 'stage-teal'));
-    assert.ok(Array.isArray(data.ecomTemplates) && data.ecomTemplates.length >= 4);
+    assert.ok(Array.isArray(data.ecomTemplates) && data.ecomTemplates.length >= 5);
     assert.equal(Object.keys(data.pdpWorkflow?.presets || {}).length, 0, '详情彩页不应再包含电商平台预设');
     assert.ok(Object.keys(data.ecomWorkflow?.presets || {}).length >= 4, '电商详情页应包含平台预设');
     assert.ok(data.doctor?.browserOk);

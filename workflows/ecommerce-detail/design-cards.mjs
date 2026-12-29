@@ -3,6 +3,8 @@
 import { normalizeComposition } from './composition.mjs';
 import { getSpecGroups } from './specifications.mjs';
 import { prepareKit, autoKitCards, customKitCards } from './kit-cards.mjs';
+import { posterSet } from './poster.mjs';
+import { variantsFor } from './variants.mjs';
 
 const range = (minimum, maximum) => ({ type:'number', minimum, maximum });
 const id = { type:'string', minLength:1, maxLength:40 };
@@ -193,12 +195,20 @@ function montage(images, start, color, pair) {
   }
   return {type:'grid',title,background:color,items:picks.map(photo)};
 }
+function featureCopy(f) {
+  const fullCaption = f.spec.model || /功率|[0-9]\s*(?:W\b|瓦)/i.test(f.caption) || units(f.label)>24;
+  const heading = f.spec.group;
+  const label = heading && heading!==f.label && units(heading)<=24 ? heading : '产品规格';
+  return fullCaption ? {title:label,description:f.caption} : {title:f.label,description:f.value};
+}
 function autoCards(ctx,count,detail) {
   const {assets,category,model,facts,hasLogo} = ctx;
   if (!assets.length) fail('请先提供当前产品的图片。');
   const complete = assets.every(finished);
   const images = complete ? assets : [...assets].sort((a,b)=>rank(a)-rank(b));
-  const first = images[0];
+  const hero = ctx.sceneBackgrounds && ctx.spec?.sections?.find(s=>s?.type==='hero')?.image;
+  const first = (hero && images.find(a=>!finished(a) && (a.file===hero || a.file==='images/'+hero))) ||
+    (ctx.sceneBackgrounds && images.find(a=>!finished(a))) || images[0];
   const labels = facts.filter(f=>/^(产品名称|产品类别|产品类型|品名|名称|类别)$/.test(f.label));
   const title = ctx.title && ctx.title!==model && safe(ctx.title) && !/\p{N}/u.test(ctx.title) && units(ctx.title)<=24 ? ctx.title : '';
   const name = labels.find(f=>units(f.value)<=24)?.value || title || categories[category] || categories.other;
@@ -206,6 +216,15 @@ function autoCards(ctx,count,detail) {
   const cards = [feature(first,name,badge,colors[0],true,hasLogo)];
   const features = facts.filter(f=>!labels.includes(f) && !/^(?:产品|设备)?(?:型号|品牌)$/.test(f.label) &&
     units(f.caption)<=64 && !/[\r\n]/.test(f.caption));
+  if ((ctx.layout==='stage-orange' || ctx.sceneBackgrounds) && !complete && !finished(first) && category!=='kit') {
+    const points = features.filter(f=>!f.spec.model || f.spec.model===model);
+    const set = posterSet({image:first.file,title:name,model:badge,
+      features:points.map(featureCopy),
+      tags:points.map(f=>f.caption).filter(t=>units(t)<=22).slice(0,4)});
+    if (detail) return set.detail;
+    return count<=6 ? set.main.slice(0,count) : set.main.concat(
+      Array.from({length:count-6},(_,i)=>original(images[(i+1)%images.length])));
+  }
   if (detail) {
     for (const sec of ctx.sections||[]) {
       if (['highlights','gallery_story','io_diagram'].includes(sec.sectionType) && cards.length<4) {
@@ -225,12 +244,8 @@ function autoCards(ctx,count,detail) {
     } else if (images.length>1 && (i===2 || i===5 || i>=images.length && (complete || focus>=features.length))) {
       cards.push(montage(images,i,color,i%2===1));
     } else if (focus<features.length && !finished(a)) {
-      const f = features[focus++];
-      const fullCaption = f.spec.model || /功率|[0-9]\s*W\b/i.test(f.caption) || units(f.label)>24;
-      const heading = f.spec.group;
-      const label = fullCaption ? (heading && heading!==f.label && units(heading)<=24 ? heading : '产品规格') : f.label;
-      const body = fullCaption ? f.caption : f.value;
-      cards.push(feature(a,label,body,color));
+      const {title,description} = featureCopy(features[focus++]);
+      cards.push(feature(a,title,description,color));
     } else if (i<images.length) {
       cards.push(original(a));
     } else {
@@ -257,7 +272,10 @@ export function buildDesignPlan(ctx, options={}) {
   const context = ctx.members===undefined ? selected : prepareKit(selected,target,safe);
   const specs = context.facts.map(f=>f.spec);
   const groups = getSpecGroups({category:context.category,specs});
-  if (target!=='main' && !groups.length) fail('详情页缺少可核实的技术参数，请补充产品资料后重试。');
+  if (target!=='main' && !groups.length &&
+      (context.members || !variantsFor(context.spec?.variants,'ecommerce-detail'))) {
+    fail('详情页缺少可核实的技术参数，请补充产品资料后重试。');
+  }
   function design(detail) {
     const input = detail?options.detail:options.main;
     if (input===undefined) return context.members ? autoKitCards(context,count,detail) : autoCards(context,count,detail);
