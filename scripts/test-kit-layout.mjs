@@ -14,6 +14,7 @@ import { openInbox, loadPlates, bindPlates, closeInbox } from '../core/mcp/scene
 import { runWorkflow } from '../core/runner.mjs';
 import { revision } from '../core/studio/review.mjs';
 import { normalizeComposition } from '../workflows/ecommerce-detail/composition.mjs';
+import { kitNames } from '../workflows/ecommerce-detail/kit-labels.mjs';
 import { buildDesignPlan } from '../workflows/ecommerce-detail/design-cards.mjs';
 import { planScenes } from '../workflows/ecommerce-detail/scene-plan.mjs';
 import { conferencePhoto } from './fixture-conference.mjs';
@@ -118,6 +119,7 @@ async function checkWhite(bytes) {
   let dark=0;
   for (let i=0;i<data.length;i+=4) if (data[i]<170) dark++;
   assert.ok(dark>800*800*.02,'白底图未展示商品');
+  return data;
 }
 async function render(rootDir,outRoot,logo,kitLayout) {
   const source=fixture(), sku='KIT-'+kitLayout;
@@ -147,15 +149,18 @@ async function checkRender({state,source,folder,ecommerce}) {
     for (const [i,card] of cards.entries()) {
       assert.equal((sections[i][1].match(/class="shop-background"/g)||[]).length,Number(!!card.backgroundImage));
     }
-    for (const m of source.members) assert.ok(html.includes(m.model+' × '+m.quantity));
+    const names=kitNames(ecommerce);
+    for (const m of source.members) {
+      assert.ok(html.includes('alt="'+names.get(m.model)+'"'));
+      assert.ok(!html.includes(m.model+' × ') && !html.includes(names.get(m.model)+' × '));
+    }
   }
   const whiteSection=main.match(/data-slice="shop-main-05"[^>]*>(.*?)<\/section>/s)?.[1];
   assert.ok(whiteSection && !/pdp-logo|shop-background/.test(whiteSection));
   assert.equal(whiteSection.replace(/<[^>]*>/g,'').trim(),'');
   const read=n=>fs.readFileSync(path.join(state.outDir,'main','0'+n+'.png'));
   const white=read(5);
-  await checkWhite(white);
-  return {lead:read(1),white};
+  return {lead:read(1),white:await checkWhite(white),markup:revision(whiteSection)};
 }
 fs.mkdirSync(parent,{recursive:true});
 const tmp=fs.mkdtempSync(path.join(parent,'kit-layout-'));
@@ -169,7 +174,12 @@ try {
   const scene=await render(rootDir,outRoot,id,'scene'), focus=await render(rootDir,outRoot,id,'focus');
   const a=await checkRender(scene), b=await checkRender(focus);
   assert.ok(!a.lead.equals(b.lead));
-  assert.ok(a.white.equals(b.white),'两种版式的纯白底图应完全一致');
+  assert.equal(a.markup,b.markup,'白底原图、蒙版和布局应逐字节一致');
+  // Chromium can use different subpixel antialiasing for the same masked
+  // photo in two independent documents. Compare decoded pixels as well.
+  let delta=0;
+  for (let i=0;i<a.white.length;i++) delta+=Math.abs(a.white[i]-b.white[i]);
+  assert.ok(delta/a.white.length<.15,'白底像素差异不应超过边缘抗锯齿范围');
   console.log('✓ 套装场景组合、主体特写、自动选择、原件保护与纯白底实图通过。');
 } finally {
   if (values['out-root']===undefined && path.dirname(fs.realpathSync(tmp))===fs.realpathSync(parent) &&

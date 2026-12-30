@@ -2,6 +2,7 @@ import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
 import { initBrand, logoParams, describeFlyerExtras, flyerOutputKeys, describeFlyerOutputs, exportTotals } from './brand.js';
 import { initKitBrief } from './kit-brief.js';
+import { initKitRepair } from './kit-repair.js';
 import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
@@ -2870,6 +2871,7 @@ const kitBrief = initKitBrief({
     delete appState.serverState.config.ecommerceBriefError;
   },
 });
+initKitRepair({api,getMcpOutputId,showToast});
 const brand = initBrand({
   api, readFileAsBase64, showToast, getConfig: currentRenderCfg,
   allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState)],

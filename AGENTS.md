@@ -6,6 +6,13 @@
 
 ---
 
+## v3.7.2 套装摆放与外部 AI 产品图处理
+
+- 套装主图和详情图不加底栏、名称清单、型号或数量文案。型号与数量留在编辑清单，技术参数按设备分组。智能处理只在排版时取景和使用临时遮罩。多件或多视角合照只摆一次。白底图保留完整视角，无场景、文字或 Logo。
+- 先核对 `brief.photoProcessing`。选 `faithful` 或 `repair` 时先取得本次看图授权，通过 `workbench_view_ecommerce_assets` 传 `compare:true` 逐批对比缩略图，预检提交 `photoReviews`。偏好不能代替授权。
+- 仅 `repair` 且明确授权本次指定原图交给外部 AI 修复时使用 `workbench_prepare_ecommerce_repairs`。外部 AI 只处理授权副本。等用户在工作台逐图对比确认后随预检传 `repairId`。不得代替用户确认。修图和空场景分开，场景生成严禁传产品图。修复暂存与审核记录在工作空间 `data/` 内，不得发布。
+- 运行 `npm.cmd run test:design`、`npm.cmd run test:kit`，用虚构产品验收保真处理、修复确认、摆放、参数归属和白底。
+
 ## v3.7.1 多产品搭配选版
 
 - 查 `workbench_compose_ecommerce` 的 `suggestedKitLayout`、各款 `quantity` 和首选原图的 `aspect`。结合实际用途、外形和数量自主选版并说明依据。预检时传 `kitLayout:"scene"`（A 场景组合）或 `"focus"`（B 主体特写）。省略或 `"auto"` 用本机推荐，独立于用户选择的模板、Logo 与生成场景的要求。仅换背景时不传版式。

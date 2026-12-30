@@ -20,6 +20,12 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 
 「炽橙舞台 · 六图套版」提供六张主图和五屏配套详情，白底图默认只用于主图。主图与详情编辑后可单次同步对应画面。外部 AI 出图先核对已同步的设置，按已保存的型号方案执行。要求自主设计且已选用这套模板时，省略自定义卡片可为单品自动排版。核对预检的画面用途和数量，按下文保存、质检和交付。整套示例和预检都不交付成品。
 
+## 套装产品图处理（v3.7.2）
+
+先在多产品搭配流程中核对 `brief.photoProcessing`。未指定时沿用原流程。选择 `faithful` 或 `repair` 时，先取得本次查看指定图片的明确授权，再用 `workbench_view_ecommerce_assets` 传 `sourceId`、`assetIds` 和 `compare:true`，每批最多 6 张。逐图检查白边、轮廓、反光、视角、合照及清晰度。预检时每款至少选一张已看过的图片，提交 `photoReviews`，每项带 `asset`、`photoMode`（single 或 group）和 `photoTreatment`（auto 或 original），每款可标一张 `cover:true`。套装总览优先正面，不在画面中列型号、数量或底部清单。
+
+修复模式另需用户明确授权将本次指定图片交给外部 AI 修复。用 `workbench_prepare_ecommerce_repairs` 传 `sourceId`、`outputId`、`assetIds`、`authorized:true`。按回执只修改副本，保留真实外观和铭牌，无法辨认的细节不要猜测。请用户在工作台对照原图确认副本，之后预检同时提交 `repairId`。不能看图或修图时说明原因，不得代替用户确认，不得把产品图传给空场景生成工具。
+
 ## 外部 AI 多表选品和套装搭配
 
 1. 先用 `workbench_status` 核对工作空间、默认目录、`renderSelections["ecommerce-detail"]`、`ecommerceBrief` 和工具列表。只读用户明确提供的资料。缺少新工具时，核对 MCP 是否已重启并连接正确版本。

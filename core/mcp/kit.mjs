@@ -13,6 +13,7 @@ const list = (items,maxItems=8,minItems=0) => ({type:'array',items,maxItems,minI
 const transient = {...schema({
   requirements:{type:'string',maxLength:500},
   mode:{type:'string',enum:['auto','partial','fixed']},
+  photoProcessing:{type:'string',enum:['faithful','repair'],description:'仅按用户明确指示临时选择 AI 保真处理或修复副本。此偏好不授予看图或修复权限。'},
   members:list(schema({model:{...token,maxLength:80},quantity},['model','quantity'])),
   target:{type:'string',enum:['main','detail','both']},
   count:{type:'integer',minimum:1,maximum:20},
@@ -129,6 +130,15 @@ function combined(catalog,brief,choices,sources) {
     title,members,assets,facts,brief,issues,sections:[],tables:[],spec:{meta:{},sections:[]}};
 }
 
+function photoGuidance({photoProcessing}) {
+  if (!photoProcessing) return '未指定 AI 图片处理，沿用原流程，未经用户授权不得看图。';
+  const repair = photoProcessing==='repair';
+  return (repair?'AI 修复副本。':'AI 保真处理。')+
+    '保存偏好不代表授权。排版前须经用户本次授权，用 workbench_view_ecommerce_assets 传 sourceId、assetIds、compare:true，每批最多 6 张，逐图对比原图和保真候选缩略图。核对白边、反光、合照和视角后决定选图、处理及排版。未授权或无法看图时停下说明。'+
+    (repair?'看图后还须取得用户本次对指定产品图的明确修复授权。用 workbench_prepare_ecommerce_repairs 创建专用目录，由外部 AI 修复指定副本，用户在本机对比确认后才可传 repairId。':'')+
+    '看图后预检传 photoReviews 数组，每项包含 asset、photoMode（single 或 group）、photoTreatment（auto 或 original）。指定该款首选图可加 cover:true。';
+}
+
 export function createKits({rootDir,productDirectory,readTarget,renderTarget,lookup,keep,validate,inspectFields}) {
   function scan(request) {
     const target=readTarget();
@@ -142,7 +152,7 @@ export function createKits({rootDir,productDirectory,readTarget,renderTarget,loo
   function rescan(kit) {
     const {catalog,sources,brief}=scan(kit.request);
     const source=combined(catalog,effectiveBrief({ecommerceBrief:brief},kit.transient),kit.members,sources);
-    for (const a of source.assets) a.aspect=kit.aspects[a.id];
+    for (const a of source.assets) Object.assign(a,kit.measurements[a.id]);
     return source;
   }
   function catalogPage(args) {
@@ -176,22 +186,31 @@ export function createKits({rootDir,productDirectory,readTarget,renderTarget,loo
     const effective=effectiveBrief({ecommerceBrief:brief},args.transient);
     const members=args.members===undefined ? [] : args.members;
     const source=combined(catalog,effective,members,sources);
-    // Measure at most one cover for each chosen SKU. Keep numbers only in the
-    // session, tied to the catalog digest checked again on preview and save.
-    const aspects={};
+    // Only measure each SKU's cover. Retain a strict allowlist of dimensions
+    // and flags, never masks, inset coordinates or bytes, even in the session.
+    const measurements={};
     for (const member of source.members) {
       const a=kitCover(source.assets,member.id);
       const info=await kitPhotoInfo(a.bytes);
       const ratio=info.isolated ? info.aspect : a.width/a.height;
-      aspects[a.id]=a.aspect=Number.isFinite(ratio) ? Math.max(.001,Math.min(1000,ratio)) : 1;
+      a.aspect=Number.isFinite(ratio) ? Math.max(.001,Math.min(1000,ratio)) : 1;
+      a.photoInfo={isolated:info.isolated===true,pale:info.pale===true,
+        sourceWidth:info.sourceWidth || a.width,sourceHeight:info.sourceHeight || a.height};
+      if (info.isolated && info.subjectWidth>0 && info.subjectHeight>0) {
+        a.photoInfo.subjectWidth=info.subjectWidth;
+        a.photoInfo.subjectHeight=info.subjectHeight;
+      }
+      measurements[a.id]={aspect:a.aspect,photoInfo:a.photoInfo};
     }
-    const kit={request:saved,members,transient:args.transient,aspects};
+    const kit={request:saved,members,transient:args.transient,measurements};
     const sourceId=keep('source',{kit,digest:source.digest});
     return {ok:true,...target,exportStatus:'read_only',sourceId,expiresInMinutes:15,
       brief:effective,members:source.members,category:'kit',title:source.title,issues:source.issues,facts:source.facts,
       suggestedKitLayout:suggestKitLayout(source),
-      assets:source.assets.map(({id,name,width,height,productId,aspect})=>({id,name,width,height,productId,aspect})),
-      nextStep:'结合用途、主图主体宽高比 aspect、设备品类和各款数量自主选 A 场景组合或 B 主体特写，说明依据。参考 suggestedKitLayout。用 sourceId 和 outputId 调 workbench_design_ecommerce，传 kitLayout 为 scene 或 focus。省略 main 和 detail 可自动排列原图，主图满 5 张时第 5 张纯白。需要生成背景再传 sceneBackgrounds。可传 newSku 另存新组合。'};
+      assets:source.assets.map(({id,name,width,height,productId,aspect,photoInfo})=>({id,name,width,height,productId,aspect,photoInfo})),
+      nextStep:photoGuidance(effective)+'结合用途、主图主体宽高比 aspect、设备品类和各款数量自主选 A 场景组合或 B 主体特写，说明依据。参考 suggestedKitLayout。用 sourceId 和 outputId 调 workbench_design_ecommerce，传 kitLayout 为 scene 或 focus。省略 main 和 detail 可自动排列原图，主图满 5 张时第 5 张纯白。'+
+        '每款首选原图的 photoInfo 提供源图像素和可测的主体像素。isolated 表示可分离背景，pale 仅表示浅色，未测素材不做推断。套装自动排版的 items 可传 photoTreatment，本机智能处理用 auto，完整显示照片用 original，省略跟随全局图片适配。不得把原件交给生图服务或作场景素材。'+
+        '首屏每款优先用单件正面图，正背面对照留在详情。自定义自动排版时各项 role 填写核实的设备名称，套装图文不写型号，图下不加文字、数量或清单。只有核对过的多件或多视角原图才传 photoMode="group"，保持实际 quantity。标题不重复用途，长参数留在表底。需要生成背景再传 sceneBackgrounds。可传 newSku 另存新组合。'};
   }
   return {catalogPage,compose,rescan};
 }

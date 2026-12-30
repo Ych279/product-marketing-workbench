@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/shop.css" />
   <link rel="stylesheet" href="/shop-specs.css" />
+  <link rel="stylesheet" href="/kit-repair.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -284,6 +285,14 @@
                   <label for="kitRequirements" class="kit-row">常用要求（可选）<small id="kitLength"></small></label>
                   <textarea id="kitRequirements" class="input" maxlength="500" rows="3" autocomplete="off"
                     placeholder="例如，为小型会议室搭配一套音响，优先同系列，主图突出整套设备。"></textarea>
+                  <label class="kit-row" for="kitPhotoProcessing">产品图处理
+                    <select id="kitPhotoProcessing" class="input" aria-describedby="kitPhotoHint">
+                      <option value="">不指定，沿用原流程</option>
+                      <option value="faithful">AI 保真处理</option>
+                      <option value="repair">AI 修复副本</option>
+                    </select>
+                  </label>
+                  <p id="kitPhotoHint" aria-live="polite"></p>
                   <div class="kit-row kit-range">
                     <label>出图范围
                       <select id="kitTarget" class="input">

@@ -149,7 +149,8 @@
 #kitBrief { border: 0; padding: 0; margin: 0; min-width: 0; font-size: 12px; }
 #kitBrief .input { font-size: 12px; height: 31px; padding: 0 6px; }
 .kit-row { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin-top: 10px; }
-#kitMode { flex: 1; }
+#kitMode, #kitPhotoProcessing { flex: 1; min-width: 0; }
+#kitBrief #kitPhotoHint { margin: 5px 0 0; color: var(--text-muted); line-height: 1.55; }
 #kitLocks { padding: 8px; margin-top: 8px; background: #f4f7fc; border-radius: 8px; }
 .kit-member {
   display: grid; grid-template-columns: minmax(0, 1fr) 62px 42px; align-items: center;

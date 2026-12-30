@@ -24,10 +24,14 @@ const sensitive = new RegExp([
 ].map(p=>p.source).join('|'),'i');
 
 export const modelKey = model => model.trim().normalize('NFKC').toUpperCase();
+const fields = ['mode','requirements','members','target','count','photoProcessing'];
 
 export function normalizeEcommerceBrief(value, base = {}) {
-  checkKeys(value, ['mode','requirements','members','target','count']);
-  const {mode='auto', requirements='', members=[], target='both', count=6} = {...base,...value};
+  checkKeys(value, fields);
+  const {mode='auto', requirements='', members=[], target='both', count=6, photoProcessing} = {...base,...value};
+  if (photoProcessing!==undefined && !['faithful','repair'].includes(photoProcessing)) {
+    fail('请选择 AI 保真处理、AI 修复副本，或不指定图片处理方式。');
+  }
   if (!['auto','partial','fixed'].includes(mode) || !['both','main','detail'].includes(target) ||
       !Number.isInteger(count) || count < 1 || count > 20) fail('请核对搭配方式、出图范围和主图张数。');
   if (!Array.isArray(members) || (mode === 'auto' ? members.length !== 0 :
@@ -43,7 +47,9 @@ export function normalizeEcommerceBrief(value, base = {}) {
     seen.add(modelKey(model));
     return {model,quantity:item.quantity};
   });
-  return {mode,requirements:safeText(requirements,500),members:locked,target,count};
+  // A preference is never permission to view, export or alter a source image.
+  return {mode,requirements:safeText(requirements,500),members:locked,target,count,
+    ...(photoProcessing ? {photoProcessing} : {})};
 }
 
 export function sharedBrief(config) {
@@ -57,7 +63,7 @@ export function sharedBrief(config) {
 export function effectiveBrief(target, transient) {
   if (target.ecommerceBriefError) fail(target.ecommerceBriefError);
   if (transient === undefined) return target.ecommerceBrief || normalizeEcommerceBrief({});
-  checkKeys(transient, ['mode','requirements','members','target','count']);
+  checkKeys(transient, fields);
   if (Object.hasOwn(transient,'members') && !transient.mode ||
       ['partial','fixed'].includes(transient.mode) && !transient.members) {
     fail('临时更换清单请同时指定搭配方式、型号和数量。');

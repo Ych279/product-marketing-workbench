@@ -11,6 +11,8 @@ const id = { type:'string', minLength:1, maxLength:40 };
 const edges = Object.fromEntries(['top','left','bottom','right'].map(side=>[side,range(0,99)]));
 const layer = {
   asset: { ...id, description:'当前素材编号，如 I1。图层的 x/y 是中心位置，w/h 是图框宽高，均为画布百分比。' },
+  photoMode: {type:'string',enum:['single','group'],description:'仅用于套装自动排版。确认是多件或多视角合照时传 group，只摆一次。确认原图只有单件时可传 single。省略则自动判断。不会改变实际搭配数量。'},
+  photoTreatment: {type:'string',enum:['auto','original'],description:'仅用于套装自动排版。省略跟随全局图片适配。auto 在本机智能处理原图，original 完整保留原图。禁止重绘或上传原图。'},
   role: { type:'string', maxLength:32 }, x:range(0,100), y:range(0,100),
   w:range(1,100), h:range(1,100), angle:range(-360,360), multiply:{type:'boolean'},
   crop: { type:'object', properties:edges, additionalProperties:false, description:'原图各边裁去的百分比。' },
@@ -148,7 +150,13 @@ function compile(c, ctx, isDetail) {
   const start = copyHeight ? Math.min(80,Math.max(12,c.copyTop??0)+copyHeight+3) :
     ctx.members && ctx.hasLogo ? 12 : 3;
   const items = c.items.map((it,i)=>{
-    object(it,free?layer:{asset:true,role:true});
+    object(it,free?layer:{asset:true,role:true,photoMode:true,photoTreatment:true});
+    if (it.photoMode!==undefined && (!ctx.members || raw || !layer.photoMode.enum.includes(it.photoMode))) {
+      fail('只有套装自动排版可标注单件图或合照。');
+    }
+    if (it.photoTreatment!==undefined && (!ctx.members || raw || !layer.photoTreatment.enum.includes(it.photoTreatment))) {
+      fail('只有套装自动排版可选择本机智能处理 auto 或保留原图 original。');
+    }
     const image = lookup(ctx.assets,it.asset,'图片素材').file;
     const role = copy(it.role,ctx);
     if (!free) return {image,role};

@@ -10,7 +10,10 @@ const styles = {
 };
 const categories = {speaker:'音箱',mic:'话筒',amp:'功放',display:'显示屏',kit:'套装',other:'设备'};
 // Only repeat known device names actually present in this member's record.
-const roles = /会议主机|主席单元|代表单元|发言单元|音频处理器|功率放大器|吸顶音箱|吸顶扬声器|电源时序器|调音台|矩阵处理器|会议话筒|会议麦克风/;
+const roles = /会议主机|话筒接收机|麦克风接收机|音频处理器|功率放大器|吸顶音箱|吸顶扬声器|电源时序器|调音台|矩阵处理器/;
+const micRoles = /(?:主席|代表)(?:发言单元|单元|机|话筒|麦克风)|发言单元|鹅颈(?:麦克风|话筒|麦)|会议(?:话筒|麦克风)|话筒|麦克风/;
+const micAccessory = /接收机|接收器|主机|控制器|充电箱|充电座|(?:话筒|麦克风)(?:架|线|支架|接口|输入|输出|防风罩)/;
+const seat = role => role.match(/^(主席|代表)(?:发言单元|单元|机|话筒|麦克风)/)?.[1];
 const identity = /^(?:(?:设备|产品|商品)?(?:名称|型号|类别|品类|类型|品牌)|品名|sku|model|brand|category|product name)$/i;
 const ranking = {
   speaker:/频率响应|频响|单元|灵敏度|声压|阻抗|frequency|sensitivity/i,
@@ -21,12 +24,41 @@ const ranking = {
 const units = s => s.replace(/[^\x00-\x7f]/g,'xx').length;
 const key = s => s.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const invalid = message => { throw Object.assign(new Error(message),{code:'INVALID_DESIGN',status:400}); };
-const rank = a => /白底|正面|主商品|整机|front|hero/i.test(a.name) ? 0 :
-  /接口|配件|特写|背面|海报|详情图|detail|back/i.test(a.name) ? 2 : 1;
+const multiView = /(?:正|前)面?[\s_+、和与及-]*(?:反|背|后)面?|多(?:角度|视角|视图)|组合图|合照|合影|拼图|front.*(?:rear|back)|(?:rear|back).*front/i;
+const rear = /背面|反面|后面板|后视|背视|rear|back/i;
+const closeup = /接口|配件|特写|海报|详情图|detail/i;
+const rearView = name => rear.test(name) && !multiView.test(name) && !closeup.test(name);
+function rank({name='',cover}) {
+  if (cover) return -1;
+  if (closeup.test(name)) return 5;
+  if (multiView.test(name)) return 4;
+  if (rear.test(name)) return 3;
+  if (/正面|正视|前面板|主商品|整机|front|hero/i.test(name)) return 0;
+  return /白底|单件|单品/.test(name) ? 1 : 2;
+}
 const unverified = /随箱|装箱|赠送|赠品|标配|附送|随机附|包邮|质保|适配|兼容|[一二两三四五六七八九十百千万双]+(?:只|个|套|台|件|支|对|组|通道|路|声道)/i;
 
 export function kitCover(assets,id) {
   return assets.filter(a=>a.productId===id).sort((a,b)=>rank(a)-rank(b))[0];
+}
+
+function device(member) {
+  // Only product identity or a validated per-photo role may classify a unit.
+  // A microphone input in a power amp's specifications is not a microphone.
+  const title = (member.title || member.role || '').replace(/\s+/g,'');
+  const known = title.match(roles)?.[0];
+  const accessory = micAccessory.test(title);
+  const mic = !known && !accessory && title.match(micRoles)?.[0];
+  let category = member.category;
+  if (category==='other' && mic) category='mic';
+  if (category==='mic' && (known || accessory)) category='other';
+  const role = known || (category==='mic' && mic) || categories[category] || categories.other;
+  return {category,role};
+}
+
+function headline(text,models) {
+  if (models.some(m=>text.includes(m.model))) return text;
+  return text.replace(/会议室会议(?=扩声(?:套装|系统|方案)$)/,'会议室');
 }
 
 function ratio(asset) {
@@ -45,7 +77,7 @@ export function suggestKitLayout(ctx) {
     total+=n;
     if (value<.9) vertical+=n;
     if (value>=2) wide+=n;
-    if (isMic(member) && value<1.65) mics+=n;
+    if (device(member).category==='mic' && value<1.65) mics+=n;
   }
   const speech = ['meeting','classroom','studio'].includes(use) && mics>=2;
   const prominent = vertical>=2 && (vertical*2>=total || (wide && ctx.members.length<=3));
@@ -55,17 +87,13 @@ export function suggestKitLayout(ctx) {
     '横向设备或不同外形的组合适合共用展示台，完整呈现搭配。'};
 }
 
-function isMic(member) {
-  return member.category==='mic' || /(?:主席|代表|发言)单元|话筒|麦克风/.test(member.title || '');
-}
-
 export function prepareKit(ctx,target,safe,requested) {
   if (!Array.isArray(ctx.members) || !ctx.members.length || ctx.members.length>8 || ctx.category!=='kit') {
     invalid('套装应选择 1 至 8 个不同型号。');
   }
   const ids = new Set(), models = new Set();
   const members = ctx.members.map(member=>{
-    const {id,model,category,quantity=1} = member || {};
+    const {id,model,quantity=1} = member || {};
     if (!id || ids.has(id) || typeof model!=='string' || !model.trim() || model.length>80 ||
         !safe(model) || models.has(key(model))) invalid('套装的设备编号与型号应明确且不重复。');
     if (!Number.isInteger(quantity) || quantity<1 || quantity>99) invalid('每款设备的搭配数量应为 1 至 99 的整数。');
@@ -77,12 +105,11 @@ export function prepareKit(ctx,target,safe,requested) {
     if (facts.some(f=>f.spec.model!==model)) invalid('设备与技术参数的型号不一致，请核对资料。');
     const specs = facts.filter(f=>!identity.test(f.label));
     if (target!=='main' && !specs.length) invalid('套装详情需为 ' + model + ' 至少保留一项技术参数。');
+    const {role,category} = device(member);
     const priority = f => ranking[category]?.test(f.label) ? 0 : 1;
     const highlights = specs.sort((a,b)=>priority(a)-priority(b))
-      .map(f=>f.label + '  ' + f.value).filter(s=>units(s)<=70 && !/[\r\n]/.test(s));
-    const role = member.title?.match(roles)?.[0] || categories[category] || categories.other;
-    const kind = category==='other' && isMic(member) ? 'mic' : category;
-    return {id,model,quantity,role,category:kind,images,facts,highlights,caption:model+' × '+quantity};
+      .map(f=>f.label + '  ' + f.value).filter(s=>units(s)<=44 && !/[\r\n]/.test(s));
+    return {id,model,quantity,role,category,images,facts,highlights,caption:model+' × '+quantity};
   });
   for (const list of [ctx.assets,ctx.facts]) {
     if (list.some(item=>!ids.has(item.productId)) || new Set(list.map(item=>item.id)).size!==list.length) {
@@ -91,15 +118,16 @@ export function prepareKit(ctx,target,safe,requested) {
   }
   const style = Object.hasOwn(styles,ctx.templateId) ? styles[ctx.templateId] : styles['ecom-flagship'];
   const suggestion = suggestKitLayout(ctx);
-  const kitLayout = !requested || requested==='auto' ? suggestion.layout : requested;
+  const autoLayout = !requested || requested==='auto';
+  const kitLayout = autoLayout ? suggestion.layout : requested;
   const title = typeof ctx.title==='string' && ctx.title.trim() && safe(ctx.title) &&
     !unverified.test(key(ctx.title)) && units(ctx.title)<=32 && !/[\r\n\p{N}]/u.test(ctx.title)
     ? ctx.title : '设备组合';
   // Keep the requested device order even if factIds interleaves models.
   const audio=members.some(m=>m.category==='speaker' || m.category==='amp');
   const meeting=suggestion.use==='meeting' && audio && members.some(m=>m.category==='mic');
-  const headline=meeting ? (/小型会议/.test(ctx.brief?.requirements || '')?'小型会议室扩声套装':'会议室扩声套装') : title;
-  return {...ctx,members,title:headline,style,kitLayout,facts:members.flatMap(m=>m.facts)};
+  const heading=meeting ? (/小型会议/.test(ctx.brief?.requirements || '')?'小型会议室扩声套装':'会议室扩声套装') : headline(title,members);
+  return {...ctx,members,title:heading,style,kitLayout,autoLayout,kitUse:suggestion.use,facts:members.flatMap(m=>m.facts)};
 }
 
 function photo(member,index=0) {
@@ -115,7 +143,7 @@ function group(ctx,members,index) {
   const roles=[...new Set(members.map(m=>m.role))];
   const title = !index ? ctx.title : members.every(m=>m.category==='mic' || m.role==='会议主机') &&
     roles.includes('会议主机') ? '会议主机与发言单元' : roles.join(' · ');
-  const subtitle = index ? '' : members.length+' 款设备  ·  共 '+members.reduce((n,m)=>n+m.quantity,0)+' 件';
+  const subtitle = '';
   const items = members.map(m=>photo(m));
   const kitLayout=ctx.kitLayout;
   if (items.length<=4) return {type:'grid',title,subtitle,items,background,kitLayout};
@@ -132,11 +160,13 @@ function group(ctx,members,index) {
 
 function feature(ctx,m,index,detail,pass=0) {
   const {colors} = ctx.style;
-  const lines = m.highlights.slice(pass,pass+(detail?3:1));
-  if (units(lines.join(''))>108) lines.length=1;
+  const lines = m.highlights.slice(pass,pass+1);
   const title = pass && !lines.length ? m.role+' · '+['产品展示','外观展示','组合选型'][pass%3] : m.role;
-  const items = [photo(m,pass)];
-  if (pass && m.images.length>1) items.push({...photo(m,pass+1),caption:m.model,quantity:1});
+  const singleViews = m.images.filter(a=>rank(a)<3).length;
+  const items = [photo(m,pass % (singleViews || 1))];
+  // A reverse view belongs to this model's detail, never to the kit count.
+  const back = detail && !rear.test(m.images[0].name) ? m.images.findIndex((a,i)=>i>0 && rearView(a.name)) : -1;
+  if (back>0) items.push({...photo(m,back),caption:m.model,quantity:1});
   return {type:'grid',kitLayout:ctx.kitLayout,title,subtitle:lines.join('\n'),background:colors[index%colors.length],items};
 }
 
@@ -200,9 +230,13 @@ export function customKitCards(ctx,input,detail,compile) {
     const card = compile(c,{...ctx,facts,literals,evidence,hasLogo:ctx.hasLogo && index===0},detail);
     const manual = c.copyLeft!=null || c.copyTop!=null ||
       c.items.some(it=>['x','y','w','h','angle','crop','multiply'].some(k=>it[k]!==undefined));
+    if ((manual || card.type==='raw') && c.items.some(it=>it.photoMode!==undefined || it.photoTreatment!==undefined)) {
+      invalid('原图件数标记与图片处理仅用于自动排列的套装画面，不可与整张成图、手动位置、裁切或叠底混用。');
+    }
     if (c.kitLayout!==undefined && (!['auto','scene','focus','white'].includes(c.kitLayout) ||
         manual || card.type==='raw')) invalid('套装版式不能与整张成图、手动位置、裁切或叠底混用。');
     if (card.type!=='raw' && !manual) {
+      card.title=headline(card.title,shown);
       const white = c.kitLayout==='white' || (!card.title && !card.subtitle && !card.backgroundImage && /^#ffffff$/i.test(c.background));
       if (white && (card.title || card.subtitle || card.backgroundImage || c.background && !/^#ffffff$/i.test(c.background))) {
         invalid('白底图只能展示原产品，不可带背景或文案。');
@@ -216,9 +250,26 @@ export function customKitCards(ctx,input,detail,compile) {
       if (card.type==='raw') return;
       if (card.kitLayout!=='white') counted.add(m);
       card.items[i].caption = owners.indexOf(m)===i ? m.caption : m.model;
-      if (card.kitLayout) Object.assign(card.items[i],{kind:m.category,quantity:owners.indexOf(m)===i?m.quantity:1,
-        aspect:ratio(m.images.find(a=>a.file===card.items[i].image))});
+      if (!card.kitLayout) return;
+      const item = card.items[i];
+      const {photoMode,photoTreatment} = c.items[i];
+      item.role ||= m.role;
+      if (seat(m.role) && seat(item.role) && seat(m.role)!==seat(item.role)) {
+        invalid('主席单元和代表单元的角色应与对应型号的产品名称一致。');
+      }
+      item.kind = m.role===categories.other ? device({category:m.category,role:item.role}).category : m.category;
+      item.quantity = owners.indexOf(m)===i ? m.quantity : 1;
+      item.aspect = ratio(m.images.find(a=>a.file===item.image));
+      if (photoMode!==undefined) item.photoMode=photoMode;
+      if (photoTreatment!==undefined) item.photoTreatment=photoTreatment;
     });
+    if (ctx.autoLayout && card.kitLayout && card.kitLayout!=='white' && (!c.kitLayout || c.kitLayout==='auto')) {
+      // Use the actual selected angle and validated role. A second view must
+      // not add another unit to the size of the group.
+      const members = shown.map(m=>({...m,category:card.items[owners.indexOf(m)].kind}));
+      const assets = shown.map(m=>({productId:m.id,aspect:card.items[owners.indexOf(m)].aspect}));
+      card.kitLayout = suggestKitLayout({members,assets,sceneBackgrounds:ctx.kitUse}).layout;
+    }
     return card;
   });
   for (const m of ctx.members) {

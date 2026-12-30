@@ -11,6 +11,8 @@ import { requireOutputRoot } from '../core/config.mjs';
 import { prepareDesktopWorkspace } from '../core/desktop-workspace.mjs';
 import { runWorkflow } from '../core/runner.mjs';
 import { renderShopCard } from '../workflows/ecommerce-detail/card-render.mjs';
+import { kitNames, kitCopy } from '../workflows/ecommerce-detail/kit-labels.mjs';
+import { getSpecGroups } from '../workflows/ecommerce-detail/specifications.mjs';
 import { normalizeComposition, prepareComposition } from '../workflows/ecommerce-detail/composition.mjs';
 import { buildDesignPlan } from '../workflows/ecommerce-detail/design-cards.mjs';
 import { runComplianceCheck } from '../workflows/pdp-generator/steps.mjs';
@@ -40,6 +42,9 @@ assert.equal(all.main.length,6);
 assert.equal(all.detail.length,5);
 assert.equal(all.includeTable,false);
 assert.equal(all.category,'kit');
+assert.equal(all.main[0].subtitle,'');
+assert.equal(all.detail[0].subtitle,'');
+assert.ok(all.main[0].items.every(item=>!Object.hasOwn(item,'photoTreatment')));
 assert.deepEqual(normalizeComposition(all),all);
 assert.deepEqual(buildDesignPlan(source),all);
 assert.deepEqual(source,untouched);
@@ -49,7 +54,36 @@ assert.doesNotMatch(JSON.stringify(all),/装箱|随箱|兼容|附送/);
 const staged=new Set(source.assets.map(a=>a.file));
 const prepared=prepareComposition({ecommerce:all},'',undefined,staged);
 assert.equal(prepared.sections.at(-1).id,'shop-specs');
-assert.deepEqual(prepared.sections.at(-1).groups.map(g=>g.title),source.facts.map(f=>f.group+' · '+f.model));
+const displayNames=kitNames(all);
+assert.deepEqual([...displayNames.values()],['音箱','功放','话筒','显示屏']);
+assert.deepEqual(prepared.sections.at(-1).groups.map(g=>g.title),source.facts.map(f=>displayNames.get(f.model)+' · '+f.group));
+const modelRow={name:'产品型号',model:'PX-1',value:'PX-1'};
+const freq={name:'频率范围',group:'无线与拾音',value:'610–670',unit:'MHz',model:'PX-1'};
+const labeled={category:'kit',specs:[modelRow,freq],main:[{items:[
+  {caption:'PX-1 × 1',role:'背面'}, {caption:'UX-2 × 2',role:'UHF 话筒',kind:'mic'},
+  {caption:'UX-3 × 3',role:'UHF 话筒',kind:'mic'}, {caption:'UX-4 × 4',role:'UX-4 主机',kind:'amp'},
+  {caption:'DX-2 × 1',role:'待确认'}, {caption:'TX-2×4',role:'代表单元',quantity:4},
+  {caption:'480×44',role:'尺寸',quantity:44},{caption:'自定义图注'},
+]}],detail:[{items:[{caption:'PX-1',role:'会议主机'}]}]};
+const table=[{...freq,model:'UX-2'},{...freq,model:'UX-3',value:'710–780'},{...freq,model:'VX-5'}];
+assert.deepEqual([...kitNames(labeled,table).values()],
+  ['会议主机','UHF 话筒 1','UHF 话筒 2','功放','设备 1','代表单元','设备 2']);
+const namedGroups=getSpecGroups(labeled,table);
+assert.deepEqual(namedGroups.map(g=>g.title),['会议主机','UHF 话筒 1','UHF 话筒 2','设备 2'].map(n=>n+' · 无线与拾音'));
+assert.deepEqual(namedGroups.map(g=>g.rows[0].value),['610–670 MHz','610–670 MHz','710–780 MHz','610–670 MHz']);
+assert.equal(getSpecGroups({...labeled,includeTable:false},table).length,1);
+assert.equal(getSpecGroups({category:'kit',specs:[freq]})[0].title,'无线与拾音 · PX-1');
+assert.equal(getSpecGroups({...labeled,category:'mic'})[0].rows[0].value,'PX-1');
+assert.throws(()=>getSpecGroups(labeled,[{...modelRow,value:'UX-4'}]),/冲突/);
+assert.throws(()=>getSpecGroups(labeled,[{...freq,value:'99'}]),/冲突/);
+const names=new Map([['SP-1','音箱'],['80','功放'],['W','其他'],['MK(2)+','话筒']]);
+assert.equal(kitCopy('SP-1 · 额定功率 80 W（8 Ω）',names),'额定功率 80 W（8 Ω）');
+assert.equal(kitCopy('SP-10 及 SP-1A，SP-1-X 与 ASP-1',names),'SP-10 及 SP-1A，SP-1-X 与 ASP-1');
+assert.equal(kitCopy('音箱（SP-1）\nMK(2)+ · 频率响应 80 Hz',names),'音箱\n频率响应 80 Hz');
+assert.equal(kitCopy('型号：SP-1',names),'');
+assert.equal(kitCopy('480×44 mm',names),'480×44 mm');
+assert.equal(kitCopy('功率与负载 · TEST-A',new Map([['TEST-A','功放']])),'功率与负载');
+assert.equal(kitCopy('支持主机级联',new Map([['主机','设备 1']])),'支持主机级联');
 const label=all.main[0].items[0];
 assert.equal(label.caption,'SP-30 × 2');
 assert.match(renderShopCard({...all.main[0],items:[{...label,caption:'<物件>'}]},{src:f=>f}),/&lt;物件&gt;/);
@@ -75,6 +109,14 @@ const item = asset => ({asset});
 const first={type:'grid',items:[item('I1')]};
 const second={type:'free',items:[item('I2')],fact:'F2',title:'AM-31'};
 const both={type:'grid',items:[item('I1'),item('I2')],title:'组合展示'};
+const treated=[{asset:'I1',photoTreatment:'auto'},{asset:'I2',photoTreatment:'original'}];
+const mixedPhotos=buildDesignPlan(pair,{main:[{...both,items:treated},{type:'free',kitLayout:'white',items:treated}]});
+for (const card of mixedPhotos.main) {
+  assert.deepEqual(card.items.map(it=>it.photoTreatment),['auto','original']);
+  assert.deepEqual(card.items.map(it=>it.quantity),[2,1]);
+}
+assert.deepEqual(normalizeComposition(mixedPhotos),mixedPhotos);
+assert.throws(()=>buildDesignPlan({assets:pair.assets,category:'speaker'},{target:'main',main:[{...both,items:treated}]}),{code:'INVALID_DESIGN'});
 const custom=buildDesignPlan(pair,{main:[both],detail:[second,first],factIds:['F2','F1']});
 assert.equal(custom.detail[0].items[0].caption,'AM-31 × 1');
 assert.match(custom.detail[0].subtitle,/AM-31 · 额定输出功率 RMS  80 W（8 Ω，每声道）/);
@@ -96,7 +138,9 @@ const many=fixture(2);
 many.members[0].quantity=99;
 const samples=renderShopCard(buildDesignPlan(many).main[0],{src:f=>f});
 assert.equal(samples.match(/class="kit-original"/g).length,2);
-assert.match(samples,/SP-30 × 99/);
+assert.match(samples,/alt="音箱"/);
+assert.doesNotMatch(samples,/kit-legend|kit-index|× 99/);
+assert.doesNotMatch(samples.replace(/<[^>]*>/g,''),/SP-30|音箱/);
 const alternateAngles=buildDesignPlan(pair,{main:[{...both,items:[item('I1'),item('I1'),item('I2')]}]});
 assert.equal(renderShopCard(alternateAngles.main[0],{src:f=>f}).match(/class="kit-original"/g).length,3);
 for (const invalid of [
@@ -105,6 +149,9 @@ for (const invalid of [
   {...both,type:'free',copyLeft:10,kitLayout:'focus'},
   {...both,type:'free',kitLayout:'scene',items:[{asset:'I1',x:22},item('I2')]},
   {...both,type:'free',kitLayout:'white',title:'',backgroundAsset:'I1'},
+  {...both,type:'free',copyTop:8,items:treated},
+  {...both,type:'free',items:[treated[0],{asset:'I2',multiply:false}]},
+  {...both,items:[{asset:'I1',photoTreatment:'remote'},item('I2')]},
 ]) assert.throws(()=>buildDesignPlan(pair,{main:[invalid]}),{code:'INVALID_DESIGN'});
 const similar=fixture(2);
 for (const [i,model] of ['SP-1','SP-10'].entries()) {
@@ -180,7 +227,12 @@ if (values['out-root']!==undefined) {
     assert.equal(state.template.id,template);
     const html=fs.readFileSync(state.htmlPath,'utf8');
     assert.ok(html.lastIndexOf('data-slice="shop-specs"')>html.lastIndexOf('data-slice="shop-detail-'));
-    for (const m of ctx.members) assert.ok(html.includes(m.model+' × '+m.quantity));
+    const names=kitNames(ecommerce);
+    for (const m of ctx.members) {
+      assert.ok(html.includes('alt="'+names.get(m.model)+'"'));
+      assert.ok(!html.includes(m.model+' × '));
+      assert.ok(!html.includes(names.get(m.model)+' × '));
+    }
     const size=imageSize(fs.readFileSync(path.join(state.outDir,'main','01.jpg')));
     assert.equal(size.width,750);assert.equal(size.height,750);
     console.log(template,state.outDir);

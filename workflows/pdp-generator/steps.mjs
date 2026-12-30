@@ -490,9 +490,9 @@ async function loadOutputPage(page, htmlPath, html) {
     document.querySelectorAll('.shop-card').forEach((el, n) => {
       const copy = el.querySelector('.shop-copy');
       const grid = el.querySelector('.shop-grid');
-      for (const block of el.querySelectorAll('.kit-heading, .kit-legend')) {
+      for (const block of el.querySelectorAll('.kit-heading')) {
         if (block.scrollHeight>block.clientHeight+2 || block.scrollWidth>block.clientWidth+2) {
-          throw new Error('第 ' + (n+1) + ' 张套装文字超出可用区域，请精简文案或分开呈现型号。');
+          throw new Error('第 ' + (n+1) + ' 张套装文字超出可用区域，请精简标题或卖点。');
         }
       }
       const poster = el.querySelector('.poster-copy')?.getBoundingClientRect();

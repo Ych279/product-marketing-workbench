@@ -70,6 +70,17 @@ function normalizeCard(c, detail, kit) {
     ...(item?.crop && c.type === 'free' ? {crop:cropMargins(item.crop)} : {}),
   }));
   if (layout && items.some(item=>!Number.isInteger(item.quantity))) invalid('套装数量应为 1 至 99 的整数。');
+  if (layout) items.forEach((item,i)=>{
+    const {photoMode,photoTreatment}=c.items[i];
+    if (photoMode!==undefined) {
+      if (!['single','group'].includes(photoMode)) invalid('请核对套装原图是单件图还是合照。');
+      item.photoMode=photoMode;
+    }
+    if (photoTreatment!==undefined) {
+      if (!['auto','original'].includes(photoTreatment)) invalid('请选择智能处理或保留原图。');
+      item.photoTreatment=photoTreatment;
+    }
+  });
   if (items.some(item=>sceneFilePattern.test(item.image.split('/').at(-1)))) invalid('AI 场景只可用作背景，不能当作产品图。');
   return {type:c.type, title:text(c.title,80), subtitle:text(c.subtitle,180), background,
     ...(layout ? {kitLayout:layout} : {}),

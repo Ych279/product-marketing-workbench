@@ -1,5 +1,7 @@
 import { renderShopCard, shopCss } from '/shop-card.js';
 import { measureKitPhoto } from './kit-silhouette.mjs';
+import { overviewPhoto } from './kit-display.mjs';
+import { kitNames } from './kit-labels.mjs';
 import { posterForProduct, sceneLimit, scenes } from './poster.mjs';
 import { variantCss, variantMarkup, variantsFor } from './variants.mjs';
 
@@ -163,15 +165,27 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
   // Measure only already displayed product images. Keep masks in this dialog
   // and refresh the artwork without touching form focus or the saved plan.
   const photos = new Map();
-  const kitPhotos = { get:file=>photos.get(src(file)) || {isolated:false} };
+  const kitPhotos = { get:file=>photos.get(src(file)) || {isolated:false,enabled:imageFit==='auto'} };
+  const samePhoto = image => [...plan.main,...plan.detail].filter(c=>c.kitLayout)
+    .flatMap(c=>c.items).filter(it=>filename(it.image)===filename(image));
   let painting = false;
+  root.addEventListener('error', ({target:img})=>{
+    if (!img.matches?.('.sc-compare img')) return;
+    const note=img.closest('.sc-compare').querySelector('p');
+    note.textContent='图片无法载入，请在图库中重新选择。';
+    note.classList.add('is-warning');
+  }, {capture:true,signal});
   root.addEventListener('load', ({target:img})=>{
-    if (imageFit!=='auto' || !img.matches?.('.sc-picture .kit-original,.sc-overview .kit-original')) return;
+    if (!img.matches?.('.sc-picture .kit-original,.sc-overview .kit-original,.sc-compare img')) return;
     const url=img.getAttribute('src');
-    if (!url || photos.has(url) || !images.some(i=>i.url===url && /\.(png|jpe?g|webp)$/i.test(i.name) && !(i.size>10*1024*1024))) return;
-    const photo=measureKitPhoto(img,img.naturalWidth,img.naturalHeight,(width,height)=>
-      Object.assign(document.createElement('canvas'),{width,height}));
-    photos.set(url,photo);
+    if (!url || photos.has(url)) return;
+    const file=images.find(i=>i.url===url);
+    if (!file) return;
+    const sourceWidth=img.naturalWidth, sourceHeight=img.naturalHeight;
+    const supported=/\.(png|jpe?g|webp)$/i.test(file.name) && !(file.size>10*1024*1024);
+    const photo=supported ? measureKitPhoto(img,sourceWidth,sourceHeight,(width,height)=>
+      Object.assign(document.createElement('canvas'),{width,height})) : {isolated:false};
+    photos.set(url,{sourceWidth,sourceHeight,rawAspect:sourceWidth/sourceHeight,...photo,enabled:imageFit==='auto'});
     if (painting) return;
     painting = true;
     requestAnimationFrame(()=>{
@@ -181,6 +195,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
       if (!current()?.kitLayout) return;
       const picture=$('.sc-picture');
       if (picture) picture.innerHTML=cardHTML(current(),main());
+      refreshComparison();
       updateThumbnail();
     });
   }, {capture:true,signal});
@@ -198,7 +213,8 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
     if (card.items.some(it => !src(it.image)) || (card.backgroundImage && !src(card.backgroundImage))) {
       return '<div class="sc-empty">图片缺失，请重新选图</div>';
     }
-    return renderShopCard(card, { src, square, style, variants, kitPhotos, brand:base.meta?.brand });
+    const names=plan.category==='kit' ? kitNames(plan,plan.tableRows) : undefined;
+    return renderShopCard(card, { src, square, style, variants, kitPhotos, names, brand:base.meta?.brand });
   }
   function line(card, i, selected) {
     const pinned = card.type === 'spec';
@@ -256,6 +272,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
       <div class="sc-hint">${hint}</div>` :
       '<div class="sc-empty"><b>还没有轮播主图</b>从产品图库选一张图作为第一张主图。</div>';
     $('.sc-picture [data-layer="' + slot + '"]')?.classList.add('is-selected');
+    refreshComparison();
   }
   function gallery(card) {
     const selected = filename(card?.items[slot]?.image);
@@ -327,7 +344,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
   }
   function kitControls(card) {
     const hints = {
-      scene: '整套设备同框展示，型号和数量排在下方。',
+      scene: '整套设备同框展示，图下不加名称、型号或数量。',
       focus: '突出主体，其他设备作为搭配展示。',
       white: '仅展示产品原图。保存时清空本张文案和背景，成图不叠加标识或图注。',
     };
@@ -339,14 +356,72 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
       <p>${hints[card.kitLayout] || '可试排场景组合、主体特写或纯白底，仅调整当前画面。'}</p>
     </div>`;
   }
+  // Compare two views of the same local file. Only the second view has a mask.
+  function refreshComparison() {
+    const comparison=$('.sc-compare');
+    if (!comparison || !current()?.kitLayout) return;
+    const item=current().items[slot], url=src(item?.image);
+    const photo=photos.get(url), info=overviewPhoto(current(),item,photo);
+    if (!info) return;
+    const smart=(item.photoTreatment || imageFit)==='auto' && info.isolated;
+    const {sourceWidth:w,sourceHeight:h,subjectWidth:sw,subjectHeight:sh}=info;
+    const view=comparison.querySelector('.sc-result');
+    if (info.isolated) {
+      view.style.setProperty('--sc-view','inset('+info.inset+')');
+      if (info.mask) view.style.setProperty('--sc-mask','url('+info.mask+') center/contain no-repeat');
+    }
+    comparison.querySelectorAll('figure').forEach((figure,i)=>figure.classList.toggle('is-current',i===Number(smart)));
+    comparison.querySelector('figcaption small').textContent=w+' × '+h+' px';
+    comparison.querySelector('figure:last-of-type small').textContent=sw && sh ? sw+' × '+sh+' px' : '保留全图';
+    const status=comparison.querySelector('p');
+    const note=info!==photo ? '组合画面取双视图中的一个视角，选「保留原图」可显示完整照片' :
+      info.mask ? '已分离白底' : '已收紧透明留白';
+    status.textContent=!info.isolated ? '边缘不确定，保留全图。建议换用清晰的白底图或透明图。' :
+      smart ? note+'。请核对轮廓和细节。' : '当前保留原图，可对照右侧智能效果。';
+    // A single photograph may have several placements. Use the largest one.
+    const width=smart && sw ? sw : w, height=smart && sh ? sh : h;
+    const zoom=main() ? Math.max(0,...[...preview.querySelectorAll('.kit-original')]
+      .filter(img=>img.getAttribute('src')===url)
+      .map(img=>Math.min(parseFloat(img.parentElement.style.width)/width,
+        parseFloat(img.parentElement.style.height)/height)*plan.size/100)) : 0;
+    const low=zoom>1.5 || Math.max(width,height)<320;
+    if (low) status.textContent+=(zoom>1.5 ? '主图预计放大约 '+zoom.toFixed(1)+' 倍' : '图片分辨率偏低')+'，建议换高清原图。';
+    status.classList.toggle('is-warning',low || !info.isolated);
+  }
   function kitItemControls(item, white) {
-    return `<div class="sc-kit-item">
+    const url=text(src(item.image));
+    return `<section class="sc-treatment">
+      <label class="sc-field">原产品图智能处理
+        <select id="shopKitTreatment">
+          ${option('', '跟随图片适配', !item.photoTreatment)}
+          ${option('auto', '智能处理', item.photoTreatment==='auto')}
+          ${option('original', '保留原图', item.photoTreatment==='original')}
+        </select>
+      </label>
+      ${url ? `<div class="sc-compare">
+        <figure><div><img src="${url}" alt="原图"></div><figcaption>原图<small></small></figcaption></figure>
+        <figure><div><img class="sc-result" src="${url}" alt="智能处理预览"></div><figcaption>智能效果<small></small></figcaption></figure>
+        <p role="status">正在本机识别主体…</p>
+      </div>` : '<span>请先选择有效的产品图。</span>'}
+      <small>本机处理，套装自动版式使用同一设置，原图不变。</small>
+    </section>
+    <div class="sc-kit-item">
       <label class="sc-field">设备类型<select id="shopKitKind">
         ${Object.entries(kitKinds).map(([k, name]) => option(k, name, k === item.kind)).join('')}
       </select></label>
       <label class="sc-field">搭配数量<input type="number" id="shopKitQuantity" min="1" max="99" required value="${text(item.quantity || 1)}"></label>
     </div>
-    ${white ? '' : `<label class="sc-field">型号（图注自动带上数量）
+    <label class="sc-field">这张原图里有什么
+      <select id="shopKitPhotoMode">
+        ${option('', '自动判断', !item.photoMode)}
+        ${option('single', '单件产品 · 可按数量排列', item.photoMode==='single')}
+        ${option('group', '多件或多视角合照 · 只摆一次', item.photoMode==='group')}
+      </select>
+    </label>
+    ${white ? '' : `<label class="sc-field">设备名称（用于参数分组）
+      <input type="text" maxlength="32" id="shopKitRole" placeholder="例如会议主机" value="${text(roles.includes(item.role)?'':item.role)}">
+    </label>
+    <label class="sc-field">内部型号（只供核对，不在成图显示）
       <input type="text" maxlength="91" id="shopKitModel" value="${text(kitModel(item))}">
     </label>`}`;
   }
@@ -367,7 +442,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
         ${action('front', free ? '置顶' : '前移', free ? slot === card.items.length - 1 : !slot)}
         ${action('drop', '移除', card.items.length === 1)}
       </div>
-      ${card.kitLayout ? kitItemControls(item, white) : item.caption !== undefined ? `<label class="sc-field">图注（型号与搭配数量）
+      ${card.kitLayout ? kitItemControls(item, white) : item.caption !== undefined ? `<label class="sc-field">图注（套装型号仅供核对）
         <input type="text" maxlength="96" id="shopCaption" value="${text(item.caption)}">
       </label>` : ''}`;
     if (white) return fields;
@@ -415,6 +490,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
         `<button type="button" class="sc-btn" data-shop-mode="${key}" aria-pressed="${card.type === key}">${label}</button>`).join('')}</div>
       ${card.type === 'raw' ? '<p class="sc-hint">直接使用整张成图，主图按比例放入正方形画布。点击下方图片即可替换。</p>' : controls(card)}
       ${gallery(card)}`;
+    refreshComparison();
   }
   function overview() {
     const tile = (card, i, tab) =>
@@ -500,6 +576,8 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
   // 老方案只有“型号 × 数量”。优先复用同一素材的主体比例，缺失时取本机原图比例。
   function prepareKitItem(item) {
     item.quantity ??= Number(kitCaption(item.caption)?.[2] || 1);
+    const treatment=samePhoto(item.image).find(it=>it.photoTreatment)?.photoTreatment;
+    if (treatment && !item.photoTreatment) item.photoTreatment=treatment;
     if (item.kind && item.aspect) return;
     const same = [...plan.main, ...plan.detail].flatMap(card => card.items || [])
       .find(it => it !== item && it.aspect && filename(it.image) === filename(item.image));
@@ -649,6 +727,8 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
           delete c.items[slot].crop;
           delete c.items[slot].aspect;
           delete c.items[slot].quantity;
+          delete c.items[slot].photoMode;
+          delete c.items[slot].photoTreatment;
           delete c.items[slot].kind;
           if (plan.category === 'kit' && !roles.includes(c.items[slot].role)) c.items[slot].role = '套装成员';
           if (c.items[slot].caption !== undefined) c.items[slot].caption = '';
@@ -742,6 +822,18 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
         item.kind = el.value;
         if (!roles.includes(item.role) || item.role === '套装成员') item.role = kitKinds[item.kind];
       });
+      case 'shopKitPhotoMode': return changeLayer(c => {
+        if (el.value) c.items[slot].photoMode = el.value;
+        else delete c.items[slot].photoMode;
+      });
+      case 'shopKitTreatment': {
+        for (const item of samePhoto(current().items[slot].image)) {
+          if (el.value) item.photoTreatment=el.value;
+          else delete item.photoTreatment;
+        }
+        changed(); canvas(); order();
+        return;
+      }
       case 'shopKitQuantity': {
         const item = current().items[slot];
         if (!el.checkValidity()) {
@@ -781,6 +873,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
     if (busy) return;
     if (el.id === 'shopSize') {
       if (el.checkValidity()) plan.size = el.valueAsNumber;
+      refreshComparison();
       changed();
       return;
     }
@@ -798,6 +891,13 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
     }
     if (el.id === 'shopTags') {
       current().tags = el.value.split('\n').map(t=>t.trim()).filter(Boolean);
+      changed(); canvas(); return updateThumbnail();
+    }
+    if (el.id === 'shopKitRole') {
+      const item=current().items[slot], model=kitModel(item);
+      for (const card of [...plan.main,...plan.detail]) for (const it of card.items || []) {
+        if (it===item || model && kitModel(it)===model && kitCaption(it.caption)) it.role=el.value.trim();
+      }
       changed(); canvas(); return updateThumbnail();
     }
     if (el.id === 'shopCaption' || el.id === 'shopKitModel') {

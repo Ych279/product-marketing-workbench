@@ -9,6 +9,7 @@ import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { prepareComposition } from '../ecommerce-detail/composition.mjs';
 import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
 import { kitPhotoInfo } from '../ecommerce-detail/kit-photo.mjs';
+import { kitNames, kitCopy } from '../ecommerce-detail/kit-labels.mjs';
 import { variantCss, variantPageCss, variantMarkup, variantsFor } from '../ecommerce-detail/variants.mjs';
 
 const ESC_MAP = {
@@ -696,14 +697,20 @@ export async function renderWorkflowPage(options) {
   const { skuDir, sections, imageFit } = page;
   const tables = new Map(), files = new Set();
   const kitPhotos = new Map();
+  const toMeasure = new Set();
+  const kitFiles = new Set();
   for (const sec of sections) {
     if (sec.type !== 'shop_card' || !sec.card.kitLayout) continue;
-    for (const {image} of sec.card.items) {
-      if (!image || kitPhotos.has(image)) continue;
-      const {fullPath,size} = portableImageFile(skuDir,image);
-      const fit = imageFit?.mode === 'auto' && sec.image_fit !== 'template' && size <= 10*1024*1024;
-      kitPhotos.set(image,fit ? await kitPhotoInfo(fs.readFileSync(fullPath)) : {isolated:false});
+    for (const {image,photoTreatment} of sec.card.items) {
+      if (!image) continue;
+      kitFiles.add(image);
+      if (photoTreatment==='auto' || !photoTreatment && imageFit?.mode==='auto' && sec.image_fit!=='template') toMeasure.add(image);
     }
+  }
+  for (const image of kitFiles) {
+    const {fullPath,size} = portableImageFile(skuDir,image);
+    const info=size<=10*1024*1024 ? await kitPhotoInfo(fs.readFileSync(fullPath),{measure:toMeasure.has(image)}) : {isolated:false};
+    kitPhotos.set(image,{...info,enabled:imageFit?.mode==='auto'});
   }
   if (imageFit?.mode === 'auto') {
     for (const sec of sections) {
@@ -863,6 +870,7 @@ function renderDocument({
   if (logo && logoIndex < 0 && !sections.every(sec=>sec.card?.kitLayout==='white')) {
     throw new Error('没有可放置 Logo 的画面。请增加一张非白底画面，或取消本次 Logo。');
   }
+  const names = composition?.category==='kit' ? kitNames(composition) : undefined;
   const bodySections = sections
     .map((sec, idx) => {
       const photo = photoFor(sec);
@@ -870,7 +878,7 @@ function renderDocument({
         case 'shop_card':
           if (!composition) throw new Error('电商组图仅可用于已启用的电商方案。');
           return renderShopCard(sec.card, {
-            src: resolveUrl, productPhoto: photo, square: main, id: sec.id, kitPhotos,
+            src: resolveUrl, productPhoto: photo, square: main, id: sec.id, kitPhotos, names,
             style: template?.layout || template?.id, brand: meta.brand, variants:spec.variants,
             logoHtml: idx === logoIndex ? renderBrand(logo) : '',
           });
@@ -932,7 +940,7 @@ function renderDocument({
   ${composition ? `<meta name="shop-target" content="${composition.target}" data-main-size="${composition.size}" />` : ''}
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imageSources}; style-src 'unsafe-inline'; base-uri 'none'" />
   <meta name="viewport" content="width=${effectiveWidth}, initial-scale=1.0" />
-  <title>${esc(meta.title || meta.model || '产品详情彩页')}</title>
+  <title>${esc(names ? kitCopy(meta.title || '',names) || '套装详情' : meta.title || meta.model || '产品详情彩页')}</title>
   <style>
     :root { --page-width: ${effectiveWidth}px; }
     ${themeCss}

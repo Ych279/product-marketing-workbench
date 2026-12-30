@@ -1,4 +1,6 @@
 // Shared by Studio and the local renderer. No file access or browser globals.
+import { kitNames, kitCopy } from './kit-labels.mjs';
+
 const limits = { group: 64, name: 80, value: 500, unit: 24, condition: 220, model: 80 };
 const keys = Object.keys(limits);
 const normalize = s => s.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase();
@@ -64,6 +66,10 @@ export function getSpecGroups(plan, tableRows = []) {
   const groups = new Map();
   const manual = normalizeSpecs(plan.specs);
   const table = plan.includeTable === false ? [] : normalizeSpecs(tableRows);
+  // Standalone fact checks and the model editor still need the source labels.
+  const kit = plan.category==='kit' && (Array.isArray(plan.main) || Array.isArray(plan.detail));
+  const names = kit ? kitNames({...plan,specs:manual},table) : null;
+  const headings = new Map();
   function collect(row, index, imported) {
     const { group, name, value, model } = row;
     if (!value || blank.test(value) || (!name && imported)) return;
@@ -82,7 +88,15 @@ export function getSpecGroups(plan, tableRows = []) {
     const rendered = displayValue(row);
     checkPower(row, where, normalize(name + ' ' + rendered));
     const title = [group || '核心规格参数', model].filter(Boolean).join(' · ');
-    if (!groups.has(title)) groups.set(title, new Map());
+    if (!groups.has(title)) {
+      groups.set(title, new Map());
+      if (kit) {
+        const device = names.get(model);
+        const section = kitCopy(group,names);
+        const label = device && (device===section || device.replace(/ \d+$/,'')===section) ? '' : section;
+        headings.set(title,[device,label].filter(Boolean).join(' · ') || '核心规格参数');
+      }
+    }
     const rows = groups.get(title);
     const id = JSON.stringify([normalize(name), normalize(row.condition)]);
     const prior = rows.get(id);
@@ -93,5 +107,9 @@ export function getSpecGroups(plan, tableRows = []) {
   }
   manual.forEach((row, i) => collect(row, i, false));
   table.forEach((row, i) => collect(row, i, true));
-  return Array.from(groups, ([title, rows]) => ({ title, rows: [...rows.values()] }));
+  // Hide model-only rows after validating them, including conflicting values.
+  return Array.from(groups, ([title, rows]) => ({
+    title:headings.get(title) || title,
+    rows:[...rows.values()].filter(row=>!kit || !/^(?:(?:产品|设备|商品)?型号|机型|sku|model(?:no\.?|number)?)$/i.test(compact(row.label))),
+  })).filter(group=>group.rows.length);
 }

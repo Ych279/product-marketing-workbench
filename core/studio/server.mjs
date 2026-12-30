@@ -16,6 +16,7 @@ import {
 } from '../config.mjs';
 import { missingIgnoreRules } from '../release-check.mjs';
 import { normalizeEcommerceBrief, sharedBrief } from '../ecommerce-brief.mjs';
+import { listRepairs, readRepair, approveRepair } from '../mcp/photo-repair.mjs';
 import { isAiConfigured } from '../ai.mjs';
 import { addLogo, deleteLogo, listLogos, logoLimit, readLogo, resolveLogo } from '../brand-logos.mjs';
 import { createUpdater } from '../update.mjs';
@@ -761,7 +762,8 @@ export function createStudioServer({
       // These browser-safe modules come from the running program, never the personal workspace.
       const sharedModules = { '/shop-card.js':'card-render.mjs', '/shop-specifications.mjs':'specifications.mjs',
         '/specifications.mjs':'specifications.mjs', '/variants.mjs':'variants.mjs', '/poster.mjs':'poster.mjs',
-        '/kit-display.mjs':'kit-display.mjs', '/kit-silhouette.mjs':'kit-silhouette.mjs' };
+        '/kit-display.mjs':'kit-display.mjs', '/kit-silhouette.mjs':'kit-silhouette.mjs',
+        '/kit-labels.mjs':'kit-labels.mjs' };
       if (req.method === 'GET' && Object.hasOwn(sharedModules,pathname)) {
         const name = sharedModules[pathname];
         const file = path.resolve(import.meta.dirname, '../../workflows/ecommerce-detail', name);
@@ -955,6 +957,32 @@ export function createStudioServer({
           const error = err.code === 'OUTPUT_PATH_REQUIRED' ? '请先选择输出目录，再管理本机 Logo。' :
             err.code ? '请检查工作空间的 Logo 目录及读写权限。' : err.message;
           return sendJson(res, err.status || 400, { error, code: err.code });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pdp/photo-repairs') {
+        const body=await readJsonBody(req,8192);
+        res.setHeader('Cache-Control','no-store');
+        try {
+          const target=requireOutputRoot({rootDir});
+          if (!body || body.outputId!==outputId(rootDir,target)) {
+            return sendJson(res,409,{code:'OUTPUT_TARGET_MISMATCH',error:'请刷新工作台，重新核对输出位置。'});
+          }
+          const {id,action,digests}=body;
+          const fields=action==='list'?[]:action==='preview'?['id']:['id','digests'];
+          if (Object.keys(body).some(k=>!['outputId','action',...fields].includes(k))) throw new Error('请求字段错误');
+          if (action==='list') return sendJson(res,200,{repairs:listRepairs(rootDir)});
+          if (action==='preview') {
+            const {approved,jobs}=await readRepair(rootDir,id);
+            const data=(file,b)=>'data:'+MIME_TYPES[path.extname(file)]+';base64,'+b.toString('base64');
+            return sendJson(res,200,{approved,jobs:jobs.map(j=>({asset:j.asset,sourceDigest:j.sourceDigest,digest:j.digest,
+              originalUrl:data(j.original,j.originalBytes),repairedUrl:data('image.'+j.ext,j.bytes)}))});
+          }
+          if (action==='approve') return sendJson(res,200,await approveRepair(rootDir,id,digests));
+          throw new Error('未知操作');
+        } catch (err) {
+          return sendJson(res,400,{code:err.code,error:err.code==='REPAIR_FILE_REQUIRED'?'修复副本尚未就绪，请待外部 AI 完成后刷新。':
+            '无法核对本次修复图，请检查输出目录与文件，重新打开对比。'});
         }
       }
 

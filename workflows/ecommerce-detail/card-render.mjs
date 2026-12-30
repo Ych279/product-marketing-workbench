@@ -2,6 +2,7 @@
 // browser module, so image URLs and logo markup are supplied by the caller.
 import { posterCss, renderPoster } from './poster.mjs';
 import { kitCss, renderKit } from './kit-display.mjs';
+import { kitCopy, kitNames } from './kit-labels.mjs';
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => entities[c]);
 
@@ -69,7 +70,28 @@ export const shopCss = `
 
 // The caller validates the saved design. During editing a new slot can be
 // temporarily blank; never turn an empty URL into a request to the current page.
-export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants, kitPhotos } = {}) {
+function displayKit(card,names) {
+  // Copy the presentation layer only. The original captions are also the
+  // keys used for editing, fact validation and changing the kit quantity.
+  const items=card.items.map(it=>{
+    const model=it.caption?.replace(/\s*×\s*[1-9]\d?$/,'').trim();
+    const role=names.get(model);
+    const label=role || kitCopy(it.role || '',names);
+    const caption=role || kitCopy(it.caption || '',names);
+    return {...it,key:role ? model : undefined,role:label,caption:card.kitLayout?caption:''};
+  });
+  const title=kitCopy(card.title||'',names);
+  const subtitle=(card.subtitle||'').split('\n').map(line=>{
+    const fact=line.indexOf(' · ');
+    const device=fact>0 && names.get(line.slice(0,fact));
+    if (device) return (items.some(it=>it.role!==device)?device+' · ':'')+line.slice(fact+3);
+    return kitCopy(line,names);
+  }).filter(Boolean).join('\n');
+  return {...card,items,title,subtitle};
+}
+
+export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants, kitPhotos, names } = {}) {
+  if (names || card.kitLayout) card=displayKit(card,names || kitNames({category:'kit',main:[card]}));
   const color = /^#[a-f0-9]{6}$/i.test(card.background) ? card.background : '#111b2a';
   const [r, g, b] = color.slice(1).match(/../g).map(v => parseInt(v, 16));
   const ink = r * .299 + g * .587 + b * .114 > 143 ? '#101928' : '#ffffff';
