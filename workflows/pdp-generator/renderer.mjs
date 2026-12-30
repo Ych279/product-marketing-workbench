@@ -8,6 +8,7 @@ import { fitProductImages } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { prepareComposition } from '../ecommerce-detail/composition.mjs';
 import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
+import { kitPhotoInfo } from '../ecommerce-detail/kit-photo.mjs';
 import { variantCss, variantPageCss, variantMarkup, variantsFor } from '../ecommerce-detail/variants.mjs';
 
 const ESC_MAP = {
@@ -694,11 +695,21 @@ export async function renderWorkflowPage(options) {
   const page = resolvePage(options);
   const { skuDir, sections, imageFit } = page;
   const tables = new Map(), files = new Set();
+  const kitPhotos = new Map();
+  for (const sec of sections) {
+    if (sec.type !== 'shop_card' || !sec.card.kitLayout) continue;
+    for (const {image} of sec.card.items) {
+      if (!image || kitPhotos.has(image)) continue;
+      const {fullPath,size} = portableImageFile(skuDir,image);
+      const fit = imageFit?.mode === 'auto' && sec.image_fit !== 'template' && size <= 10*1024*1024;
+      kitPhotos.set(image,fit ? await kitPhotoInfo(fs.readFileSync(fullPath)) : {isolated:false});
+    }
+  }
   if (imageFit?.mode === 'auto') {
     for (const sec of sections) {
       if (sec.image_fit === 'template') continue;
       if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
-      if (sec.type === 'highlights' || (sec.type === 'shop_card' && ['grid','poster'].includes(sec.card.type))) {
+      if (sec.type === 'highlights' || (sec.type === 'shop_card' && !sec.card.kitLayout && ['grid','poster'].includes(sec.card.type))) {
         for (const item of sec.items || []) if (item.image) files.add(item.image);
       }
       if (sec.type === 'image_table') {
@@ -711,8 +722,9 @@ export async function renderWorkflowPage(options) {
   }
   if (page.portable) for (const file of files) portableImageFile(skuDir, file);
   const fits = await fitProductImages(skuDir, files, imageFit);
-  const html = renderDocument({ ...page, fits, tables });
-  return { html, adjusted: fits.size, total: files.size };
+  const html = renderDocument({ ...page, fits, tables, kitPhotos });
+  const isolated = [...kitPhotos.values()].filter(p=>p.isolated).length;
+  return { html, adjusted: fits.size + isolated, total: files.size + kitPhotos.size };
 }
 
 const fitCss = `
@@ -793,6 +805,7 @@ function renderDocument({
   logo,
   imageFit,
   fits,
+  kitPhotos,
   tables,
   themeOverride,
   activePack = 'audio-hifi',
@@ -833,7 +846,7 @@ function renderDocument({
     throw new Error('导出网页需要已核对的本机公司 Logo。');
   }
   const resolveUrl = portable ? portableImageResolver(skuDir) : imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
-  const imageSources = portable ? 'data:' : "'self' file:" + (logo ? ' data:' : '');
+  const imageSources = portable ? 'data:' : "'self' file:" + (logo || kitPhotos?.size ? ' data:' : '');
   const imgUrl = (filename) => esc(resolveUrl(filename));
 
   const photoFor = sec => filename => {
@@ -846,8 +859,10 @@ function renderDocument({
     return src + ` data-product-fit="auto" style="${esc(style)}"`;
   };
   const logoIndex = logo ? sections.findIndex(sec =>
-    !(sec.type === 'shop_card' && sec.card?.type === 'poster' && sec.card.scene === 'white')) : -1;
-  if (logo && logoIndex < 0) throw new Error('没有可放置 Logo 的画面。请增加一张非白底画面，或取消本次 Logo。');
+    !(sec.type === 'shop_card' && sec.card?.scene === 'white')) : -1;
+  if (logo && logoIndex < 0 && !sections.every(sec=>sec.card?.kitLayout==='white')) {
+    throw new Error('没有可放置 Logo 的画面。请增加一张非白底画面，或取消本次 Logo。');
+  }
   const bodySections = sections
     .map((sec, idx) => {
       const photo = photoFor(sec);
@@ -855,7 +870,7 @@ function renderDocument({
         case 'shop_card':
           if (!composition) throw new Error('电商组图仅可用于已启用的电商方案。');
           return renderShopCard(sec.card, {
-            src: resolveUrl, productPhoto: photo, square: main, id: sec.id,
+            src: resolveUrl, productPhoto: photo, square: main, id: sec.id, kitPhotos,
             style: template?.layout || template?.id, brand: meta.brand, variants:spec.variants,
             logoHtml: idx === logoIndex ? renderBrand(logo) : '',
           });
@@ -889,7 +904,7 @@ function renderDocument({
     }).filter(Boolean);
 
   // Keep white-background photos clean even when reordered to the front.
-  if (logo && !['hero', 'shop_card'].includes(sections[logoIndex].type)) {
+  if (logoIndex >= 0 && !['hero', 'shop_card'].includes(sections[logoIndex].type)) {
     bodySections[logoIndex] = bodySections[logoIndex].replace(/<section\b[^>]*>/, start => start + renderBrand(logo));
   }
 

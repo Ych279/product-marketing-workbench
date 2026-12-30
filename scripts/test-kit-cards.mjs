@@ -80,6 +80,32 @@ assert.equal(custom.detail[0].items[0].caption,'AM-31 × 1');
 assert.match(custom.detail[0].subtitle,/AM-31 · 额定输出功率 RMS  80 W（8 Ω，每声道）/);
 assert.deepEqual(custom.specs.map(s=>s.model),['SP-30','AM-31']);
 assert.equal(custom.main[0].background,all.main[0].background);
+const overrides=buildDesignPlan(pair,{kitLayout:'scene',main:[
+  {...both,kitLayout:'focus'}, {...both,kitLayout:'white',title:''},
+  {...both,type:'free',items:[{asset:'I1',x:19,y:60,w:34,h:55},item('I2')]},
+]});
+assert.deepEqual(overrides.main.map(c=>c.kitLayout),['focus','white',undefined]);
+assert.equal(overrides.main[2].items[0].x,19);
+assert.equal(overrides.detail[0].kitLayout,'scene');
+const plain=buildDesignPlan(pair,{main:[{...both,title:'',background:'#FFFFFF'}]}).main[0];
+assert.equal(plain.kitLayout,'white');
+const clean=renderShopCard(plain,{src:f=>f,logoHtml:'<b>LOGO</b>'});
+assert.equal(clean.replace(/<[^>]*>/g,''),'');
+assert.doesNotMatch(clean,/shop-background|kit-light|kit-legend|LOGO/);
+const many=fixture(2);
+many.members[0].quantity=99;
+const samples=renderShopCard(buildDesignPlan(many).main[0],{src:f=>f});
+assert.equal(samples.match(/class="kit-original"/g).length,2);
+assert.match(samples,/SP-30 × 99/);
+const alternateAngles=buildDesignPlan(pair,{main:[{...both,items:[item('I1'),item('I1'),item('I2')]}]});
+assert.equal(renderShopCard(alternateAngles.main[0],{src:f=>f}).match(/class="kit-original"/g).length,3);
+for (const invalid of [
+  {...both,kitLayout:'white'},
+  {...both,kitLayout:'other'},
+  {...both,type:'free',copyLeft:10,kitLayout:'focus'},
+  {...both,type:'free',kitLayout:'scene',items:[{asset:'I1',x:22},item('I2')]},
+  {...both,type:'free',kitLayout:'white',title:'',backgroundAsset:'I1'},
+]) assert.throws(()=>buildDesignPlan(pair,{main:[invalid]}),{code:'INVALID_DESIGN'});
 const similar=fixture(2);
 for (const [i,model] of ['SP-1','SP-10'].entries()) {
   similar.members[i].model=model;
@@ -95,6 +121,20 @@ for (const [i,m] of long.members.entries()) {
   long.facts[i].model=m.model;
 }
 const longPlan=buildDesignPlan(long);
+// Long model legends must never consume the last row of product photos.
+for (const kitLayout of ['scene','focus','white']) {
+  const card={...longPlan.main[0],kitLayout,title:'会议发言\n扩声套装',subtitle:'产品简介'.repeat(35)};
+  card.items=card.items.map((it,i)=>({...it,quantity:1,aspect:i<2?8.8:.7,kind:'speaker'}));
+  const kitPhotos=new Map(card.items.map(i=>[i.image,{isolated:false,aspect:i.aspect}]));
+  const html=renderShopCard(card,{src:f=>f,kitPhotos,logoHtml:'<b>LAB</b>'});
+  const boxes=[...html.matchAll(/kit-object" style="left:([-.\d]+)%;top:([-.\d]+)%;width:([-.\d]+)%;height:([-.\d]+)%/g)]
+    .map(m=>m.slice(1).map(Number));
+  assert.equal(boxes.length,8);
+  for(const [i,[x,y,w,h]] of boxes.entries()) {
+    assert.ok(w>0 && h>0 && x>=0 && y>=0 && x+w<=100.001 && y+h<=100.001);
+    for(const [a,b,c,d] of boxes.slice(i+1)) assert.ok(x+w<=a+.001 || a+c<=x+.001 || y+h<=b+.001 || b+d<=y+.001);
+  }
+}
 assert.ok(longPlan.main[0].items.every((item,i)=>item.caption.startsWith(long.members[i].model)));
 assert.deepEqual(longPlan.specs.map(s=>s.model),long.members.map(m=>m.model));
 for (const options of [
@@ -126,15 +166,15 @@ if (values['out-root']!==undefined) {
   g.font='bold 35px sans-serif';g.fillStyle='white';g.fillText('LAB',49,40);
   const {id}=await addLogo(rootDir,{outRoot,name:'lab.png'},logo.toBuffer('image/png'));
   for (const [i,template] of templates.entries()) {
-    const ctx=fixture([3,2,8,4][i],template), sku='LAB-'+i;
+    const ctx=fixture([3,2,8,4,7][i],template), sku='LAB-'+i;
     const ecommerce=buildDesignPlan(ctx,{count:2,size:750});
     const folder=path.join(rootDir,'products',sku);
     fs.mkdirSync(path.join(folder,'images'),{recursive:true});
     for (const [idx,a] of ctx.assets.entries()) fs.writeFileSync(path.join(folder,a.file),picture(ctx.members[idx].category));
     fs.writeFileSync(path.join(folder,'spec.yaml'),JSON.stringify({meta:{title:ctx.title},sections:[],ecommerce}));
     const {state}=await runWorkflow({rootDir,workflowId:'ecommerce-detail',options:{
-      outRoot,sku,template,preset:['taobao-mobile','jd-mobile','douyin-fast','jd-pc-png'][i],
-      logo:id,logoSize:'large',logoPosition:['left','right','center','left'][i],format:'jpg',quiet:true,
+      outRoot,sku,template,preset:['taobao-mobile','jd-mobile','douyin-fast','jd-pc-png','jd-mobile'][i],
+      logo:id,logoSize:'large',logoPosition:['left','right','center','left','right'][i],format:'jpg',quiet:true,
     }});
     assert.deepEqual(state.qa.errors,[]);
     assert.equal(state.template.id,template);

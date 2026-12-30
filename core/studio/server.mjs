@@ -760,7 +760,8 @@ export function createStudioServer({
 
       // These browser-safe modules come from the running program, never the personal workspace.
       const sharedModules = { '/shop-card.js':'card-render.mjs', '/shop-specifications.mjs':'specifications.mjs',
-        '/specifications.mjs':'specifications.mjs', '/variants.mjs':'variants.mjs', '/poster.mjs':'poster.mjs' };
+        '/specifications.mjs':'specifications.mjs', '/variants.mjs':'variants.mjs', '/poster.mjs':'poster.mjs',
+        '/kit-display.mjs':'kit-display.mjs', '/kit-silhouette.mjs':'kit-silhouette.mjs' };
       if (req.method === 'GET' && Object.hasOwn(sharedModules,pathname)) {
         const name = sharedModules[pathname];
         const file = path.resolve(import.meta.dirname, '../../workflows/ecommerce-detail', name);

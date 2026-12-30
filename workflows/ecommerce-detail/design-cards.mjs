@@ -17,6 +17,7 @@ const layer = {
 };
 const card = {
   type: {type:'string',enum:['raw','grid','free']},
+  kitLayout:{type:'string',enum:['auto','scene','focus','white'],description:'套装单屏可选。scene 场景组合，focus 主体特写，white 无字纯白底。交给工作台排列时不要传图层坐标、裁切或叠底。'},
   items: { type:'array', minItems:1, maxItems:16, items:{
     type:'object', required:['asset'], properties:layer, additionalProperties:false,
   }},
@@ -34,6 +35,7 @@ const cards = detail => ({
     properties:detail?{...card,type:{type:'string',enum:[...card.type.enum,'section']},section:id}:card },
 });
 export const designFields = {
+  kitLayout:{type:'string',enum:['auto','scene','focus'],description:'仅多产品搭配。结合用途、各款主体宽高比和数量自主选择 scene（A 场景组合）或 focus（B 主体特写），省略或 auto 按本机测量推荐。自动主图满 5 张时第 5 张为纯白底。'},
   target:{type:'string',enum:['both','main','detail'],description:'默认整套。只出主图用 main，只出详情用 detail。'},
   size:{type:'integer',minimum:600,maximum:2400,description:'主图边长，实际像素，默认 1000。'},
   count:{type:'integer',minimum:1,maximum:20,description:'自动编排主图数量，默认 6。指定 main 时省略或与数组长度一致。'},
@@ -122,6 +124,7 @@ function autoBox(index, total, start) {
 }
 
 function compile(c, ctx, isDetail) {
+  if (c?.kitLayout!==undefined && !ctx.members) fail('仅多产品搭配可选套装版式。');
   if (isDetail && c?.type==='section') {
     object(c,{type:true,section:true});
     const sec = lookup(ctx.sections || [],c.section,'详情模块');
@@ -261,6 +264,9 @@ function autoCards(ctx,count,detail) {
 
 export function buildDesignPlan(ctx, options={}) {
   object(options,designFields);
+  if (options.kitLayout!==undefined && (!ctx.members || !designFields.kitLayout.enum.includes(options.kitLayout))) {
+    fail('仅多产品搭配可选 auto、scene 或 focus。');
+  }
   const {target='both',size=1000,count=options.main?.length ?? 6} = options;
   if (!designFields.target.enum.includes(target)) fail('请选择主图、详情页或整套。');
   if (target==='detail' && (options.main!==undefined || options.count!==undefined) ||
@@ -269,7 +275,7 @@ export function buildDesignPlan(ctx, options={}) {
     fail('轮播主图应为 1 至 20 张，自定义主图数量必须与 count 相符。');
   }
   const selected = contextFor(ctx,options);
-  const context = ctx.members===undefined ? selected : prepareKit(selected,target,safe);
+  const context = ctx.members===undefined ? selected : prepareKit(selected,target,safe,options.kitLayout);
   const specs = context.facts.map(f=>f.spec);
   const groups = getSpecGroups({category:context.category,specs});
   if (target!=='main' && !groups.length &&

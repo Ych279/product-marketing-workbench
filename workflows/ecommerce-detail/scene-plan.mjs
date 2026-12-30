@@ -1,12 +1,12 @@
 // External clients generate scenery only. Never interpolate product data into a
 // generator prompt. These fixed use cases are hints, not product specifications.
 const uses = {
-  stage: ['演出舞台', /舞台|扩声|剧院|音乐厅|演出|演唱会|演艺|live.?house/i,
+  stage: ['演出舞台', /舞台|剧院|音乐厅|演出|演唱会|演艺|live.?house/i,
     '空旷的专业演出舞台，深色木地板、远处虚化的观众席与幕布，暖琥珀轮廓光与少量蓝色光斑'],
   outdoor: ['户外活动', /户外|露营|营地|广场|草地|野餐|公园/i,
     '晴天傍晚的户外活动草坪，远处树影与虚化的暖色串灯，平整干燥的木平台，自然逆光'],
   meeting: ['会议演讲', /会议|演讲|报告厅|会场|政企|商务|conference/i,
-    '现代会议室，远处虚化的会议桌椅，木质吸音墙和柔和侧窗光，整洁平整的近景'],
+    '现代会议室，远处虚化的座椅，木质吸音墙和柔和侧窗光，近景为空会议桌，浅木桌面横贯画面下方约四成'],
   classroom: ['教学培训', /教室|教学|学校|授课|校园|培训|课堂/i,
     '现代明亮教室，远处虚化的课桌椅，日光透过百叶，前方整洁开放'],
   karaoke: ['KTV 娱乐', /KTV|卡拉.?OK|包房|包厢|欢唱|练歌/i,
@@ -36,7 +36,9 @@ export function recommendScene(source) {
     source.brief?.requirements,
     ...sections.filter(s=>s?.type==='spec_sheet').map(s=>s.usage),
     ...(source.facts||[]).filter(f=>/用途|适用场景|应用场景|使用场合/.test(f.name)).map(f=>f.value),
+    ...(source.uses||[]),
     source.title,
+    ...(source.members||[]).map(m=>m.title),
     ...sections.filter(s=>s?.type==='hero').map(s=>s.description),
   ];
   for (const value of evidence) {
@@ -44,7 +46,7 @@ export function recommendScene(source) {
     const use=match(value);
     if (use) return use;
   }
-  return 'neutral';
+  return evidence.some(value=>typeof value==='string' && /扩声/.test(value)) ? 'stage' : 'neutral';
 }
 
 const views = {
@@ -63,7 +65,7 @@ export function planScenes(plan,source,{sceneBackgrounds,sceneMode='series'}) {
     if (plan.target!=='both' && plan.target!==part) continue;
     for (const [index,card] of plan[part].entries()) {
       const slot={part,number:index+1};
-      const white=card.scene==='white' || (['grid','free'].includes(card.type) &&
+      const white=card.scene==='white' || card.kitLayout==='white' || (['grid','free'].includes(card.type) &&
         !card.backgroundImage && /^#fff(?:fff)?$/i.test(card.background) && !card.title && !card.subtitle);
       if (white || !['poster','free','grid'].includes(card.type)) {
         skipped.push({...slot,reason:white?'白底图':card.type==='section'?'原模块':'现成图'});

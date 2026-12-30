@@ -9,6 +9,8 @@ function kitInstruction(outputId, scenes) {
     '优先沿用常用要求。仅按我的明确指示用 transient 临时覆盖，更换清单时同时提供 mode 和含 model、quantity 的 members，不改写常用要求。按需用 catalogId 和 page 翻页，或用 catalogId 和 productId 复核参数。按用途与参数说明选品理由和待核对项。',
     '调用 workbench_compose_ecommerce，传 catalogId、原 outputId。auto 自动选品，partial 保留指定型号与数量并至少补选一款。将选品或补选结果填入 members，每项用候选 productId 和 quantity。fixed 省略 members，沿用完整清单。仅在我授权看图时才用 workbench_view_ecommerce_assets 查看指定产品缩略图。',
     '用返回的 sourceId 和原 outputId 调用 workbench_design_ecommerce 预检，沿用出图范围与主图数量。只用核实的素材与参数，按型号分别列示，保留测试条件、功率类型和负载，不编造兼容性或随箱清单。',
+    '预检时结合用途、设备类型、主体宽高比 aspect 和各款数量自主选版并说明理由。参考 suggestedKitLayout，整套同框可传 kitLayout="scene"（A 场景组合），突出主要设备可传 kitLayout="focus"（B 主体特写）。省略 kitLayout 或传 "auto" 可由工作台自动选择。',
+    '默认省略 main 和 detail，按所选版式自动排列产品原图，不重绘产品。自动编排至少 5 张主图时，第 5 张为纯白底。白底图不加背景、文字或 Logo。',
     ...scenes,
     '预检通过后再调用 workbench_design_ecommerce，仅传 designId、原 outputId 和 "save":true。将保存回执的 product 传给 workbench_qa_check，核对 ecommerce.ok 和 target。',
     '质检通过后用同一 product 的 sku 或 dir 加原 outputId 调用 workbench_run_ecommerce。核对 exportStatus 为 exported 且 exportedImages 非空，返回 outDir、实际图片路径和数量。工具缺失、资料有歧义、质检失败或目录不符时停下说明，不改目录或在别处出图。',

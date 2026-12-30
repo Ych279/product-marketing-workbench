@@ -1,6 +1,7 @@
 // Shared by the editor and Chromium export. This file is also served as a
 // browser module, so image URLs and logo markup are supplied by the caller.
 import { posterCss, renderPoster } from './poster.mjs';
+import { kitCss, renderKit } from './kit-display.mjs';
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => entities[c]);
 
@@ -63,11 +64,12 @@ export const shopCss = `
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-title { font-weight:900; color:#ffbc75; }
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-grid { padding:2cqw 3.5cqw 4cqw; }
   ${posterCss}
+  ${kitCss}
 `;
 
 // The caller validates the saved design. During editing a new slot can be
 // temporarily blank; never turn an empty URL into a request to the current page.
-export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants } = {}) {
+export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants, kitPhotos } = {}) {
   const color = /^#[a-f0-9]{6}$/i.test(card.background) ? card.background : '#111b2a';
   const [r, g, b] = color.slice(1).match(/../g).map(v => parseInt(v, 16));
   const ink = r * .299 + g * .587 + b * .114 > 143 ? '#101928' : '#ffffff';
@@ -79,6 +81,7 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
   };
   const slice = id ? ` data-slice="${escape(id)}"` : '';
   if (card.type==='poster') return renderPoster(card,{image,style,brand,variants,logoHtml,shape:'shop-card--square',slice});
+  if (card.kitLayout) return renderKit(card,{image,escape,logoHtml,kitPhotos,slice,color});
   const items = card.items || [];
   const labelled = (it, markup, width) => {
     if (!it.caption) return markup;

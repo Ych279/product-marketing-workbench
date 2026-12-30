@@ -69,7 +69,7 @@ export function bindPlates(rootDir,stage,plates,source,plan) {
       invalid('不能将产品原图当作生成的空场景。','SCENE_PRODUCT_IMAGE');
     for (const {part,number} of job.slots) {
       const card=plan[part][number-1];
-      if (!['free','grid','poster'].includes(card.type) || card.scene==='white') invalid('这张图不能添加背景。');
+      if (!['free','grid','poster'].includes(card.type) || card.scene==='white' || card.kitLayout==='white') invalid('这张图不能添加背景。');
       // Do not alter the subject, position, copy, or white-background cards.
       card.backgroundImage=plate.file;
     }

@@ -162,6 +162,11 @@ function mount({ editor, preview: canvas, plan, onChange }) {
   root.addEventListener('change', e => {
     const el = e.target;
     if (el.hasAttribute('data-category')) {
+      if (el.value !== 'kit' && [...plan.main, ...plan.detail].some(c => c.kitLayout)) {
+        el.value = plan.category;
+        find('[data-notice]').textContent = '请先将主图和详情中的套装版式切回「原编排」，再更改产品类别。';
+        return;
+      }
       if (plan.specs.some(row => row.value) && !window.confirm('切换类别会更换字段建议，保留手填参数。请确认这些数据属于当前商品。继续吗？')) {
         el.value = plan.category;
         return;

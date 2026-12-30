@@ -3,6 +3,8 @@ import { effectiveBrief, modelKey } from '../ecommerce-brief.mjs';
 import { revision } from '../studio/review.mjs';
 import { invalid } from './design-source.mjs';
 import { scanKitCatalog } from './kit-catalog.mjs';
+import { kitCover, suggestKitLayout } from '../../workflows/ecommerce-detail/kit-cards.mjs';
+import { kitPhotoInfo } from '../../workflows/ecommerce-detail/kit-photo.mjs';
 
 const token = {type:'string',minLength:1,maxLength:100};
 const quantity = {type:'integer',minimum:1,maximum:99};
@@ -122,7 +124,8 @@ function combined(catalog,brief,choices,sources) {
   const sourceDirs=[...new Set(sources.map(s=>s.dir))];
   const names={speaker:'音箱',mic:'话筒',display:'显示屏',amp:'功放'};
   const title=[...new Set(members.map(m=>names[m.category] || '设备'))].join(' · ');
-  return {existing:false,dir:sourceDirs[0],sourceDirs,digest,category:'kit',model:title.replaceAll(' · ','+')+'组合-'+digest.slice(0,8),
+  const uses=selected.flatMap(({product})=>product.uses || []);
+  return {existing:false,dir:sourceDirs[0],sourceDirs,digest,category:'kit',uses,model:title.replaceAll(' · ','+')+'组合-'+digest.slice(0,8),
     title,members,assets,facts,brief,issues,sections:[],tables:[],spec:{meta:{},sections:[]}};
 }
 
@@ -138,7 +141,9 @@ export function createKits({rootDir,productDirectory,readTarget,renderTarget,loo
   }
   function rescan(kit) {
     const {catalog,sources,brief}=scan(kit.request);
-    return combined(catalog,effectiveBrief({ecommerceBrief:brief},kit.transient),kit.members,sources);
+    const source=combined(catalog,effectiveBrief({ecommerceBrief:brief},kit.transient),kit.members,sources);
+    for (const a of source.assets) a.aspect=kit.aspects[a.id];
+    return source;
   }
   function catalogPage(args) {
     validate(args,{...catalogFields,sources:{type:'array'}});
@@ -161,7 +166,7 @@ export function createKits({rootDir,productDirectory,readTarget,renderTarget,loo
       products,issues:catalog.issues,page,pages,total,
       nextStep:'按用户用途、数量和已核实的参数比较候选产品，说明选择及待核对条件。需要更多参数可按 productId 复核。用 workbench_compose_ecommerce 传 catalogId、outputId 和补选产品。'};
   }
-  function compose(args) {
+  async function compose(args) {
     validate(args,composeFields);
     if (!args.outputId) invalid('请提供工作台当前 outputId。','OUTPUT_TARGET_MISMATCH');
     renderTarget(args);
@@ -171,12 +176,22 @@ export function createKits({rootDir,productDirectory,readTarget,renderTarget,loo
     const effective=effectiveBrief({ecommerceBrief:brief},args.transient);
     const members=args.members===undefined ? [] : args.members;
     const source=combined(catalog,effective,members,sources);
-    const kit={request:saved,members,transient:args.transient};
+    // Measure at most one cover for each chosen SKU. Keep numbers only in the
+    // session, tied to the catalog digest checked again on preview and save.
+    const aspects={};
+    for (const member of source.members) {
+      const a=kitCover(source.assets,member.id);
+      const info=await kitPhotoInfo(a.bytes);
+      const ratio=info.isolated ? info.aspect : a.width/a.height;
+      aspects[a.id]=a.aspect=Number.isFinite(ratio) ? Math.max(.001,Math.min(1000,ratio)) : 1;
+    }
+    const kit={request:saved,members,transient:args.transient,aspects};
     const sourceId=keep('source',{kit,digest:source.digest});
     return {ok:true,...target,exportStatus:'read_only',sourceId,expiresInMinutes:15,
       brief:effective,members:source.members,category:'kit',title:source.title,issues:source.issues,facts:source.facts,
-      assets:source.assets.map(({id,name,width,height,productId})=>({id,name,width,height,productId})),
-      nextStep:'核对组合、数量和归属。用本次 sourceId 与 outputId 调用 workbench_design_ecommerce，默认沿用模板、出图范围与主图张数。可指定 newSku 另存新组合。'};
+      suggestedKitLayout:suggestKitLayout(source),
+      assets:source.assets.map(({id,name,width,height,productId,aspect})=>({id,name,width,height,productId,aspect})),
+      nextStep:'结合用途、主图主体宽高比 aspect、设备品类和各款数量自主选 A 场景组合或 B 主体特写，说明依据。参考 suggestedKitLayout。用 sourceId 和 outputId 调 workbench_design_ecommerce，传 kitLayout 为 scene 或 focus。省略 main 和 detail 可自动排列原图，主图满 5 张时第 5 张纯白。需要生成背景再传 sceneBackgrounds。可传 newSku 另存新组合。'};
   }
   return {catalogPage,compose,rescan};
 }

@@ -8,6 +8,8 @@ import { requireLocalBrowser } from '../core/browser.mjs';
 import { requireOutputRoot, saveWorkbenchConfig } from '../core/config.mjs';
 import { demoFiles } from '../core/release-check.mjs';
 import { startStudioServer } from '../core/studio/server.mjs';
+import { normalizeComposition } from '../workflows/ecommerce-detail/composition.mjs';
+import { conferencePhoto } from './fixture-conference.mjs';
 
 const { values } = parseArgs({ options: { 'out-root': { type: 'string' } } });
 const source = path.resolve(import.meta.dirname, '..');
@@ -86,6 +88,7 @@ try {
   await click('#externalMode');
   assert.ok(await el('[name=mcpShopMode][value=saved]').isChecked());
   await click('#mcpShopKit');
+  assert.match(await el('#mcpShopHint').innerText(), /用途.*外形.*数量.*场景组合.*主体特写.*白底图不加背景/);
   assert.ok(await el('#kitLocks').isHidden() && await el('#mcpShopDetails').isHidden());
   const requirements = '小型会议室使用，优先同系列。主图先展示整套设备，再分别介绍。';
   await el('#kitRequirements').fill(requirements);
@@ -154,6 +157,7 @@ try {
   assert.match(text, /workbench_status.*ecommerceBrief.*renderSelections.*workbench_catalog_ecommerce.*transient.*workbench_compose_ecommerce.*sourceId.*workbench_design_ecommerce.*designId.*workbench_qa_check.*workbench_run_ecommerce/s);
   assert.ok(text.includes((await config()).outputId));
   assert.match(text,/sceneBackgrounds.*workbench_attach_ecommerce_scenes/s);
+  assert.match(text,/aspect.*suggestedKitLayout.*kitLayout="scene".*kitLayout="focus".*原图.*第 5 张为纯白底/s);
   for (const value of [requirements, 'SP-D228', 'studio-demo', rootDir, outputRoot, 'data:image', 'apiKey']) assert.ok(!text.includes(value));
 
   await choose('#kitMode', 'fixed');
@@ -197,8 +201,100 @@ try {
   await status('idle');
   await enter();
   assert.ok(await el('[name=mcpShopMode][value=saved]').isChecked());
+  await click('#localMode');
+  await page.setViewportSize({ width: 1366, height: 960 });
+
+  // 本机老方案只在用户切换时改稿，测试保存回调，不写入真实产品。
+  const images = ['chair', 'host', 'speaker'].map(key => ({
+    name: key + '.png', relPath: 'images/' + key + '.png', location: 'images',
+    url: 'data:image/png;base64,' + conferencePhoto(key,{white:key==='host'}).toString('base64'),
+  }));
+  const original = {
+    type: 'free', title: '会议设备组合', subtitle: '测试用套装', background: '#273c51',
+    backgroundImage: 'images/pmw-scene-demo.jpg',
+    items: [
+      { image: images[0].relPath, role: '代表单元', caption: 'MC-A × 3', x: 25, y: 50, w: 32, h: 65, multiply: true },
+      { image: images[1].relPath, caption: 'R-A × 1', x: 75, y: 50, w: 40, h: 65 },
+    ],
+  };
+  const plan = {
+    version: 1, enabled: true, target: 'main', size: 800, category: 'kit',
+    main: [original, { ...structuredClone(original), type: 'grid' }], detail: [], specs: [],
+  };
+  const openEditor = async draft => page.evaluate(async ({ images, draft }) => {
+    await Promise.all([import('/shop-specs.js'), import('/shop.js')]);
+    const root = document.getElementById('shopDialog');
+    const sceneImages = [{ name: 'pmw-scene-demo.jpg', relPath: draft.main[0].backgroundImage,
+      url: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800"><rect width="800" height="800" fill="#526278"/></svg>') }];
+    root.showModal();
+    window.kitSession = window.ShopComposer.open({
+      root, data: { images, sceneImages, spec: { meta: { model: '测试套装' } } }, plan: draft,
+      template: { name: '测试版式' }, save: value => { window.savedKit = value; root.close(); }, close: () => root.close(),
+    });
+  }, { images, draft });
+  const layout = key => choose('#shopKitLayout', key);
+  await openEditor(plan);
+  assert.equal(await page.evaluate(() => window.kitSession.isDirty()), false);
+  assert.equal(await el('#shopKitLayout').inputValue(), '');
+  assert.ok(await el('#shopMultiply').isChecked());
+  await layout('scene');
+  await el('.sc-picture [data-kit-layout=scene]').waitFor();
+  await el('.sc-picture .kit-object[style*="--kit-mask"]').first().waitFor({timeout:5000});
+  assert.equal(await el('.sc-picture .kit-object').count(), 4);
+  assert.equal(await el('#shopKitQuantity').inputValue(), '3');
+  assert.equal(await el('#shopKitModel').inputValue(), 'MC-A');
+  assert.equal(await el('#shopMultiply,[data-shop-axis],[data-shop-inset]').count(), 0);
+  await choose('#shopKitKind', 'mic');
+  await layout('white');
+  assert.equal(await el('#shopTitle,#shopSubtitle,#shopBg,#shopBackdrop,#shopKitModel').count(), 0);
+  assert.equal(await el('.sc-picture [data-kit-layout=white]').innerText(), '');
+  assert.equal(await el('.sc-picture .shop-background,.sc-picture .pdp-logo-row').count(), 0);
+  if (values['out-root']) await el('#shopDialog').screenshot({ path: path.join(outputRoot, '套装白底.png') });
+  await layout('focus');
+  await el('.sc-picture [data-kit-layout=focus]').waitFor();
+  assert.equal(await el('#shopTitle').inputValue(), original.title);
+  assert.equal(await el('#shopBackdrop').inputValue(), original.backgroundImage);
+  if (values['out-root']) await el('#shopDialog').screenshot({ path: path.join(outputRoot, '套装版式.png') });
+  await layout('');
+  assert.ok(await el('#shopMultiply').isChecked());
+  await layout('white');
+  await click('[data-shop-view=detail]');
+  await choose('#shopDialog [data-category]', 'other');
+  assert.equal(await el('#shopDialog [data-category]').inputValue(), 'kit');
+  assert.match(await el('#shopDialog [data-notice]').innerText(), /原编排/);
+  await click('[data-shop-view=main]');
+  await click('[data-shop-item="1"]');
+  assert.equal(await el('#shopKitLayout').inputValue(), '');
+  await layout('scene');
+  await click('[data-shop-image="images/speaker.png"]');
+  assert.equal(await el('#shopKitModel').inputValue(), '');
+  assert.equal(await el('#shopKitKind').inputValue(), 'other');
+  assert.equal(await el('#shopKitQuantity').inputValue(), '1');
+  await el('#shopKitModel').fill('SP-A');
+  await choose('#shopKitKind', 'speaker');
+  await el('#shopKitQuantity').fill('2');
+  await el('#shopKitQuantity').blur();
+  await click('[data-shop-action=save]');
+  const [white, scene] = normalizeComposition(await page.evaluate(() => window.savedKit)).main;
+  assert.deepEqual([white.scene, white.kitLayout, white.title, white.subtitle, white.backgroundImage, white.background],
+    ['white', 'white', '', '', '', '#ffffff']);
+  assert.deepEqual(white.items.map(it => it.image), original.items.map(it => it.image));
+  assert.equal(white.items[0].kind, 'mic');
+  assert.equal(white.items[0].quantity, 3);
+  assert.ok(white.items[0].aspect < 1);
+  assert.equal(scene.items[0].caption, 'SP-A × 2');
+  assert.equal(scene.items[0].kind, 'speaker');
+  assert.equal(scene.items[0].role, '音箱');
+  assert.equal(scene.items[0].image, images[2].relPath);
+  assert.equal(scene.items[0].aspect, 1);
+  assert.equal(scene.items[0].quantity, 2);
+  assert.equal(scene.kitLayout, 'scene');
+  assert.equal(scene.backgroundImage, original.backgroundImage);
+  await openEditor({ ...plan, category: 'other' });
+  assert.equal(await el('#shopKitLayout').count(), 0);
+  await click('[data-shop-action=close]');
   assert.deepEqual(errors, []);
-  console.log('✓ 多产品搭配三种方式、数量和范围、草稿与版式隔离、显式共享、清除、回读和指令隐私通过。');
+  console.log('✓ 多产品搭配三种方式、数量和范围、草稿与版式隔离、显式共享、清除、回读、指令隐私、套装试排及白底保存通过。');
 } finally {
   await browser?.close();
   if (server) await new Promise(resolve => server.close(resolve));

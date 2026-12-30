@@ -1638,6 +1638,7 @@ async function openShop() {
     root.showModal();
     shopSession = window.ShopComposer.open({
       root, data, plan:data.spec.ecommerce || null, close,
+      imageFit:currentRenderCfg().imageFit,
       template:getWfTemplates('ecommerce-detail').find(t=>t.id===currentRenderCfg().template),
       upload:async files => {
         check();

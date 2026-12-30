@@ -6,6 +6,12 @@
 
 ---
 
+## v3.7.1 多产品搭配选版
+
+- 查 `workbench_compose_ecommerce` 的 `suggestedKitLayout`、各款 `quantity` 和首选原图的 `aspect`。结合实际用途、外形和数量自主选版并说明依据。预检时传 `kitLayout:"scene"`（A 场景组合）或 `"focus"`（B 主体特写）。省略或 `"auto"` 用本机推荐，独立于用户选择的模板、Logo 与生成场景的要求。仅换背景时不传版式。
+- 默认省略 `main`、`detail`，自动主图至少 5 张时第 5 张为纯白底。自定义套装 `grid` 或 `free` 可逐屏选版，纯白底传 `kitLayout:"white"`。不混用手动坐标、裁切或叠底。白底不加场景、文案或 Logo。大数量用代表图，核对原图本身是否已含多件和实际搭配数量。不要重绘、修改或上传原件。
+- `kit-cards.mjs` 选版和编排，`kit-display.mjs` 共用排版，`kit-photo.mjs` 仅在本机测量原图和制作临时遮罩。运行 `npm.cmd run test:kit` 和 `npm.cmd run test:design`。用 `node scripts/test-kit-layout.mjs --out-root "<隔离验收目录>"` 保留虚构产品的两版实图。可加 `--test-plate "<已目检的空背景>"`，禁止提交验收资料。
+
 ## v3.7.0 外部 AI 场景背景
 
 - 通过工作台 MCP 进行单品或套装自主设计时，按用户要求在预检中传 `sceneBackgrounds`（用途枚举或 `auto`）。`sceneMode` 默认为 `series`，主详复用，`shared` 全套一张。仅换已有组图的背景传 `keepLayout:true`，省略数量、范围、卡片、参数。常规出图不重复生图。查看已接入的版本和工具列表。

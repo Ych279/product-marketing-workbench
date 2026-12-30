@@ -17,7 +17,10 @@ const source = {
   ],
 };
 const unchanged = structuredClone(source);
-assert.deepEqual(Object.keys(designFields).sort(),['count','detail','factIds','main','size','target']);
+assert.deepEqual(Object.keys(designFields).sort(),['count','detail','factIds','kitLayout','main','size','target']);
+assert.deepEqual(designFields.kitLayout.enum,['auto','scene','focus']);
+assert.throws(()=>buildDesignPlan(source,{kitLayout:'focus'}),{code:'INVALID_DESIGN'});
+assert.throws(()=>buildDesignPlan(source,{main:[{type:'grid',kitLayout:'scene',items:[{asset:'I1'}]}]}),{code:'INVALID_DESIGN'});
 const auto = buildDesignPlan(source);
 assert.equal(auto.target,'both');
 assert.equal(auto.main.length,6);

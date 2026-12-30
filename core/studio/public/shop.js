@@ -1,4 +1,5 @@
 import { renderShopCard, shopCss } from '/shop-card.js';
+import { measureKitPhoto } from './kit-silhouette.mjs';
 import { posterForProduct, sceneLimit, scenes } from './poster.mjs';
 import { variantCss, variantMarkup, variantsFor } from './variants.mjs';
 
@@ -10,6 +11,14 @@ const sections = {
   io_diagram: '接口图解', acoustic_metrics: '声学数据', notes_and_box: '清单与注意事项',
 };
 const modes = { raw: '整张成图', grid: '分格拼图', free: '自由同框', poster:'套版画面' };
+const kitLayouts = { scene: 'A · 场景组合', focus: 'B · 主体特写', white: '纯白底' };
+const kitKinds = { other: '其他', mic: '话筒', speaker: '音箱', amp: '功放', display: '显示屏' };
+const kitCaption = caption => /^(.+?)\s*×\s*([1-9]\d?)$/.exec(caption?.trim() || '');
+const kitModel = item => kitCaption(item.caption)?.[1] ?? item.caption ?? '';
+// 白底只在预览和保存时去掉文案和背景，来回试排仍能恢复编辑中的内容。
+const outputCard = card => card.kitLayout === 'white'
+  ? { ...card, title: '', subtitle: '', background: '#ffffff', backgroundImage: '', scene: 'white' }
+  : card;
 const roles = ['待确认', '主商品', '套装成员', '内置部件', '随箱配件', '选配', '场景道具'];
 const limits = { main: 20, detail: 40, grid: 4, free: 16 };
 const option = (value, label, selected) =>
@@ -29,7 +38,7 @@ const specCard = { type: 'spec', title: '产品技术参数' };
 const clone = x => structuredClone(x);
 const mounted = new WeakMap();
 
-function open({ root, data, plan: saved, save, close, upload, template }) {
+function open({ root, data, plan: saved, save, close, upload, template, imageFit='auto' }) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
   const { signal } = controller;
@@ -87,7 +96,8 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
   const rows = () => plan[view];
   const current = () => rows()?.[positions[view]] || (view === 'detail' ? specCard : null);
   const main = () => view === 'main';
-  const cardName = card => card.type === 'poster' ? scenes[card.scene] : card.type === 'section' ? sectionName(moduleAt(card)) :
+  const cardName = card => card.kitLayout === 'white' ? '套装白底图' :
+    card.type === 'poster' ? scenes[card.scene] : card.type === 'section' ? sectionName(moduleAt(card)) :
     card.title || imageFor(card.items?.[0]?.image)?.name || modes[card.type] || '待选素材';
   const count = () => main() ? rows().length : rows().length + 1;
   const canUpload = !data.isDemo && typeof upload === 'function';
@@ -150,7 +160,32 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
     controller.abort();
     close();
   }
+  // Measure only already displayed product images. Keep masks in this dialog
+  // and refresh the artwork without touching form focus or the saved plan.
+  const photos = new Map();
+  const kitPhotos = { get:file=>photos.get(src(file)) || {isolated:false} };
+  let painting = false;
+  root.addEventListener('load', ({target:img})=>{
+    if (imageFit!=='auto' || !img.matches?.('.sc-picture .kit-original,.sc-overview .kit-original')) return;
+    const url=img.getAttribute('src');
+    if (!url || photos.has(url) || !images.some(i=>i.url===url && /\.(png|jpe?g|webp)$/i.test(i.name) && !(i.size>10*1024*1024))) return;
+    const photo=measureKitPhoto(img,img.naturalWidth,img.naturalHeight,(width,height)=>
+      Object.assign(document.createElement('canvas'),{width,height}));
+    photos.set(url,photo);
+    if (painting) return;
+    painting = true;
+    requestAnimationFrame(()=>{
+      painting = false;
+      if (signal.aborted) return;
+      if (view==='all') return overview();
+      if (!current()?.kitLayout) return;
+      const picture=$('.sc-picture');
+      if (picture) picture.innerHTML=cardHTML(current(),main());
+      updateThumbnail();
+    });
+  }, {capture:true,signal});
   function cardHTML(card, square) {
+    card = outputCard(card);
     if (card.type === 'section') {
       const sec = moduleAt(card);
       return `<div class="sc-section"><small>${text(sections[sec?.type])}</small><strong>${text(sectionName(sec))}</strong>
@@ -163,13 +198,13 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
     if (card.items.some(it => !src(it.image)) || (card.backgroundImage && !src(card.backgroundImage))) {
       return '<div class="sc-empty">图片缺失，请重新选图</div>';
     }
-    return renderShopCard(card, { src, square, style, variants, brand:base.meta?.brand });
+    return renderShopCard(card, { src, square, style, variants, kitPhotos, brand:base.meta?.brand });
   }
   function line(card, i, selected) {
     const pinned = card.type === 'spec';
     const name = cardName(card);
     const tag = pinned ? '固定在末尾' : card.type === 'section' ? '模板模块' :
-      modes[card.type] + (card.items.length > 1 ? ` · ${card.items.length} 张` : '');
+      (kitLayouts[card.kitLayout] || modes[card.type]) + (card.items.length > 1 ? ` · ${card.items.length} 张` : '');
     const thumb = pinned ? '<span class="sc-spec-icon" aria-hidden="true"></span>' :
       card.type === 'section' ? '<span class="sc-block-icon" aria-hidden="true"></span>' : cardHTML(card, main());
     return `<button type="button" class="sc-line" data-shop-item="${i}" aria-pressed="${selected}" draggable="${!pinned}">
@@ -183,7 +218,9 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
     const full = rows().length >= limits[view], pinned = !cards[i] || cards[i].type === 'spec';
     const destination = main() ? 'detail' : 'main';
     const top = $('.sc-list')?.scrollTop || 0;
-    rail.innerHTML = `${action('apply-set','套用 6 张主图 + 配套详情',!images.length || plan.category==='kit','sc-apply-set')}
+    rail.innerHTML = `${plan.category === 'kit'
+      ? '<div class="sc-hint">选中「分格拼图」或「自由同框」，即可在右侧切换套装版式。</div>'
+      : action('apply-set','套用 6 张主图 + 配套详情',!images.length,'sc-apply-set')}
       <div class="sc-heading"><b>${main() ? '轮播顺序' : '详情顺序'}</b><span>${cards.length} ${main() ? '张' : '屏'}</span></div>
       <div class="sc-list">${cards.map((card, n) => line(card, n, n === i)).join('')}</div>
       ${pinned ? '' : `<div class="sc-ops">${action('up', '上移', i < 1)}${action('down', '下移', i + 1 >= rows().length)}
@@ -209,11 +246,14 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
   }
   function canvas() {
     const card = current();
+    const hint = card?.kitLayout
+      ? '试排显示产品原图，边缘贴合和实际尺寸以保存后的预览为准。'
+      : (card?.type === 'free' ? '拖动物件调整位置。' : '') + '模板、标识和实际尺寸以保存后预览为准。';
     preview.innerHTML = card ? `<div class="sc-heading"><b>${main() ? '轮播预览' : '单屏预览'}</b>
       <span>${main() ? '1 ∶ 1　' : ''}${pad(positions[view])} / ${pad(count() - 1)}</span></div>
       <div class="sc-picture">${cardHTML(card, main())}</div>
       <div class="sc-cycle">${action('prev', '上一张', !positions[view])}<span>${text(cardName(card))}</span>${action('next', '下一张', positions[view] + 1 === count())}</div>
-      <div class="sc-hint">${card.type === 'free' ? '拖动物件调整位置。' : ''}模板、标识和实际尺寸以保存后预览为准。</div>` :
+      <div class="sc-hint">${hint}</div>` :
       '<div class="sc-empty"><b>还没有轮播主图</b>从产品图库选一张图作为第一张主图。</div>';
     $('.sc-picture [data-layer="' + slot + '"]')?.classList.add('is-selected');
   }
@@ -285,14 +325,41 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
         ${backgroundOptions(card)}</select></label>
       <p class="sc-hint">建议用透明主体图。场景、技术可加 1 张辅助图，细节组合可加 6 张。展示图片不代表随箱提供。</p>`}`;
   }
+  function kitControls(card) {
+    const hints = {
+      scene: '整套设备同框展示，型号和数量排在下方。',
+      focus: '突出主体，其他设备作为搭配展示。',
+      white: '仅展示产品原图。保存时清空本张文案和背景，成图不叠加标识或图注。',
+    };
+    return `<div class="sc-kit">
+      <label class="sc-field">套装版式<select id="shopKitLayout">
+        ${option('', '原编排', !card.kitLayout)}
+        ${Object.entries(kitLayouts).map(([key, name]) => option(key, name, card.kitLayout === key)).join('')}
+      </select></label>
+      <p>${hints[card.kitLayout] || '可试排场景组合、主体特写或纯白底，仅调整当前画面。'}</p>
+    </div>`;
+  }
+  function kitItemControls(item, white) {
+    return `<div class="sc-kit-item">
+      <label class="sc-field">设备类型<select id="shopKitKind">
+        ${Object.entries(kitKinds).map(([k, name]) => option(k, name, k === item.kind)).join('')}
+      </select></label>
+      <label class="sc-field">搭配数量<input type="number" id="shopKitQuantity" min="1" max="99" required value="${text(item.quantity || 1)}"></label>
+    </div>
+    ${white ? '' : `<label class="sc-field">型号（图注自动带上数量）
+      <input type="text" maxlength="91" id="shopKitModel" value="${text(kitModel(item))}">
+    </label>`}`;
+  }
   function controls(card) {
     if (card.type==='poster') return posterControls(card);
-    const item = card.items[slot], free = card.type === 'free';
+    const item = card.items[slot], free = card.type === 'free' && !card.kitLayout;
     const axis = (key, name, min, max, unit) =>
       `<label><span>${name}</span><input type="range" min="${min}" max="${max}" data-shop-axis="${key}" value="${Number(item[key])}">
         <output>${Number(item[key])}${unit}</output></label>`;
     if (!item) return '';
-    return `<label class="sc-field">${free ? '当前图层' : '当前图位'}
+    const white = card.kitLayout === 'white';
+    const fields = `${plan.category === 'kit' ? kitControls(card) : ''}
+      <label class="sc-field">${free ? '当前图层' : '当前图位'}
         <select id="shopSlot">${card.items.map((it, i) => option(i, pad(i) + ' · ' + (imageFor(it.image)?.name || '需要换图'), i === slot)).join('')}</select>
       </label>
       <div class="sc-ops">
@@ -300,9 +367,11 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
         ${action('front', free ? '置顶' : '前移', free ? slot === card.items.length - 1 : !slot)}
         ${action('drop', '移除', card.items.length === 1)}
       </div>
-      ${item.caption !== undefined ? `<label class="sc-field">图注（型号与搭配数量）
+      ${card.kitLayout ? kitItemControls(item, white) : item.caption !== undefined ? `<label class="sc-field">图注（型号与搭配数量）
         <input type="text" maxlength="96" id="shopCaption" value="${text(item.caption)}">
-      </label>` : ''}
+      </label>` : ''}`;
+    if (white) return fields;
+    return `${fields}
       ${free ? `<label class="sc-field">物件用途
         <select id="shopRole">${[...new Set([item.role, ...roles])].filter(Boolean).map(r => option(r, r, item.role === r)).join('')}</select>
       </label>
@@ -323,7 +392,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
         <label><span>距左</span><input type="range" aria-label="文字左边距" data-shop-inset="copyLeft" min="0" max="85" step=".5" value="${card.copyLeft ?? 5.5}"><output>${card.copyLeft ?? 5.5}%</output></label>
         <label><span>距顶</span><input type="range" aria-label="文字上边距" data-shop-inset="copyTop" min="0" max="85" step=".5" value="${card.copyTop ?? 5}"><output>${card.copyTop ?? 5}%</output></label>
       </div>` : ''}
-      <label class="sc-field">背景图<select id="shopBackdrop">${option('', '使用纯色', !card.backgroundImage)}${backgroundOptions(card)}</select></label>`;
+      <label class="sc-field">背景图<select id="shopBackdrop">${option('', card.kitLayout ? '使用版式底色' : '使用纯色', !card.backgroundImage)}${backgroundOptions(card)}</select></label>`;
   }
   function edit() {
     const card = current();
@@ -384,7 +453,14 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
     if (current()?.type === 'spec') {
       editor.replaceChildren();
       preview.replaceChildren();
-      window.ShopSpecs.mount({ editor, preview, plan, onChange: changed });
+      let category = plan.category;
+      window.ShopSpecs.mount({ editor, preview, plan, onChange() {
+        if (category !== plan.category) {
+          category = plan.category;
+          order();
+        }
+        changed();
+      } });
     } else {
       canvas();
       edit();
@@ -421,6 +497,22 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
   function nextImage(items) {
     return unused(items)[0]?.relPath || images[0]?.relPath;
   }
+  // 老方案只有“型号 × 数量”。优先复用同一素材的主体比例，缺失时取本机原图比例。
+  function prepareKitItem(item) {
+    item.quantity ??= Number(kitCaption(item.caption)?.[2] || 1);
+    if (item.kind && item.aspect) return;
+    const same = [...plan.main, ...plan.detail].flatMap(card => card.items || [])
+      .find(it => it !== item && it.aspect && filename(it.image) === filename(item.image));
+    item.kind ??= same?.kind || Object.keys(kitKinds).find(key => kitKinds[key] === item.role) || 'other';
+    item.aspect ??= same?.aspect;
+    if (item.aspect) return;
+    const img = [...root.querySelectorAll('img')].find(img => img.getAttribute('src') === src(item.image) && img.naturalHeight);
+    if (img) item.aspect = Math.min(1000, Math.max(.001, img.naturalWidth / img.naturalHeight));
+  }
+  function setKitQuantity(item, model, quantity) {
+    item.quantity = quantity;
+    item.caption = model.trim() ? model.trim() + ' × ' + quantity : '';
+  }
   function mode(card, type) {
     if (type === card.type || !images.length) return;
     const discards = type==='poster' || card.type==='poster' || card.items.length > (limits[type] || 1) ||
@@ -444,6 +536,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
       }
       delete card.scene; delete card.tags;
       card.type = type;
+      if (card.kitLayout) card.items.forEach(prepareKitItem);
     }
     slot = 0;
     changed();
@@ -452,6 +545,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
   function changeLayer(fn) {
     const card = current();
     fn(card);
+    if (card.kitLayout) card.items.forEach(prepareKitItem);
     changed();
     canvas();
     edit();
@@ -524,6 +618,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
       }
     }
     const { tableRows, tableError, variants:editorVariants, ...payload } = plan;
+    for (const key of ['main', 'detail']) payload[key] = payload[key].map(outputCard);
     running('正在保存方案…', async () => {
       await save(clone(payload));
       dirty = false;
@@ -552,6 +647,10 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
         else if (filename(c.items[slot].image) !== d.shopImage) {
           c.items[slot].image = d.shopImage;
           delete c.items[slot].crop;
+          delete c.items[slot].aspect;
+          delete c.items[slot].quantity;
+          delete c.items[slot].kind;
+          if (plan.category === 'kit' && !roles.includes(c.items[slot].role)) c.items[slot].role = '套装成员';
           if (c.items[slot].caption !== undefined) c.items[slot].caption = '';
         }
       });
@@ -617,7 +716,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
       });
       case 'front': return changeLayer(c => {
         const [it] = c.items.splice(slot, 1);
-        slot = c.type === 'free' ? c.items.length : slot - 1;
+        slot = c.type === 'free' && !c.kitLayout ? c.items.length : slot - 1;
         c.items.splice(slot, 0, it);
       });
     }
@@ -633,6 +732,27 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
       }
       case 'shopEnabled': plan.enabled = el.checked; return changed();
       case 'shopTarget': plan.target = el.value; return changed();
+      case 'shopKitLayout': return changeLayer(c => {
+        delete c.scene;
+        if (el.value) c.kitLayout = el.value;
+        else delete c.kitLayout;
+      });
+      case 'shopKitKind': return changeLayer(c => {
+        const item = c.items[slot];
+        item.kind = el.value;
+        if (!roles.includes(item.role) || item.role === '套装成员') item.role = kitKinds[item.kind];
+      });
+      case 'shopKitQuantity': {
+        const item = current().items[slot];
+        if (!el.checkValidity()) {
+          el.value = item.quantity || 1;
+          return msg('每款设备的搭配数量应为 1 至 99 的整数。', true);
+        }
+        setKitQuantity(item, kitModel(item), el.valueAsNumber);
+        changed();
+        canvas();
+        return updateThumbnail();
+      }
       case 'shopScene': {
         const scene=el.value, card=current();
         const discard=card.items.length>sceneLimit[scene] || scene==='white' && (card.title || card.subtitle || card.tags.length || card.backgroundImage);
@@ -680,8 +800,13 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
       current().tags = el.value.split('\n').map(t=>t.trim()).filter(Boolean);
       changed(); canvas(); return updateThumbnail();
     }
-    if (el.id === 'shopCaption') {
-      current().items[slot].caption = el.value;
+    if (el.id === 'shopCaption' || el.id === 'shopKitModel') {
+      const item = current().items[slot];
+      if (el.id === 'shopKitModel') setKitQuantity(item, el.value, item.quantity || 1);
+      else {
+        item.caption = el.value;
+        delete item.quantity;
+      }
       changed();
       canvas();
       return updateThumbnail();
@@ -698,7 +823,7 @@ function open({ root, data, plan: saved, save, close, upload, template }) {
   // Keep the selected layer under the pointer even when it passes another layer.
   on('pointerdown', e => {
     const target = e.target.closest('.sc-picture .shop-layer');
-    if (!target || e.button !== 0 || drag || busy) return;
+    if (!target || e.button !== 0 || drag || busy || current()?.kitLayout) return;
     slot = Number(target.dataset.layer);
     const item = current().items[slot];
     const rect = target.closest('.shop-card').getBoundingClientRect();

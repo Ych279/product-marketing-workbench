@@ -151,6 +151,13 @@ try {
   assert.equal((await call('workbench_view_ecommerce_assets',{sourceId,assetIds:['I1','I4']})).parts.length,2);
   await call(design,{sourceId,outputId,count:4},'KIT_BRIEF_CONFLICT');
   const draft=await call(design,{sourceId,outputId});
+  assert.equal(combo.suggestedKitLayout.layout,'focus');
+  assert.ok(combo.assets.some(a=>a.aspect>0));
+  assert.equal(draft.preview.main[0].kitLayout,combo.suggestedKitLayout.layout);
+  assert.equal(draft.preview.main[4].kitLayout,'white');
+  const alternate=await call(design,{sourceId,outputId,kitLayout:'scene'});
+  assert.equal(alternate.preview.detail[0].kitLayout,'scene');
+  await call(design,{sourceId,outputId,kitLayout:'invalid'},true);
   const {sku}=draft.product;
   assert.equal(draft.mainCount,6);
   assert.equal(draft.preview.main[0].items[0].caption,'SP-1 × 2');
@@ -202,7 +209,9 @@ try {
   g.fillStyle='#625433';g.fillRect(0,0,640,640);
   fs.writeFileSync(path.join(withScene.inbox,withScene.scenePlan.jobs[0].filename),scene.toBuffer('image/png'));
   const checked=await call('workbench_attach_ecommerce_scenes',{sceneId:withScene.sceneId,outputId});
-  assert.equal(checked.sceneUsage.main,6);
+  assert.equal(checked.sceneUsage.main,5);
+  assert.equal(checked.sceneUsage.white,1);
+  assert.deepEqual(withScene.scenePlan.skipped,[{part:'main',number:5,reason:'白底图'}]);
   const savedScene=await call(design,{designId:checked.designId,outputId,save:true});
   const reviewed=await call('workbench_qa_check',savedScene.product);
   assert.equal(reviewed.ecommerce.ok,true);

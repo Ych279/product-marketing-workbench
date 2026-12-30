@@ -166,6 +166,10 @@
 #shopDialog .sc-apply-set {color:#97410b;font-weight:650;background:#fff3e6;border-color:#f4c8a9}
 #shopDialog .sc-modes {flex-wrap:wrap}
 #shopDialog .sc-modes button {flex-basis:42%}
+#shopDialog .sc-kit { display: grid; gap: 6px; padding: 10px; border-radius: 8px; background: var(--sc-light); }
+#shopDialog .sc-kit label { font-weight: 600; color: var(--sc-blue); }
+#shopDialog .sc-kit p { margin: 0; color: var(--sc-muted); font-size: 12px; line-height: 1.6; }
+#shopDialog .sc-kit-item { display: grid; grid-template-columns: minmax(0,1fr) 90px; gap: 8px; }
 #shopDialog .sc-whole .variant-paper {width:100%}
 #shopDialog .sc-label { color: var(--sc-muted); font-size: 12px; margin-top: 2px; }
 #shopDialog .sc-picture { width: min(100%, 60vh); margin: 0 auto; box-shadow: 0 3px 12px #14233c12; }

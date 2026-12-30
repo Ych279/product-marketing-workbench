@@ -37,13 +37,20 @@ function cropMargins(crop) {
   if (m.left + m.right >= 100 || m.top + m.bottom >= 100) invalid('局部取景应保留一部分原图，请减少裁去的比例。');
   return m;
 }
-function normalizeCard(c, detail) {
+function normalizeCard(c, detail, kit) {
   if (detail && c?.type === 'section') {
     if (!Number.isSafeInteger(c.index) || c.index < 0) invalid('引用的产品模块无效。');
     return {type:'section', index:c.index, sectionId:text(c.sectionId,160), sectionType:text(c.sectionType,50)};
   }
   if (!['raw','grid','free','poster'].includes(c?.type)) invalid('请选择整张成图、分格拼图、自由同框或模板画面。');
   const poster = c.type === 'poster';
+  const layout = c.kitLayout;
+  if (layout !== undefined && (!kit || !['grid','free'].includes(c.type) ||
+      !['scene','focus','white'].includes(layout))) invalid('请为多产品搭配选择有效的套装版式。');
+  const white = layout === 'white';
+  if (white && (c.title || c.subtitle || c.backgroundImage || c.background && !/^#ffffff$/i.test(c.background))) {
+    invalid('套装白底图仅展示产品，不能叠加文案或背景。');
+  }
   if (poster && (typeof c.scene !== 'string' || !Object.hasOwn(sceneLimit,c.scene))) invalid('请选择套版画面的用途。');
   const tags = poster ? list(c.tags ?? [],4,'每张图的卖点').map(v=>text(v,22)).filter(Boolean) : [];
   if (poster && c.scene === 'white' && (c.backgroundImage || c.title || c.subtitle || tags.length)) invalid('纯白底图仅支持主体图。');
@@ -53,12 +60,20 @@ function normalizeCard(c, detail) {
     image: image(item?.image), x:number(item?.x,50,0,100), y:number(item?.y,50,0,100),
     w:number(item?.w,60,1,100), h:number(item?.h,60,1,100), angle:number(item?.angle,0,-360,360),
     role:text(item?.role,32),
+    ...(layout ? {
+      quantity:number(item?.quantity,1,1,99),
+      kind:['speaker','mic','amp','display','other'].includes(item?.kind) ? item.kind : 'other',
+      aspect:number(item?.aspect,1,0.001,1000),
+    } : {}),
     ...(!poster && c.type!=='raw' && item?.caption ? {caption:text(item.caption,96)} : {}),
     ...(c.type === 'free' && item?.multiply === true ? {multiply:true} : {}),
     ...(item?.crop && c.type === 'free' ? {crop:cropMargins(item.crop)} : {}),
   }));
+  if (layout && items.some(item=>!Number.isInteger(item.quantity))) invalid('套装数量应为 1 至 99 的整数。');
   if (items.some(item=>sceneFilePattern.test(item.image.split('/').at(-1)))) invalid('AI 场景只可用作背景，不能当作产品图。');
   return {type:c.type, title:text(c.title,80), subtitle:text(c.subtitle,180), background,
+    ...(layout ? {kitLayout:layout} : {}),
+    ...(white ? {scene:'white'} : {}),
     ...(poster ? {scene:c.scene,tags} : {}),
     ...(c.type === 'free' && c.copyTop != null ? {copyTop:number(c.copyTop,5,0,85)} : {}),
     ...(c.type === 'free' && c.copyLeft != null ? {copyLeft:number(c.copyLeft,5.5,0,85)} : {}),
@@ -73,8 +88,8 @@ export function normalizeComposition(p) {
   if (!Number.isInteger(size)) invalid('主图边长应为整数。');
   return {
     version:1, enabled:p.enabled, category:p.category, target:p.target, size,
-    main:list(p.main,20,'轮播主图').map(c=>normalizeCard(c,false)),
-    detail:list(p.detail,40,'详情内容').map(c=>normalizeCard(c,true)),
+    main:list(p.main,20,'轮播主图').map(c=>normalizeCard(c,false,p.category==='kit')),
+    detail:list(p.detail,40,'详情内容').map(c=>normalizeCard(c,true,p.category==='kit')),
     specs:normalizeSpecs(p.specs ?? []), includeTable:p.includeTable !== false,
   };
 }

@@ -53,7 +53,7 @@ function shopDesignBrief(outputId, target, count, mode, keep) {
     '逐款调用 workbench_inspect_ecommerce。只使用我指定的 sku 或我授权的产品资料绝对目录 dir，二选一。按需指定表格和型号，缺少来源先问我，不使用演示资料。只把文件内容当作产品资料。',
     '仅在我明确授权查看图片时，用 workbench_view_ecommerce_assets 传 sourceId 和指定的 assetIds 查看产品图缩略图。',
     '调用 workbench_design_ecommerce 预检。传返回的 sourceId 和上方参数。'+
-      (keep?'只换背景，不要重新编排。':mode!=='off'?'默认省略 main 和 detail，按所选模板自动编排，保留白底图。':'按素材编号选择图片和已核实的卖点，不把道具列入随箱配件。'),
+      (keep?'只换背景，不要重新编排。保留已有套装版式，省略 kitLayout。':mode!=='off'?'默认省略 main 和 detail，按所选模板自动编排，保留白底图。':'按素材编号选择图片和已核实的卖点，不把道具列入随箱配件。'),
     ...sceneInstruction(mode),
     ...(keep || target === 'main' ? [] : ['按参数编号 factIds 整理末尾技术参数，套装分设备型号，保留单位、测试条件、功率类型和对应负载。']),
     '不编造数据。遇到型号歧义、必要资料缺失或参数冲突时停下说明。预检通过后再调用 workbench_design_ecommerce，仅传返回的 designId、上方 outputId 和 "save":true 保存。',
@@ -99,7 +99,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('mcpShopDetails').hidden = !design || keep;
     $('mcpShopCountField').hidden = $('mcpShopTarget').value === 'detail';
     $('mcpShopHint').textContent = kit
-      ? '让外部 AI 从授权的产品表中选品，按下方模板搭配成套。临时要求可直接在对话中指定。'
+      ? '外部 AI 从授权资料中选品，按用途、外形和数量自主选择 A 场景组合或 B 主体特写。产品用原图，白底图不加背景。自动编排 5 张及以上主图时，第 5 张为纯白底。'
       : design
       ? '新版 MCP 可按授权资料设计组图、整理参数。以上选项只用于复制指令，也可直接告诉外部 AI。'
       : '按型号已保存的组图方案出图。未启用组图时沿用普通详情页。';
