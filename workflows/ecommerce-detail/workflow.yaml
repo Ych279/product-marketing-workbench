@@ -51,6 +51,15 @@ presets:
     format: both
     quality: 92
     maxSliceHeight: 1500
+  pdd-mobile:
+    label: "拼多多 移动端详情页 (750px JPG 切片)"
+    template: ecom-conversion
+    theme: dark-gold
+    width: 750
+    scale: 1
+    format: jpg
+    quality: 92
+    maxSliceHeight: 1400
   jd-pc-png:
     label: "京东 PC 宽屏详情页 (990px 2x 无损 PNG 切片)"
     template: ecom-warm-story

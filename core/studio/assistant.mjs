@@ -9,6 +9,7 @@ import { hasIndex } from '../../workflows/kb-manager/product-index.mjs';
 
 const platforms = ['xiaohongshu', 'zhihu', 'sohu'];
 const scopes = { pdp: '详情彩页', ecom: '电商详情页', table: '智能选表', kb: '知识库', daily: '创作与发布',
+  listing:'AI 智能商品上架中心',
   xiaohongshu: '小红书', zhihu: '知乎', sohu: '搜狐号', settings: '内置 AI', mcp: '外部 AI 接入', workflows: '工作流' };
 const kinds = { template: ['pdp', 'ecom'], columns: ['table'], search: ['kb'],
   keywords: ['daily', ...platforms], style: ['daily', ...platforms], direction: ['daily', ...platforms] };
@@ -36,7 +37,7 @@ function normal(text) {
 // Filter the entire part before clipping its excerpt. Keep ordinary style rules
 // such as "不提价格" without allowing a price or customer record after them.
 export function privateText(text, config, instruction = false) {
-  if (['text', 'vision'].some(type => {
+  if (['text', 'vision','image'].some(type => {
     const key = config.ai?.[type]?.apiKey?.trim();
     return key?.length >= 6 && text.includes(key);
   })) return true;

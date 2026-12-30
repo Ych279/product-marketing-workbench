@@ -12,6 +12,12 @@
       "apiKey": "",
       "model": ""
     },
+    "image": {
+      "provider": "openai-compatible",
+      "baseUrl": "",
+      "apiKey": "",
+      "model": ""
+    },
     "vision": {
       "provider": "gemini",
       "baseUrl": "",

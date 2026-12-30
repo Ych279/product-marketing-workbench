@@ -6,6 +6,11 @@
 
 ---
 
+## v3.8.0 在线更新
+
+- `core/update-source.mjs` 校验 GitHub 正式版、资产元数据和重定向。桌面网络诊断须同时探测实际桌面包下载地址，成功后才可记住连接。保持桌面版与兼容 ZIP 的大小及摘要检查分离。
+- `core/update-transfer.mjs` 对至少 8 MiB 的更新包先取首段，确认分段支持后最多三路下载。逐段复核范围、长度与总大小，遇到短暂中断最多重试两次。停滞 45 秒中断。仅在同一更新器内存中按正式地址、长度和摘要保留失败任务的进度 15 分钟，不落盘缓存签名链接，不绕过 TLS 和完整 SHA-256 检查。运行 `node scripts/test-update-transfer.mjs` 及完整回归。旧客户端首次更新受旧下载器限制。
+
 ## v3.7.2 套装摆放与外部 AI 产品图处理
 
 - 套装主图和详情图不加底栏、名称清单、型号或数量文案。型号与数量留在编辑清单，技术参数按设备分组。智能处理只在排版时取景和使用临时遮罩。多件或多视角合照只摆一次。白底图保留完整视角，无场景、文字或 Logo。
@@ -18,6 +23,18 @@
 - 查 `workbench_compose_ecommerce` 的 `suggestedKitLayout`、各款 `quantity` 和首选原图的 `aspect`。结合实际用途、外形和数量自主选版并说明依据。预检时传 `kitLayout:"scene"`（A 场景组合）或 `"focus"`（B 主体特写）。省略或 `"auto"` 用本机推荐，独立于用户选择的模板、Logo 与生成场景的要求。仅换背景时不传版式。
 - 默认省略 `main`、`detail`，自动主图至少 5 张时第 5 张为纯白底。自定义套装 `grid` 或 `free` 可逐屏选版，纯白底传 `kitLayout:"white"`。不混用手动坐标、裁切或叠底。白底不加场景、文案或 Logo。大数量用代表图，核对原图本身是否已含多件和实际搭配数量。不要重绘、修改或上传原件。
 - `kit-cards.mjs` 选版和编排，`kit-display.mjs` 共用排版，`kit-photo.mjs` 仅在本机测量原图和制作临时遮罩。运行 `npm.cmd run test:kit` 和 `npm.cmd run test:design`。用 `node scripts/test-kit-layout.mjs --out-root "<隔离验收目录>"` 保留虚构产品的两版实图。可加 `--test-plate "<已目检的空背景>"`，禁止提交验收资料。
+
+## AI 商品视觉策划
+
+- 「电商详情页」和「AI 智能商品上架中心」共用逐屏策划。内置与外部 AI 共享 `core/visual-plan.mjs` 的素材、设备、参数编号、画面契约和校验，`workflows/ecommerce-detail/visual-render.mjs` 只接收经过检查的本机渲染提示。普通方案沿用原出图工作流。禁止用 AI 图替换商品，白底不带背景、文字、标志、投影或数量栏，技术参数从资料生成。
+- `core/visual-scenes.mjs` 管理场景词表、张数和单次授权。内置生图用独立的 `ai.image`，在文字策划后展示实际描述并单次确认。外部 AI 只用自己的生图工具，收到 `awaiting_scenes` 时按 `scenePlan.jobs` 逐屏生成空环境，核对后通过 `workbench_prepare_listing` 传原编号及 `attachScenes:true`。生图禁止传原图、品牌、资料和路径。不要将未生成的场景替换成预置底图。
+- 单屏重做由工作台指定草稿版本、原始位置及可用张数。模型只回传一屏，不得返回修改后的商品字段。新草稿保留父稿的顺序、锁定、交易资料和未改图片字节。禁止修改原稿、真实商品资料或默认设置。运行 `npm.cmd run test:listing`，可用 `node scripts/test-visual.mjs --out-root "<隔离目录>"` 目检虚构样品，另可传 `--hero-plate` 和 `--detail-plate` 指定两张已检查的空背景。禁止提交验收输出。
+
+## AI 智能商品上架中心
+
+- 京东与拼多多采用本机草稿、授权填表、用户本人在官方后台确认发布。外部 AI 接入步骤见 `skills/audio-detail-page/SKILL.md`。内置 AI 只在预览后单次发送产品文字与图片编号。禁止模型代填价格、库存、运费、售后或自行提交。外部 MCP 没有商家窗口和发布工具。
+- `core/listings.mjs` 负责默认目录、SQLite 草稿和图片核验，`core/listing-media.mjs` 复用电商组图和出图工作流。`core/studio/listing*.mjs` 负责内置模型、草稿操作和隔离浏览器辅助。新应用读取旧工作空间时补充 `pdd-mobile` 预设。草稿与手动登记不能视为发布成功。
+- 运行 `npm.cmd run test:listing`。只能用虚构产品、本地商家表单与模拟模型。用 `node scripts/test-listing-ui.mjs --out-root "<指定验收目录>"` 留存截图。未经明确授权不得测试线上店铺或上传真实商品。
 
 ## v3.7.0 外部 AI 场景背景
 

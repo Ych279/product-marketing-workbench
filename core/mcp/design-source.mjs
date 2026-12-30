@@ -88,7 +88,7 @@ export function assetBytes(source,asset) {
   return bytes;
 }
 
-export function scanSource(rootDir,dir,args) {
+export function scanSource(rootDir,dir,args,{boundOnly=false}={}) {
   checkDirectory(rootDir,dir);
   const specFile=productFile(dir,'spec.yaml');
   const existing=fs.existsSync(specFile);
@@ -107,7 +107,9 @@ export function scanSource(rootDir,dir,args) {
     const ref=path.relative(dir,resolveSectionTablePath(dir,s).fullPath).replaceAll('\\','/');
     if(!tables.includes(ref)) invalid('请检查当前型号绑定的规格表，不能读取隐藏文件、敏感文件或链接。');
   }
-  const table=args.table ?? (!bound.length && tables.length===1 ? tables[0] : undefined);
+  // A listing may only use the saved product. A stray workbook in the same
+  // directory is not an instruction to import a separate SKU.
+  const table=boundOnly ? undefined : args.table ?? (!bound.length && tables.length===1 ? tables[0] : undefined);
   if (table!==undefined && !tables.includes(table)) invalid('请从当前产品的 tables 列表选择表格。');
   if (args.sheet && !table) invalid('请明确选择 Excel 文件和工作表。');
   const inputs=new Set(bound.map(s=>resolveSectionTablePath(dir,s).fullPath));

@@ -120,6 +120,7 @@ export function overviewPhoto(card,item,info) {
 
 // In older designs a second view has a plain model caption. Keep both
 // originals without treating the two angles as separate orders.
+export { products, stack, object, deskGroup, rackGroup, stations };
 function products(card,env) {
   const items=(card.items||[]).map(item=>{
     const photo=env.kitPhotos?.get(item.image);

@@ -23,6 +23,11 @@ import { imageFitSettings } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { normalizeFlyerOutputs } from './flyer-outputs.mjs';
 
+// An in-process-only composition for a listing. JSON bodies, MCP arguments
+// and command line flags cannot supply a symbol key.
+export const listingComposition = Symbol('listing composition');
+export const listingScreens = Symbol('listing visual screens');
+
 const DEFAULT_RULES = {
   riskyAdWords: [
     '国家级',
@@ -488,6 +493,24 @@ async function loadOutputPage(page, htmlPath, html) {
       }
     }));
     document.querySelectorAll('.shop-card').forEach((el, n) => {
+      if (el.classList.contains('vp')) {
+        const box=el.getBoundingClientRect();
+        const rect=node=>node.getBoundingClientRect();
+        const fail=message=>{throw new Error((el.classList.contains('vp-main')?'主图':'详情')+(n+1)+' · '+message);};
+        const overlap=(a,b)=>a.left<b.right-1 && b.left<a.right-1 && a.top<b.bottom-1 && b.top<a.bottom-1;
+        const images=[...el.querySelectorAll('.kit-object')].map(rect);
+        if (!images.length || images.some(r=>r.width<2 || r.height<2 || r.top<box.top-1 ||
+          r.left<box.left-1 || r.right>box.right+1 || r.bottom>box.bottom+1)) fail('产品超出画面，请减少选图。');
+        const blocks=[...el.querySelectorAll('.vp-copy,.vp-data,.vp-flow,.vp-zoom,.pdp-logo-row')];
+        for (const [idx,node] of blocks.entries()) {
+          const r=rect(node);
+          if (node.scrollWidth>node.clientWidth+2 || node.scrollHeight>node.clientHeight+Math.max(2,box.width*.003) ||
+              r.bottom>box.bottom+1 || r.top<box.top-1 || images.some(b=>overlap(r,b)) ||
+              blocks.slice(idx+1).some(b=>overlap(r,rect(b)))) fail('文字或图像重叠，请精简本屏标题、参数或更换版式。');
+        }
+        if (el.classList.contains('kit-white') && (el.innerText.trim() || el.querySelector('.vp-environment,.shop-background,.pdp-logo-row') ||
+            getComputedStyle(el).backgroundColor!=='rgb(255, 255, 255)')) fail('白底图不能叠加背景或文字。');
+      }
       const copy = el.querySelector('.shop-copy');
       const grid = el.querySelector('.shop-grid');
       for (const block of el.querySelectorAll('.kit-heading')) {
@@ -573,7 +596,18 @@ export const STEP_HANDLERS = {
       throw new Error(`找不到产品配置文件: ${specPath}`);
     }
 
-    const spec = specForWorkflow(yaml.load(fs.readFileSync(specPath, 'utf8')), workflow.id, state.skuDir);
+    const product = yaml.load(fs.readFileSync(specPath, 'utf8'));
+    if (workflow.id === 'ecommerce-detail' && options[listingComposition]) {
+      product.ecommerce = options[listingComposition];
+    }
+    const spec = specForWorkflow(product, workflow.id, state.skuDir);
+    if (options[listingComposition] && options[listingScreens]) {
+      for (const kind of ['main','detail']) spec.ecommerce[kind].forEach((card,i)=>{
+        const screen=options[listingScreens][kind][i];
+        card.visual=screen;
+        if (screen.layout==='white') card.scene='white';
+      });
+    }
     const rules = loadRulesPack(rootDir, step.rulesFile);
 
     const render = resolveRenderOptions(rootDir, workflow, spec, options);

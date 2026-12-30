@@ -24,6 +24,7 @@ import { assertPersonalPath, programRoot } from '../desktop-workspace.mjs';
 import { installedMcp } from '../desktop-entries.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
+import { createListingApi } from './listing.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { createAssistantApi } from './assistant.mjs';
 import { createSheetImport, sheetLimit } from './sheet-import.mjs';
@@ -103,7 +104,7 @@ function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') 
 
 function studioConfig(rootDir, config) {
   const ai = {};
-  for (const key of ['text', 'vision']) {
+  for (const key of ['text', 'vision','image']) {
     const { provider, baseUrl, model, apiKey } = config.ai?.[key] || {};
     ai[key] = { provider, baseUrl, model, keyConfigured: Boolean(apiKey), configured: isAiConfigured(config.ai?.[key]) };
   }
@@ -734,6 +735,7 @@ export function createStudioServer({
     createProduct: options => createProduct(options).dir});
   const table = createTableApi(rootDir, fetchImpl);
   const daily = createDailyApi(rootDir, { fetchImpl });
+  const listing = createListingApi(rootDir,{fetchImpl,products:()=>listProducts(rootDir)});
   let activeWrites = 0;
 
   const server = http.createServer(async (req, res) => {
@@ -803,12 +805,12 @@ export function createStudioServer({
         activeWrites++;
       }
 
-      const moduleRoute = /^\/api\/(kb|table|daily|assistant)\/(.+)$/.exec(pathname);
+      const moduleRoute = /^\/api\/(kb|table|daily|assistant|listing)\/(.+)$/.exec(pathname);
       if (moduleRoute) {
         const [, feature, action] = moduleRoute;
-        const handler = { kb: knowledge, table, daily, assistant }[feature];
-        if (feature === 'assistant') res.setHeader('Cache-Control', 'no-store');
-        const limit = feature === 'table' ? 36 * 1024 * 1024 : feature === 'assistant' ? 24 * 1024 : undefined;
+        const handler = { kb: knowledge, table, daily, assistant, listing }[feature];
+        if (feature === 'assistant' || feature === 'listing') res.setHeader('Cache-Control', 'no-store');
+        const limit = feature === 'table' ? 36 * 1024 * 1024 : feature === 'assistant' ? 24 * 1024 : feature==='listing'?256*1024:undefined;
         const body = req.method === 'POST' ? await readJsonBody(req, limit) : Object.fromEntries(url.searchParams);
         try {
           const result = await handler.handle(req.method, action, body);
@@ -1085,7 +1087,7 @@ export function createStudioServer({
         const body = await readJsonBody(req);
         const { config } = loadWorkbenchConfig(rootDir);
         const ai = {};
-        for (const key of ['text', 'vision']) {
+        for (const key of ['text', 'vision','image']) {
           const input = body.ai?.[key];
           if (!input) continue;
           const target = {};
@@ -1098,7 +1100,7 @@ export function createStudioServer({
           const base = value => String(value || '').trim().replace(/\/+$/, '');
           if (old.apiKey && target.apiKey === undefined &&
               ((target.provider ?? old.provider) !== old.provider || base(target.baseUrl ?? old.baseUrl) !== base(old.baseUrl))) {
-            const type = key === 'text' ? '文字' : '视觉';
+            const type = key === 'text' ? '文字' : key==='image'?'场景生图':'视觉';
             return sendJson(res, 400, { error: type + '模型的协议或地址已变更。请重新填写该接口的密钥，或勾选清除旧密钥后再保存。' });
           }
           ai[key] = target;
@@ -1720,6 +1722,7 @@ export function createStudioServer({
   });
 
   server.on('close', knowledge.clear);
+  server.on('close', listing.close);
   server.on('close', () => assistant.clear?.());
   server.on('close', sheetImport.clear);
   server.canClose = () => !activeWrites && updater.status().state !== 'updating';

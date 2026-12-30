@@ -28,6 +28,7 @@ import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outpu
 import { compositionCounts } from '../../workflows/ecommerce-detail/composition.mjs';
 import { createDesigner, designTools, designInstructions } from './design.mjs';
 import { sharedBrief } from '../ecommerce-brief.mjs';
+import { createListingTools, listingTools } from './listing.mjs';
 
 const appRoot = path.resolve(import.meta.dirname, '..', '..');
 const rootDir = desktopChildRoot(appRoot);
@@ -36,6 +37,7 @@ process.chdir(rootDir);
 
 const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 'workbench_run_ecommerce' };
 const exportInstructions = '用户要求交付成品时，先查 workbench_status。读取模板或质检不会生成文件。' +
+  '用户要京东或拼多多上架草稿时，已建档产品用 workbench_inspect_listing 和 workbench_prepare_listing，交由用户确认发布。视觉策划传 visual:true，按授权用 sceneBudget；有 taskId 时只传 taskId 与 outputId。按返回的场景任务生成空背景，禁止外发产品原件。' +
   designInstructions +
   '电商型号已保存组图方案时，另核对质检中的 ecommerce 字段，按方案导出轮播主图、详情长图及切片或其中一类。' +
   '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
@@ -202,6 +204,7 @@ const designFields = {
 };
 const TOOLS = [
   ...tableTools,
+  ...listingTools,
   ...designTools,
   {
     name: 'workbench_status',
@@ -339,7 +342,9 @@ const design = createDesigner({
   },
 });
 
+const listing = createListingTools(rootDir);
 async function handleToolCall(name, args = {}) {
+  if (listingTools.some(t=>t.name===name)) return listing(name,args);
   if (designTools.some(t=>t.name===name)) return design(name,args);
   if (tableTools.some(t => t.name === name)) return tableTool(rootDir, name, args);
   switch (name) {

@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/shop.css" />
   <link rel="stylesheet" href="/shop-specs.css" />
   <link rel="stylesheet" href="/kit-repair.css" />
+  <link rel="stylesheet" href="/listing.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -37,6 +38,7 @@
           <span class="nav-caption">产品与内容</span>
           <button type="button" class="nav-item is-active" data-view="pdp" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 13 5-5 4 4 4-5 5 6M15 7h.01"/></svg><span class="nav-item__label">详情彩页生成</span></button>
           <button type="button" class="nav-item" data-view="ecom"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16l1 14H3L4 7Zm4 3V6a4 4 0 1 1 8 0v4"/></svg><span class="nav-item__label">电商详情页</span></button>
+          <button type="button" class="nav-item" data-view="listing"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v12h16V9M2 9l3-6h14l3 6a5 5 0 0 1-7 1 4 4 0 0 1-6 0 5 5 0 0 1-7-1zm8 12v-6h4v6"/></svg><span class="nav-item__label">AI 智能商品上架中心</span></button>
           <button type="button" class="nav-item" data-view="table"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 9h18M3 14h18M10 9v11"/></svg><span class="nav-item__label">智能选表中心</span></button>
           <button type="button" class="nav-item" data-view="kb"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5q5-2 9 1 4-3 9-1v15q-5-2-9 1-4-3-9-1zM12 6v15"/></svg><span class="nav-item__label">知识库</span></button>
           <button type="button" class="nav-item" data-view="daily"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4H4v17h17v-9M17 3l4 4M10 10l8-8 4 4-8 8-5 1z"/></svg><span class="nav-item__label">创作与发布中心</span><span class="pill pill--ok" id="dailyBadge">本机</span></button>
@@ -227,6 +229,9 @@
               </button>
             </div>
             <div class="design-scroll" id="brandPane">
+              <button type="button" id="openVisual" hidden>
+                <strong>AI 商品视觉策划</strong><span>京东 / 拼多多</span><span>逐屏设计 →</span>
+              </button>
               <button type="button" id="showFlyerOutputs" aria-controls="flyerOutputs" hidden>
                 <strong>导出内容</strong><span id="flyerOutputBrief"></span><span>调整 ↓</span>
               </button>
@@ -793,6 +798,10 @@
         </div>
       </main>
 
+      <main class="view-pane" id="view-listing">
+        <div class="page-scroll" id="listingRoot"></div>
+      </main>
+
       <main class="view-pane" id="view-daily">
         <div class="page-scroll" id="dailyRoot"></div>
       </main>
@@ -1173,7 +1182,7 @@
         <div class="page-scroll ai-access">
           <div class="page-header">
             <h2>内置 AI（API Key）</h2>
-            <p>在工作台内使用 AI 时，工作台按你的授权调用下方模型服务。文字和视觉模型可以单独配置，无需连接外部 AI 客户端。</p>
+            <p>按需配置文字、识图和场景生图模型。工作台仅在你授权后调用对应服务，无需连接外部 AI 客户端。</p>
           </div>
 
           <div class="access-grid">
@@ -1234,6 +1243,19 @@
                   <input id="aiVisionKey" type="password" class="input" autocomplete="new-password" placeholder="尚未设置" />
                 </label>
                 <label class="muted-hint"><input id="aiVisionClear" type="checkbox" /> 保存时清除已存密钥</label>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card__head"><h3>场景生图模型</h3><span class="model-state" id="aiImageState"></span></div>
+              <p class="model-purpose">供 AI 商品视觉策划按需生成空背景。发送前核对描述和张数，按服务商计费。商品在本机合成，白底图跳过。外部 AI 使用自己的生图工具。</p>
+              <div class="form-stack">
+                <label class="field"><span>生图协议</span><select id="aiImageProvider" class="input">
+                  <option value="openai-compatible">OpenAI 兼容 Images API（Base64）</option>
+                  <option value="gemini">Gemini 原生生图</option></select></label>
+                <label class="field"><span>接口地址 Base URL（Gemini 可留空）</span><input id="aiImageBaseUrl" class="input" placeholder="填写服务商提供的 API 根地址，含版本号" /></label>
+                <label class="field"><span>生图模型名称</span><input id="aiImageModel" class="input" placeholder="填写可生成图片的模型名称" /></label>
+                <label class="field"><span>生图模型 API Key</span><input id="aiImageKey" class="input" type="password" autocomplete="new-password" /></label>
+                <label class="muted-hint"><input type="checkbox" id="aiImageClear" /> 保存时清除已存密钥</label>
               </div>
             </div>
           </div>

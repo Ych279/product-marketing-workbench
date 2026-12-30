@@ -7,6 +7,7 @@ import { initBatch } from './batch.js';
 import { initQuickFind } from './quick-find.js';
 import { initKnowledgeBase } from './kb.js';
 import { initDaily } from './daily.js';
+import { initListing } from './listing.js';
 import { initTableStudio } from './table-studio.js';
 import { initUpdateTools } from './update-tools.js';
 
@@ -136,6 +137,9 @@ function renderUpdate(status) {
       ? (desktop ? '正在重新打开当前工作空间，请稍候。' : '请关闭原来的工作台启动窗口，然后双击「工作台.bat」使用新版。')
       : `${message || '正在准备更新。'} 请保持工作台和启动窗口打开。`;
     $('updateMeter').hidden = done;
+    $('updateMeter').max=100;
+    if(Number.isFinite(status.downloadPercent)) $('updateMeter').value=status.downloadPercent;
+    else $('updateMeter').removeAttribute('value');
     if (status.switched) {
       $('updateTitle').textContent = '桌面版已打开';
       $('updateDetail').textContent = message;
@@ -198,7 +202,7 @@ function hasTemplateDraft() {
 }
 
 function canLeaveModules(action) {
-  return table.canLeave(action) && daily.canLeave(action) && kb.canLeave(action);
+  return table.canLeave(action) && daily.canLeave(action) && kb.canLeave(action) && listing.canLeave(action);
 }
 
 // WebView2 disposes the page on exit, so the host checks this before closing.
@@ -808,6 +812,7 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   $('suiteSample').hidden = !isEcom || !appState.serverState.hasTemplateSample;
   $('flyerExtras').hidden = isEcom;
   $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
+  $('openVisual').hidden=!isEcom;
   $('imageFormatField').hidden = !isEcom;
   const outputs = new Set(isEcom ? [] : flyerOutputKeys(cfg));
   for (const box of $('flyerOutputs').querySelectorAll('input')) box.checked = outputs.has(box.value);
@@ -1973,7 +1978,10 @@ function renderModelSettings() {
   $('aiTextProvider').value = ai.text?.provider || 'openai-compatible';
   $('aiTextBaseUrl').value = ai.text?.baseUrl || '';
   $('aiTextModel').value = ai.text?.model || '';
-  for (const [name, config] of [['Text', ai.text], ['Vision', ai.vision]]) {
+  $('aiImageProvider').value=ai.image?.provider || 'openai-compatible';
+  $('aiImageBaseUrl').value=ai.image?.baseUrl || '';
+  $('aiImageModel').value=ai.image?.model || '';
+  for (const [name, config] of [['Text', ai.text], ['Vision', ai.vision],['Image',ai.image]]) {
     const status = $('ai' + name + 'State');
     status.textContent = config?.configured ? '已配置' : config?.keyConfigured ? '配置待补全' : '未配置';
     status.title = '仅检查已保存的配置，未向模型发送测试请求';
@@ -2075,6 +2083,7 @@ function switchMainView(viewId) {
   if (viewId === 'kb') kb.sync();
   if (viewId === 'table') table.sync();
   if (viewId === 'daily') daily.sync();
+  if (viewId === 'listing') listing.sync();
 }
 
 function switchSubtab(name) {
@@ -2103,6 +2112,7 @@ async function loadState(preservePreview = false) {
   if ($('view-kb').classList.contains('is-active')) kb.sync();
   if ($('view-table').classList.contains('is-active')) table.sync();
   if ($('view-daily').classList.contains('is-active')) daily.sync();
+  if ($('view-listing').classList.contains('is-active')) listing.sync();
   renderDoctor(appState.serverState.doctor);
   renderSkuSelect();
   syncControlsFromActiveRenderState();
@@ -2129,6 +2139,7 @@ async function pickTempOutput(title) {
 }
 
 async function pickDefaultOutput(title = '选择工作台与 MCP 共用的默认输出目录') {
+  if (!listing.canLeave('切换输出目录')) return false;
   const chosen = await openFolderPicker({ title, initialDir: bannerOutputRoot() });
   if (!chosen) return false;
   try {
@@ -2196,7 +2207,7 @@ function bindEvents() {
     if (target.id === 'kbYamlTextarea') draftSettings.add('知识库配置');
     if (target.matches('#view-settings [id^="ai"]')) {
       draftSettings.add('AI 接口配置');
-      const status = $(target.id.startsWith('aiVision') ? 'aiVisionState' : 'aiTextState');
+      const status = $(target.id.startsWith('aiVision') ? 'aiVisionState' : target.id.startsWith('aiImage')?'aiImageState':'aiTextState');
       status.textContent = '修改未保存';
       status.classList.remove('is-ready');
     }
@@ -2317,6 +2328,7 @@ function bindEvents() {
       $('btnClearTempOut').click();
       return;
     }
+    if (!listing.canLeave('取消默认输出目录')) return;
     if (!window.confirm('取消本机默认输出目录？原有文件会保留。重新选择原目录后可查看该目录的草稿和队列。')) return;
     try {
       await api('/api/paths/set', { method: 'POST', body: JSON.stringify({ outputRoot: '' }) });
@@ -2382,7 +2394,7 @@ function bindEvents() {
     refreshPreview({ switchToPreview: false });
   };
   window.addEventListener('beforeunload', e => {
-    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || assistant.isDirty() || shopSession?.isDirty() || variantSession?.isDirty()) {
+    if (pendingDesigns.size || editedFields.size || draftSettings.size || productSaving || appState.exporting || listing.isDirty() || assistant.isDirty() || shopSession?.isDirty() || variantSession?.isDirty()) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -2794,6 +2806,11 @@ function bindEvents() {
               apiKey: $('aiTextKey').value.trim(),
               clearKey: $('aiTextClear').checked,
             },
+            image: {
+              provider:$('aiImageProvider').value,baseUrl:$('aiImageBaseUrl').value.trim(),
+              model:$('aiImageModel').value.trim(),apiKey:$('aiImageKey').value.trim(),
+              clearKey:$('aiImageClear').checked,
+            },
             vision: {
               provider: $('aiVisionProvider').value,
               baseUrl: $('aiVisionBaseUrl').value.trim(),
@@ -2889,6 +2906,11 @@ const brand = initBrand({
     refreshPreview();
   },
 });
+const listing = initListing({
+  root: $('listingRoot'), api, showToast, escapeText, switchMainView, pickDefaultOutput,
+  getConfig: () => appState.serverState?.config, getSku: () => appState.selectedSku,
+});
+$('openVisual').onclick=()=>listing.startVisual(currentRenderCfg().preset,appState.externalMode);
 const daily = initDaily({
   root: $('dailyRoot'), api, showToast, escapeText, switchMainView,
   getConfig: () => appState.serverState?.config,
@@ -2979,6 +3001,7 @@ const quick = initQuickFind({
     ['作图', '制作电商详情页', '京东淘宝抖音', () => switchMainView('ecom')],
     ['作图', '编辑当前产品素材与文案', '主图表格修改', () => enterLocalRender(() => switchSubtab('editor'))],
     ['发文', '创作与发布中心', '小红书知乎搜狐号写稿', () => switchMainView('daily')],
+    ['电商', 'AI 智能商品上架中心', '京东 拼多多 上架草稿 商品发布', () => switchMainView('listing')],
     ['设置', '输出目录', '修改保存路径', () => $('btnPickOutput').click()],
     ['设置', '工作流与模板编辑', '自定义', () => switchMainView('workflows')],
     ['设置', '外部 AI（MCP）', '客户端 WorkBuddy Cursor 接入 出图指令', () => switchMainView('mcp')],
@@ -3006,6 +3029,7 @@ function assistantContext() {
   if (view === 'table') details = table.assistantContext();
   if (view === 'kb') details = kb.assistantContext();
   if (view === 'daily') details = daily.assistantContext();
+  if (view === 'listing') details = { title:'AI 智能商品上架中心', summary:'京东与拼多多商品草稿，仅用户本人在商家后台确认发布。' };
   if (view === 'pdp' || view === 'ecom') {
     const cfg = currentRenderCfg();
     const template = getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === cfg.template);
@@ -3029,7 +3053,7 @@ function assistantContext() {
 async function runAssistantAction(id, arg = '') {
   // Only local, explicit UI actions. Model replies never enter this dispatcher.
   const [view, action] = id.split('.');
-  if (!['pdp','ecom','kb','daily','table','workflows','mcp','settings'].includes(view)) throw new Error('当前操作不可用。');
+  if (!['pdp','ecom','kb','daily','listing','table','workflows','mcp','settings'].includes(view)) throw new Error('当前操作不可用。');
   if (appState.exporting || productSaving) throw new Error('请先等待当前操作完成。');
   const original = assistantContext().view;
   if (view !== original) switchMainView(view);

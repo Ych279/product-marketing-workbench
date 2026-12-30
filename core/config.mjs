@@ -38,6 +38,7 @@ export function loadWorkbenchConfig(rootDir) {
     ai: {
       text: { provider: 'openai-compatible', baseUrl: '', apiKey: '', model: '' },
       vision: { provider: 'gemini', baseUrl: '', apiKey: '', model: '' },
+      image: { provider: 'openai-compatible', baseUrl: '', apiKey: '', model: '' },
     },
   };
 

@@ -1,6 +1,6 @@
 {
   "name": "product-marketing-workbench",
-  "version": "3.7.2",
+  "version": "3.8.0",
   "private": true,
   "license": "Apache-2.0",
   "repository": "github:Ych279/product-marketing-workbench",
@@ -23,7 +23,7 @@
     "build": "node scripts/build.mjs",
     "qa": "node scripts/qa-check.mjs",
     "new-sku": "node scripts/new-sku.mjs",
-    "test": "node scripts/test-workflow.mjs && node scripts/test-workspace.mjs && node scripts/test-update-source.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs && npm.cmd run test:kb && npm.cmd run test:table && npm.cmd run test:daily",
+    "test": "node scripts/test-workflow.mjs && node scripts/test-workspace.mjs && node scripts/test-update-source.mjs && node scripts/test-update-transfer.mjs && node scripts/test-update-archive.mjs && node scripts/test-update.mjs && npm.cmd run test:kb && npm.cmd run test:table && npm.cmd run test:daily",
     "test:daily": "node scripts/test-daily-editorial.mjs && node scripts/test-daily-zhihu.mjs && node scripts/test-daily-queue.mjs && node scripts/test-daily-ui.mjs",
     "test:table": "node scripts/test-table-io.mjs && node scripts/test-product-table.mjs && node scripts/test-table-kb.mjs && node scripts/test-table-ui.mjs",
     "test:kb": "node scripts/test-kb-extract.mjs && node scripts/test-kb-ai.mjs && node scripts/test-kb.mjs && node scripts/test-product-extract.mjs && node scripts/test-incremental.mjs && node scripts/test-organizer.mjs",
@@ -35,7 +35,8 @@
     "test:design": "node scripts/test-design-facts.mjs && node scripts/test-design-cards.mjs && node scripts/test-mcp-design.mjs && node scripts/test-scenes.mjs && node scripts/test-photo-repair.mjs",
     "test:kit": "node scripts/test-kit-catalog.mjs && node scripts/test-kit-photo.mjs && node scripts/test-kit-cards.mjs && node scripts/test-kit-mcp.mjs && node scripts/test-kit-ui.mjs && node scripts/test-kit-layout.mjs && node scripts/test-kit-mixed.mjs && node scripts/test-kit-repair-ui.mjs",
     "test:flyer-outputs": "node scripts/test-portable-html.mjs && node scripts/test-flyer-outputs.mjs",
-    "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant && npm.cmd run test:sheet && npm.cmd run test:brand && npm.cmd run test:shop && npm.cmd run test:design && npm.cmd run test:kit && npm.cmd run test:flyer-outputs"
+    "test:listing": "node scripts/test-listing-ai.mjs && node scripts/test-listing-media.mjs && node scripts/test-listing-mcp.mjs && node scripts/test-listing-browser.mjs && node scripts/test-listing-service.mjs && node scripts/test-listing-ui.mjs && node scripts/test-visual.mjs",
+    "verify": "node core/doctor.mjs && npm.cmd run test && npm.cmd run test:desktop && npm.cmd run test:assistant && npm.cmd run test:sheet && npm.cmd run test:brand && npm.cmd run test:shop && npm.cmd run test:design && npm.cmd run test:kit && npm.cmd run test:listing && npm.cmd run test:flyer-outputs"
   },
   "overrides": {
     "exceljs": {

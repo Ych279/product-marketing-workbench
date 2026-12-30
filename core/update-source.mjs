@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { networkError, withUpdateConnection } from './update-network.mjs';
 import { desktopZipLimit } from './update-archive.mjs';
+import { transferPackage } from './update-transfer.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const repo = 'Ych279/product-marketing-workbench';
 const api = 'https://api.github.com/repos/' + repo + '/releases/latest';
@@ -59,64 +61,71 @@ function redirectTarget(location) {
   return target.href;
 }
 
-// A single timeout covers the entire redirect chain and the streamed body.
-// Bound the bytes actually received even when Content-Length is absent or wrong.
-async function readBytes(fetchImpl, url, limit, kind, connection) {
-  const metadata = kind === 'metadata';
-  const probe = kind === 'probe';
-  const signal = AbortSignal.timeout(metadata || probe ? 12_000 : kind === 'desktop' ? 300_000 : 60_000);
-  const headers = {
-    'User-Agent': 'product-marketing-workbench',
-    Accept: metadata ? 'application/vnd.github+json' : 'application/octet-stream',
+// Metadata, diagnosis and every segment share the same HTTPS allow-list.
+// A signed CDN URL stays inside a single transfer and never enters the UI.
+async function openResponse(fetchImpl,url,signal,kind,connection,range) {
+  const metadata=kind==='metadata';
+  const headers={
+    'User-Agent':'product-marketing-workbench',
+    Accept:metadata?'application/vnd.github+json':'application/octet-stream',
   };
-  if (probe) headers.Range = 'bytes=0-0';
-  const connectionError = err => {
-    const error = networkError(err, signal, connection && connection.proxy !== 'direct');
-    if (signal.aborted || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(err?.cause?.code)) error.timedOut = true;
-    return error;
-  };
-  for (let hops = 0; ; hops++) {
+  if(range) headers.Range=range;
+  for(let hops=0;;hops++) {
     let response;
     try {
-      response = await fetchImpl(url, { headers, signal, redirect: 'manual', credentials: 'omit' });
-    } catch (err) {
-      throw connectionError(err);
+      response=await fetchImpl(url,{headers,signal,redirect:'manual',credentials:'omit'});
+    } catch(err) {
+      throw networkError(err,signal,connection && connection.proxy!=='direct');
     }
-    const { status, body } = response;
-    if (probe && (status === 206 || status === 200) && body) {
-      await body.cancel().catch(() => {});
-      return;
+    const {status,body}=response;
+    if(status===200 || (!metadata && status===206)) return {response,finalUrl:url};
+    if(!metadata && [301,302,303,307,308].includes(status)) {
+      await body?.cancel().catch(()=>{});
+      if(hops>=3) throw new Error('更新包下载跳转过多，请稍后重试。');
+      url=redirectTarget(response.headers.get('location'));
+      continue;
     }
-    if (status !== 200 || !body) {
-      await body?.cancel().catch(() => {});
-      if (!metadata && [301, 302, 303, 307, 308].includes(status)) {
-        if (hops >= 3) throw new Error('更新包下载跳转过多，请稍后重试。');
-        url = redirectTarget(response.headers.get('location'));
-        continue;
-      }
-      if (status === 403 || status === 429) throw new Error('GitHub 暂时限制访问，请稍后重试。');
-      if (status === 407) throw new Error('代理要求身份验证，请检查代理设置。');
-      throw new Error('GitHub 请求失败（HTTP ' + status + '），请稍后重试。');
+    if(kind==='package' && range && [400,405,416,501].includes(status) ||
+       kind==='package' && assetHosts.has(new URL(url).hostname) && [401,403,404,618].includes(status)) {
+      return {response,finalUrl:url};
     }
-    const tooLarge = new Error('GitHub 返回的数据超出大小限制，已取消更新。');
-    if (Number(response.headers.get('content-length')) > limit) {
-      await body.cancel().catch(() => {});
-      throw tooLarge;
-    }
-    const bytes = Buffer.alloc(limit);
-    let length = 0;
-    try {
-      for await (const chunk of body) {
-        if (length + chunk.length > limit) throw tooLarge;
-        bytes.set(chunk, length);
-        length += chunk.length;
-      }
-    } catch (err) {
-      if (err === tooLarge) throw err;
-      throw connectionError(err);
-    }
-    return bytes.subarray(0, length);
+    await body?.cancel().catch(()=>{});
+    if(status===403 || status===429) throw new Error('GitHub 暂时限制访问，请稍后重试。');
+    if(status===407) throw new Error('代理要求身份验证，请检查代理设置。');
+    const error=new Error('GitHub 请求失败（HTTP '+status+'），请稍后重试。');
+    if([408,500,502,503,504].includes(status)) error.retryable=true;
+    throw error;
   }
+}
+
+async function readBytes(fetchImpl,url,limit,kind,connection) {
+  const signal=AbortSignal.timeout(12000);
+  const probe=kind==='probe';
+  const {response}=await openResponse(fetchImpl,url,signal,kind,connection,probe?'bytes=0-0':undefined);
+  const {body}=response;
+  if(!body) throw new Error('GitHub 返回了空响应。');
+  if(probe) {
+    await body.cancel().catch(()=>{});
+    return;
+  }
+  const tooLarge=new Error('GitHub 返回的数据超出大小限制，已取消更新。');
+  if(Number(response.headers.get('content-length'))>limit) {
+    await body.cancel().catch(()=>{});
+    throw tooLarge;
+  }
+  const bytes=Buffer.alloc(limit);
+  let length=0;
+  try {
+    for await(const chunk of body) {
+      if(length+chunk.length>limit) throw tooLarge;
+      bytes.set(chunk,length);
+      length+=chunk.length;
+    }
+  } catch(err) {
+    if(err===tooLarge) throw err;
+    throw networkError(err,signal,connection && connection.proxy!=='direct');
+  }
+  return bytes.subarray(0,length);
 }
 
 async function releaseData(address, options) {
@@ -137,6 +146,7 @@ export async function getLatestRelease(options = {}) {
   const { releaseUrl } = packageInfo(version);
   // Desktop releases have a separate runtime and cannot use the browser ZIP installer.
   if (options.desktop) {
+    if (options.diagnose) return selectRelease(data.assets, version, true);
     const matches = data.assets.filter(asset => asset?.name === desktopName(version) && asset.state === 'uploaded');
     if (matches.length === 1 || compareVersions(version, '3.0.0') < 0) return { version, releaseUrl };
     throw new Error('桌面版更新包还未就绪，请稍后再检查。');
@@ -165,25 +175,32 @@ function selectRelease(assets, version, desktop) {
 // Pin the second download to the version that the user chose. The latest
 // release may have changed while the legacy updater was preparing its backup.
 export async function fetchDesktop(version, options = {}) {
-  const data = await releaseData(packageInfo(version).digestUrl, options);
+  const {digestUrl}=packageInfo(version);
+  const data = await releaseData(digestUrl, options).catch(async error=>{
+    if(!error.retryable) throw error;
+    options.progress?.('正在重新核对桌面版下载信息…');
+    await delay(600);
+    return releaseData(digestUrl,options);
+  });
   if (data.tag_name !== 'v' + version) throw new Error('桌面更新包与所选版本不符。');
-  return downloadVerified(selectRelease(data.assets, version, true), options, 'desktop');
+  return downloadVerified(selectRelease(data.assets, version, true), options);
 }
 
 export async function probeDownload(release, options = {}) {
-  validatePackage(release);
+  validatePackage(release, options.desktop===true);
   await withUpdateConnection(options, fetchImpl =>
     readBytes(fetchImpl, release.url, release.size, 'probe', options.connection));
 }
 
 export async function downloadRelease({ version, url, size, sha256 }, options = {}) {
   validatePackage({ version, url, size, sha256 });
-  return downloadVerified({ url, size, sha256 }, options, 'download');
+  return downloadVerified({ url, size, sha256 }, options);
 }
 
-async function downloadVerified({ url, size, sha256 }, options, kind) {
+async function downloadVerified({ url, size, sha256 }, options) {
   const bytes = await withUpdateConnection(options, fetchImpl =>
-    readBytes(fetchImpl, url, size, kind, options.connection));
+    transferPackage({url,size,sha256},(address,signal,range)=>
+      openResponse(fetchImpl,address,signal,'package',options.connection,range),options));
   if (bytes.length !== size) throw new Error('下载的更新包不完整，请重试。');
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
     throw new Error('更新包 SHA-256 校验失败，已取消更新。');

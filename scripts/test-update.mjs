@@ -360,7 +360,8 @@ test('只记住主动勾选且诊断成功的连接，按本机和工作空间�
   const local = { proxy: 'local', port: 7890 };
   const direct = { proxy: 'direct' };
   const data = { tag_name: 'v3.5.0', draft: false, prerelease: false, assets: [
-    { name: 'product-marketing-workbench-3.5.0-desktop-win-x64.zip', state: 'uploaded' },
+    { name: 'product-marketing-workbench-3.5.0-desktop-win-x64.zip', state: 'uploaded',size:3,
+      digest:'sha256:'+sha256('abc'),browser_download_url:'https://github.com/Ych279/product-marketing-workbench/releases/download/v3.5.0/product-marketing-workbench-3.5.0-desktop-win-x64.zip' },
     { name: 'product-marketing-workbench-3.5.0-windows.zip', state: 'uploaded', size: 3,
       digest: 'sha256:' + sha256('abc'), browser_download_url:
         'https://github.com/Ych279/product-marketing-workbench/releases/download/v3.5.0/product-marketing-workbench-3.5.0-windows.zip' },

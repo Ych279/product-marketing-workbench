@@ -25,6 +25,19 @@ export function loadRegistry(rootDir) {
   return registry;
 }
 
+function readDefinition(file, id) {
+  const def = yaml.load(fs.readFileSync(file, 'utf8'));
+  // Desktop upgrades retain the user's own YAML. Inherit just the new preset.
+  if (id === 'ecommerce-detail' && def?.presets && !Object.hasOwn(def.presets, 'pdd-mobile')) {
+    const builtin = path.resolve(import.meta.dirname, '../workflows/ecommerce-detail/workflow.yaml');
+    if (path.resolve(file) !== builtin && fs.existsSync(builtin)) {
+      const preset = yaml.load(fs.readFileSync(builtin, 'utf8')).presets?.['pdd-mobile'];
+      if (preset) def.presets['pdd-mobile'] = preset;
+    }
+  }
+  return def;
+}
+
 export function loadWorkflowDefinition(rootDir, workflowId) {
   const reg = loadRegistry(rootDir);
   const entry = (reg.workflows || []).find((w) => w.id === workflowId);
@@ -36,7 +49,7 @@ export function loadWorkflowDefinition(rootDir, workflowId) {
   if (!fs.existsSync(configFile)) {
     throw new Error(`找不到工作流配置文件: ${configFile}`);
   }
-  const def = yaml.load(fs.readFileSync(configFile, 'utf8'));
+  const def = readDefinition(configFile, entry.id);
   return {
     ...def,
     id: def.id || entry.id,
@@ -62,7 +75,7 @@ export function listWorkflows(rootDir) {
         configFile,
       };
     }
-    const def = yaml.load(fs.readFileSync(configFile, 'utf8'));
+    const def = readDefinition(configFile, entry.id);
     return {
       id: def.id || entry.id,
       name: def.name || entry.id,

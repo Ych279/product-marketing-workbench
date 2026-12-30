@@ -8,6 +8,7 @@ import { fitProductImages } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { prepareComposition } from '../ecommerce-detail/composition.mjs';
 import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
+import { renderVisual, visualCss } from '../ecommerce-detail/visual-render.mjs';
 import { kitPhotoInfo } from '../ecommerce-detail/kit-photo.mjs';
 import { kitNames, kitCopy } from '../ecommerce-detail/kit-labels.mjs';
 import { variantCss, variantPageCss, variantMarkup, variantsFor } from '../ecommerce-detail/variants.mjs';
@@ -700,11 +701,11 @@ export async function renderWorkflowPage(options) {
   const toMeasure = new Set();
   const kitFiles = new Set();
   for (const sec of sections) {
-    if (sec.type !== 'shop_card' || !sec.card.kitLayout) continue;
+    if (sec.type !== 'shop_card' || !(sec.card.kitLayout || sec.card.visual)) continue;
     for (const {image,photoTreatment} of sec.card.items) {
       if (!image) continue;
       kitFiles.add(image);
-      if (photoTreatment==='auto' || !photoTreatment && imageFit?.mode==='auto' && sec.image_fit!=='template') toMeasure.add(image);
+      if (sec.card.visual || photoTreatment==='auto' || !photoTreatment && imageFit?.mode==='auto' && sec.image_fit!=='template') toMeasure.add(image);
     }
   }
   for (const image of kitFiles) {
@@ -867,7 +868,7 @@ function renderDocument({
   };
   const logoIndex = logo ? sections.findIndex(sec =>
     !(sec.type === 'shop_card' && sec.card?.scene === 'white')) : -1;
-  if (logo && logoIndex < 0 && !sections.every(sec=>sec.card?.kitLayout==='white')) {
+  if (logo && logoIndex < 0 && !sections.every(sec=>sec.card?.kitLayout==='white' || sec.card?.visual?.layout==='white')) {
     throw new Error('没有可放置 Logo 的画面。请增加一张非白底画面，或取消本次 Logo。');
   }
   const names = composition?.category==='kit' ? kitNames(composition) : undefined;
@@ -877,6 +878,10 @@ function renderDocument({
       switch (sec.type) {
         case 'shop_card':
           if (!composition) throw new Error('电商组图仅可用于已启用的电商方案。');
+          if (sec.card.visual) return renderVisual(sec.card, {
+            src:resolveUrl,escape:esc,square:main,id:sec.id,kitPhotos,
+            logoHtml:idx===logoIndex ? renderBrand(logo) : '',
+          });
           return renderShopCard(sec.card, {
             src: resolveUrl, productPhoto: photo, square: main, id: sec.id, kitPhotos, names,
             style: template?.layout || template?.id, brand: meta.brand, variants:spec.variants,
@@ -950,6 +955,7 @@ function renderDocument({
     ${templateCss}
     ${imageFit && imageFit.mode !== 'template' ? fitCss : ''}
     ${composition ? shopCss + (main ? '' : shopSpecCss) : ''}
+    ${composition && sections.some(s=>s.card?.visual) ? visualCss(sections) : ''}
     ${compare ? variantCss : ''}
   </style>
 </head>

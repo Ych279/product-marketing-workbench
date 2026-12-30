@@ -19,6 +19,7 @@ const buttons = {
   table: [['table.review','核对已选'],['table.list','按清单选产品'],['table.knowledge','从知识库选表']],
   kb: [['kb.products','看产品档案'],['kb.conflicts','核对冲突'],['kb.search','检索原文']],
   daily: [['daily.review','检查当前稿件'],['daily.queue','查看发布队列'],['kb.search','查找引文']],
+  listing: [['ecom','编辑产品资料'],['mcp','外部 AI 接入'],['settings.model','设置文字模型']],
   workflows: [['pdp','预览彩页'],['ecom','预览电商页']],
   mcp: [['pdp.mcp','彩页模板与 Logo'],['ecom.mcp','电商模板与 Logo']],
   settings: [['settings.model','定位文字模型'],['kb','打开知识库']],
@@ -41,6 +42,7 @@ function intent(text, c) {
     return ['save','核对写作偏好',{scope,kind:/方向/.test(q)?'direction':'style',value}];
   }
   if (/投稿|发布文章|直接发布|给客户发|发送邮件|自动外发|删除|自动授权/.test(q)) return ['boundary','查看操作范围'];
+  if (/商品上架|上架中心|上架草稿|京东上架|拼多多上架/.test(q)) return ['listing','打开 AI 智能商品上架中心'];
   if (/冲突|矛盾|不一致/.test(q)) return ['kb.conflicts','去核对冲突'];
   if (/清单/.test(q)) return ['table.list','打开客户清单'];
   if (/核对已选|选中.*列|隐藏行/.test(q)) return ['table.review','核对表格选择'];
@@ -226,6 +228,7 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
       table:'例如，筛选蓝牙，或帮我核对已选',
       daily:'例如，检查限制词，或记住以后少用形容词',
       workflows:'例如，打开电商详情页',
+      listing:'例如，问如何准备上架草稿',
       mcp:'例如，如何使用外部 AI 调用彩页工作流',
       settings:'例如，选表，或问如何设置文字模型',
     })[c.view] || '例如，质检当前产品，或查找桌面音箱';

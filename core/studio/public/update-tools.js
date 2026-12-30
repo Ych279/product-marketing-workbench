@@ -33,7 +33,7 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
     </header>
     <section>
       <h3>网络诊断</h3>
-      <p>测试 GitHub 版本接口${desktop ? '' : '和下载地址'}。连接设置仅用于工作台更新。</p>
+      <p>测试 GitHub 版本接口和${desktop ? '桌面版' : '兼容包'}下载地址。连接设置仅用于工作台更新。</p>
       <div class="ut-row">
         <select id="updateProxy" class="input" aria-label="更新连接方式">
           <option value="direct">直接连接</option>
@@ -117,12 +117,12 @@ export function initUpdateTools({ api, showToast, requestUpdate, canUpdate, desk
   port.oninput = () => feedback('updateDiagnosis', '');
   diagnose.onclick = async () => {
     pending(true);
-    feedback('updateDiagnosis', desktop ? '正在测试版本接口…' : '正在测试版本接口和下载地址…');
+    feedback('updateDiagnosis', '正在测试版本接口和下载地址…');
     try {
       const result = await post('diagnose', { proxy: proxy.value, port: port.valueAsNumber, remember: remember.checked });
       const error = result.state === 'error';
       feedback('updateDiagnosis', error ? result.message :
-        (desktop ? 'GitHub 版本接口已连通。' : 'GitHub 版本接口和下载地址已连通。') + result.message, error ? 'error' : 'ok');
+        'GitHub 版本接口和下载地址已连通。' + result.message, error ? 'error' : 'ok');
       await requestUpdate();
     } catch (err) { feedback('updateDiagnosis', err.message, 'error'); }
     finally { pending(false); }

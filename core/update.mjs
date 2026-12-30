@@ -18,7 +18,7 @@ function friendlyError(err) {
 
 async function installRelease(rootDir, currentVersion, release, progress, options, localBytes) {
   progress(localBytes ? '正在重新校验本地 ZIP…' : '正在下载并校验 Windows 更新包…');
-  const bytes = localBytes || await downloadRelease(release, options);
+  const bytes = localBytes || await downloadRelease(release, {...options,progress});
   const files = readReleaseArchive(bytes, release.version);
   return installPackage({ rootDir, currentVersion, files, version: release.version, progress });
 }
@@ -71,12 +71,16 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
   let connection = preferences.saved || updateConnection();
   let release;
   let staged;
+  const resume={};
+  let downloadPercent;
+  const progress=(text,percent)=>{message=text;downloadPercent=percent;};
   let switched = false;
   let restarting = false;
   let state = updatePending(rootDir) ? 'error' : 'idle';
   let message = state === 'idle' ? '' : '检测到更新锁，请等待更新完成。异常中断请参阅 README 中的恢复说明。';
   const status = () => ({
     currentVersion, mode, state, message, connection: { ...connection }, rememberConnection: Boolean(preferences.saved),
+    ...(state==='updating' && Number.isFinite(downloadPercent) && {downloadPercent}),
     ...(desktop && { restartReady: Boolean(staged) && !restarting }),
     ...(switched && { switched:true }),
     latestVersion: release?.version || '', releaseUrl: release?.releaseUrl || '',
@@ -90,7 +94,8 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
     release = undefined;
     state = 'checking';
     message = '正在检查 GitHub 正式版…';
-    const options = { fetchImpl, connection, desktop };
+    downloadPercent=undefined;
+    const options = { fetchImpl, connection, desktop, diagnose };
     try {
       try {
         release = await getLatestRelease(options);
@@ -102,7 +107,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
         release = await getLatestRelease(options);
       }
       if (!desktop) officialHashes.set(release.version, release.sha256);
-      if (diagnose && !desktop) {
+      if (diagnose) {
         message = '版本接口已连通，正在检查官方下载地址…';
         await probeDownload(release, options);
       }
@@ -131,8 +136,8 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
   function start(localBytes) {
     previews.clear();
     state = 'updating';
-    const options = { fetchImpl, connection };
-    installRelease(rootDir, currentVersion, release, text => { message = text; }, options, localBytes).then(() => {
+    const options = { fetchImpl, connection, resume };
+    installRelease(rootDir, currentVersion, release, progress, options, localBytes).then(() => {
       state = 'updated';
       message = '安装成功，请关闭原启动窗口，重新打开工作台.bat。';
     }).catch(failed);
@@ -146,7 +151,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
       }
       state = 'updating';
       message = '准备安装桌面版…';
-      stageDesktop(workspace,version,{ fetchImpl,connection,progress:text => { message = text; } }).then(plan => {
+      stageDesktop(workspace,version,{ fetchImpl,connection,progress,resume }).then(plan => {
         staged = plan;
         state = 'updated';
         message = '校验完成，即将重启并打开原工作空间。';
@@ -175,7 +180,7 @@ export function createUpdater(rootDir, { fetchImpl, desktop = false, workspace, 
         state = 'updating';
         message = '正在打开桌面版…';
         import('./desktop-bridge.mjs').then(({openDesktop}) =>
-          openDesktop(rootDir,{fetchImpl,connection,progress:text => {message=text;}})).then(() => {
+          openDesktop(rootDir,{fetchImpl,connection,progress,resume})).then(() => {
           switched = true;
           state = 'updated';
           message = '已在桌面版打开原工作空间。可以关闭浏览器页面及原启动窗口。';

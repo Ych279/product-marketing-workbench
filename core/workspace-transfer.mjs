@@ -297,7 +297,7 @@ export function exportWorkspace({ workspace, outRoot }) {
     return info;
   }
   const config = watch(entry(root,configName)) ? json(root,configName) : {};
-  const keys = ['text','vision'].map(type => config.ai?.[type]?.apiKey)
+  const keys = ['text','vision','image'].map(type => config.ai?.[type]?.apiKey)
     .filter(value => typeof value === 'string' && value.trim().length >= 6).map(key => key.trim());
   return fresh(root,outRoot,'工作台迁移',dest => {
     const files = [];

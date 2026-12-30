@@ -65,8 +65,8 @@ function payload({ gemini, model }, instructions, prompt, bytes, mimeType) {
   return { model, messages: [{ role: 'system', content: instructions }, { role: 'user', content }] };
 }
 
-async function readReply(response) {
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxReply) {
+async function readReply(response,limit=maxReply) {
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel().catch(() => {});
     return null;
   }
@@ -74,10 +74,32 @@ async function readReply(response) {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > maxReply) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+// Only called with a local, allow-listed environment description after
+// separate approval. Do not follow URLs returned by an image service.
+export async function requestPlate(config,prompt,fetchImpl=fetch) {
+  const {gemini,url,headers,model}=connection(config);
+  const api=gemini?url:url.replace(/(?:\/images\/generations)?\/chat\/completions$/,'/images/generations');
+  const payload=gemini?{contents:[{role:'user',parts:[{text:prompt}]}],
+    generationConfig:{responseModalities:['TEXT','IMAGE'],imageConfig:{aspectRatio:'1:1'}}}:
+    {model,prompt,n:1,size:'1024x1024',...(/^gpt-image/i.test(model)?{}:{response_format:'b64_json'})};
+  const signal=AbortSignal.timeout(180000);
+  let reply;
+  try {
+    const response=await fetchImpl(api,{method:'POST',headers,body:JSON.stringify(payload),
+      signal,redirect:'error',credentials:'omit',cache:'no-store'});
+    reply=await readReply(response,23*1024*1024);
+  } catch { throw new Error(signal.aborted?'空场景生成超时，请核对服务端任务记录。':'空场景生成失败，请检查生图模型配置和连接。'); }
+  const b64=gemini?reply?.candidates?.[0]?.content?.parts?.find(p=>!p.thought && p.inlineData?.data)?.inlineData.data:
+    reply?.data?.[0]?.b64_json;
+  if (typeof b64!=='string' || !/^[a-z0-9+/]+={0,2}$/i.test(b64) || b64.length>22369624)
+    throw new Error('生图服务未返回有效的内嵌图片，请检查模型、额度和协议。工作台不会下载返回的网址。');
+  return Buffer.from(b64,'base64');
 }
 
 // Called only by an explicit AI action. Never log content, forward redirects,

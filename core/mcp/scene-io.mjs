@@ -32,10 +32,14 @@ function readPlate(dir,job) {
 // and unsafe formats before adding it to the same local save transaction.
 export async function loadPlates(rootDir,stage) {
   const dir=inboxPath(rootDir,stage.id);
-  const {createCanvas,loadImage}=await import('@napi-rs/canvas');
   const plates=[];
-  for (const job of stage.plan.jobs) {
-    const bytes=readPlate(dir,job);
+  for (const job of stage.plan.jobs) plates.push(await decodePlate(readPlate(dir,job),job));
+  return plates;
+}
+
+export async function decodePlate(bytes,job) {
+    if(!Buffer.isBuffer(bytes) || !bytes.length || bytes.length>16*1024*1024) invalid('空场景文件无效或超过 16 MiB。','SCENE_SIZE');
+    const {createCanvas,loadImage}=await import('@napi-rs/canvas');
     const inputDigest=revision(bytes);
     const {width,height}=photoInfo(bytes);
     if (width<512 || height<512 || width>4096 || height>4096 || Math.max(width/height,height/width)>1.15) {
@@ -53,9 +57,7 @@ export async function loadPlates(rootDir,stage) {
     const clean=canvas.toBuffer('image/jpeg',96);
     if(clean.length>16*1024*1024) invalid('请降低背景分辨率后重试。','SCENE_SIZE');
     const digest=revision(clean);
-    plates.push({id:'BG-'+job.key,inputDigest,digest,bytes:clean,width,height,file:'images/pmw-scene-'+digest+'.jpg'});
-  }
-  return plates;
+    return {id:'BG-'+job.key,inputDigest,digest,bytes:clean,width,height,file:'images/pmw-scene-'+digest+'.jpg'};
 }
 
 export function bindPlates(rootDir,stage,plates,source,plan) {

@@ -103,10 +103,10 @@ export function networkError(error, signal, viaProxy) {
   const hint = viaProxy ? '请检查代理是否已启动、端口和网络设置。' : '请检查网络或在更新工具中选择代理。';
   if (signal.aborted || has('ETIMEDOUT', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT',
     'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT')) {
-    return new Error('连接 GitHub 超时。' + hint);
+    return Object.assign(new Error('连接 GitHub 超时。' + hint),{timedOut:true,retryable:true});
   }
   if (has('ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL')) {
-    return new Error('DNS 域名解析失败，请检查网络、DNS 设置或代理地址。');
+    return Object.assign(new Error('DNS 域名解析失败，请检查网络、DNS 设置或代理地址。'),{retryable:has('EAI_AGAIN')});
   }
   if (has('CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID')) {
     return new Error('TLS 证书超出有效期。请校准系统日期和时间，仍失败时请检查代理证书。');
@@ -131,7 +131,7 @@ export function networkError(error, signal, viaProxy) {
   }
   if (has('ECONNRESET', 'ECONNABORTED', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH',
     'ERR_STREAM_PREMATURE_CLOSE', 'UND_ERR_ABORTED')) {
-    return new Error('连接重置或下载中断。' + hint);
+    return Object.assign(new Error('连接重置或下载中断。' + hint),{retryable:true});
   }
   return new Error('无法连接 GitHub 或下载中断。' + hint);
 }
