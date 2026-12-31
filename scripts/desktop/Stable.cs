@@ -183,9 +183,18 @@ internal static class Stable {
 
     // Preserve raw UTF-8 and framing in both directions. A blocked stdin reader
     // must not stop the wrapper from exiting if the server has already stopped.
-    static int RunMcp(string folder, string workspace) {
+    static int RunMcp(string folder, string workspace, string scope) {
+        var arguments = "core/mcp/server.mjs";
+        if (scope != null) {
+            // An old slot can ignore --scope and return the full tool set.
+            // Only relay a restricted request to the host's matching install.
+            using (var host = Open(Assembly.GetExecutingAssembly().Location))
+            using (var selected = Open(FilePath(folder,"工作台.exe",false)))
+                if (Digest(host) != Digest(selected)) throw new IOException();
+            arguments += " --scope " + scope;
+        }
         var options = new ProcessStartInfo {
-            FileName = Path.Combine(folder,"runtime","node.exe"), Arguments = "core/mcp/server.mjs",
+            FileName = Path.Combine(folder,"runtime","node.exe"), Arguments = arguments,
             WorkingDirectory = Path.Combine(folder,"app"), UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
@@ -211,7 +220,12 @@ internal static class Stable {
     public static int Run(string[] args,bool mcp) {
         bool test = !mcp && args.Length == 4 && args[2] == "--self-test";
         try {
-            if ((!test && args.Length != 2) || args[0] != "--workspace") return 2;
+            string scope = null;
+            if (mcp && args.Length == 4 && args[2] == "--scope") {
+                scope = args[3];
+                if (scope != "design" && scope != "flyer" && scope != "ecommerce") return 2;
+            } else if (!test && args.Length != 2) return 2;
+            if (args[0] != "--workspace") return 2;
             var raw = args[1];
             if (!Path.IsPathRooted(raw) || Path.GetPathRoot(raw).Length < 3 ||
                 raw.StartsWith(@"\\?\",StringComparison.Ordinal) || raw.StartsWith(@"\\.\",StringComparison.Ordinal)) return 2;
@@ -227,7 +241,7 @@ internal static class Stable {
             }
             var folder = Resolve(workspace,mcp,test);
             if (test) return 0;
-            if (mcp) return RunMcp(folder,workspace);
+            if (mcp) return RunMcp(folder,workspace,scope);
             // Release Launcher.exe as soon as Windows creates the desktop
             // process. The WebView can initialize at its own pace afterward.
             using (Process.Start(new ProcessStartInfo {

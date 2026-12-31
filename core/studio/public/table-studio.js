@@ -1,5 +1,7 @@
 import { importLargeTable } from './table-import.js';
 import { reuseNote } from './ai-reuse.js';
+import { heightControls, initRowHeights, rowTools, resizeHandle } from './table-row-height.js';
+import { editControls, initTableEditor } from './table-editor.js';
 
 const formats = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF', png: 'PNG' };
 const permissions = { public: '公开', internal: '内部', secret: '敏感', unknown: '待确认' };
@@ -77,8 +79,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
           <button class="btn btn--outline btn--sm" id="tableAI">AI 分级与选表</button>
           <button class="btn btn--outline btn--sm" id="tablePresets">用途预设</button>
           <div class="ts-actions ts-changes">
-            <button class="link-btn" id="tableUndo" title="撤销上一次勾选或排序" disabled>撤销</button>
-            <button class="link-btn" id="tableRedo" title="重做上一次勾选或排序" disabled>重做</button>
+            <button class="link-btn" id="tableUndo" title="撤销上一次编辑、勾选或排序" disabled>撤销</button>
+            <button class="link-btn" id="tableRedo" title="重做上一次编辑、勾选或排序" disabled>重做</button>
           </div>
         </div>
         <div class="ts-actions">
@@ -146,12 +148,14 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
             <div><span id="tableRowCount"></span><span id="tableReviewHint"></span></div>
             <button class="link-btn" id="tableReview">核对已选</button>
           </div>
-          <div class="ts-line"><span class="ts-note" id="tableDimensions" aria-live="polite"></span>
+          <div class="ts-line ts-preview-tools"><span class="ts-note" id="tableDimensions" aria-live="polite"></span>
+            ${heightControls()}
             <button class="link-btn" id="tableExpand" disabled>放大预览</button></div>
           <div class="ts-scroll ts-grid" id="tablePreview"></div>
           <div id="tablePreviewPage"></div>
           <div class="ts-line ts-bottom">
             <button class="btn btn--outline btn--sm" id="tableCopy" disabled>复制表格</button>
+            ${editControls()}
             <button class="btn btn--primary" id="tableExport" disabled>导出表格</button>
           </div>
           <p class="ts-note" id="tableGate"></p>
@@ -165,6 +169,15 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       <div class="ts-modal-body" id="tsDialogBody"></div>
     </dialog>`;
 
+  const heights = initRowHeights(root);
+  const edits = initTableEditor(root, {
+    getRow: id => rowMap.get(id), getColumn: id => colMap.get(id),
+    getTitle: row => preview.displayed.includes(titleColumn) ? edits.value(row, titleColumn).trim().slice(0, 48) : '',
+    commit(patch) {
+      recordChange({cells:edits.apply(patch)});
+      renderPreview(true);
+    },
+  });
   const modal = $('tableDialog');
   const modalBody = $('tsDialogBody');
   for (const button of all('[data-ts-jump]')) {
@@ -222,10 +235,10 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       showToast('请等待选表操作完成。', 'err');
       return false;
     }
-    return !dirty || window.confirm(action + '会丢失当前未导出的选表结果，继续吗？');
+    return !(dirty || edits.pending) || window.confirm(action + '会丢失当前未导出的选表结果，继续吗？');
   }
   window.addEventListener('beforeunload', event => {
-    if (busy || dirty) {
+    if (busy || dirty || edits.pending) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -254,6 +267,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       }
       close();
       table = data;
+      heights.reset();
+      edits.reset();
       history = table.history;
       rowMap = new Map(data.rows.map(row => [row.id, row]));
       colMap = new Map(data.columns.map(col => [col.id, col]));
@@ -310,6 +325,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     if (!outputId) return;
     open('存入产品资料中心', '<label>资料表名称<input class="input" id="tsCenterName" maxlength="60"></label>' +
       note('将当前工作表的全部 ' + table.rows.length + ' 行、同行原图和当前分级保存在本机。只勾选部分行不会缩小保存范围。') +
+      (edits.size ? note('成表预览中的 ' + edits.size + ' 格手动修改仅随本次成表导出，不写入资料中心。') : '') +
       note('资料按默认输出目录分开。内部及敏感列仅供选表，公开权限需另行确认。原表更新后请重新导入。') +
       '<div class="ts-end"><button type="button" class="btn btn--primary" id="tsCenterConfirm">确认存入</button></div>');
     $('tsCenterName').value = table.name.slice(0,60);
@@ -525,16 +541,23 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     </div>`;
     $(id).onclick = ({ target }) => { if (target.hasAttribute('data-ts-page')) action(Number(target.dataset.tsPage)); };
   }
-  // Keep only row and column IDs for this source. Replacing data, changing
-  // permissions or applying another schema clears both stacks.
+  // Selection history keeps IDs, edit history keeps inverse patches. Replacing
+  // data, changing permissions or applying another schema clears both stacks.
   function selectionState() { return { rows: [...selection], cols: [...columns] }; }
   function updateChanges() {
     $('tableUndo').disabled = !undo.length;
     $('tableRedo').disabled = !redo.length;
+    if ($('tsWideUndo')) {
+      $('tsWideUndo').disabled = !undo.at(-1)?.cells;
+      $('tsWideRedo').disabled = !redo.at(-1)?.cells;
+    }
   }
   function remember(previous) {
     if (previous.rows.length === selection.size && previous.rows.every(id => selection.has(id)) &&
         previous.cols.length === columns.length && previous.cols.every((id, i) => id === columns[i])) return;
+    recordChange(previous);
+  }
+  function recordChange(previous) {
     undo.push(previous);
     if (undo.length > 20) undo.shift();
     redo.length = 0;
@@ -543,8 +566,15 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   }
   function replay(from, to) {
     if (!from.length) return;
-    to.push(selectionState());
     const prior = from.pop();
+    if (prior.cells) {
+      to.push({cells:edits.apply(prior.cells)});
+      dirty = true;
+      updateChanges();
+      renderPreview(true);
+      return;
+    }
+    to.push(selectionState());
     selection = new Set(prior.rows);
     columns = prior.cols.filter(allowed);
     dirty = true;
@@ -826,9 +856,13 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     renderTree();
   };
 
-  function cell(row, id) {
+  const lines = text => `<span class="ts-lines">${h(text)}</span>`;
+  function cell(row, id, compact = false) {
     const image = hasImage(row, id) ? `<img loading="lazy" alt="${h(label(id))}" src="/api/table/image?${h(new URLSearchParams({ token: table.token, rowId: row.id, columnId: id }))}" />` : '';
-    return image + h(row.cells[id]);
+    const value = compact ? edits.value(row, id) : row.cells[id];
+    if (!compact) return image + h(value);
+    if (!image) return lines(value);
+    return value ? `<div class="ts-mixed">${image}${lines(value)}</div>` : image;
   }
   function detail(row) {
     open(productTitle(row), `${note('原始资料 · ' + row.sheet + ' 第 ' + row.rowNumber + ' 行，仅在本机查看。')}
@@ -1123,9 +1157,9 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     const differences = compare && $('tableDifferences').checked && rows.length > 1;
     const displayed = columns.filter(id => {
       if (compare && id === titleColumn) return true;
-      const present = row => hasImage(row, id) || row.cells[id]?.trim();
+      const present = row => hasImage(row, id) || edits.value(row, id).trim();
       if ($('tableHideEmpty').checked && !rows.some(({ row }) => present(row))) return false;
-      return !differences || rows.some(({ row }) => hasImage(row, id) || row.cells[id] !== rows[0].row.cells[id]);
+      return !differences || rows.some(({ row }) => hasImage(row, id) || edits.value(row, id) !== edits.value(rows[0].row, id));
     });
     if (compare && displayed.includes(titleColumn)) {
       displayed.splice(displayed.indexOf(titleColumn), 1);
@@ -1144,20 +1178,21 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     return { compare, rows, displayed, headings, height, width, issues };
   }
 
-  function renderPreview() {
-    previewPage = 0;
+  function renderPreview(keepPosition = false) {
+    if (!keepPosition) previewPage = 0;
     const count = selection.size;
     $('tableSort').disabled = $('tableShowLevels').disabled = !canGroup();
     $('tableDifferences').disabled = !comparing() || count < 2;
     if ($('tableDifferences').disabled) $('tableDifferences').checked = false;
     preview = compose();
     const { issues, height, width } = preview;
+    previewPage = Math.min(previewPage, Math.max(0, Math.ceil(height / perPage) - 1));
     $('tableDimensions').textContent = issues.length ? '请核对产品和参数' : `成表 ${height} 行 × ${width} 列`;
     $('tableExpand').disabled = $('tableCopy').disabled = $('tableExport').disabled = !!issues.length;
     $('tableGate').textContent = !active() ? '导出文件前请先选择输出目录。' :
       sourceDir ? '本次输出到 ' + sourceDir : '';
     $('tableGate').hidden = !$('tableGate').textContent;
-    $('tablePreview').scrollTop = 0;
+    if (!keepPosition) $('tablePreview').scrollTop = 0;
     paintGrid();
   }
 
@@ -1167,31 +1202,53 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     const { issues, rows, displayed, headings, compare, height } = preview;
     const start = previewPage * perPage;
     const page = wide ? 'tsWidePage' : 'tablePreviewPage';
+    edits.sync(issues.length ? 0 : edits.selected(selection, displayed).length, !issues.length);
+    for (const controls of all('.ts-height')) controls.hidden = !!issues.length;
     if (issues.length) {
       grid.innerHTML = `<div class="ts-empty">${h(issues[0])}</div>`;
       $(page).replaceChildren();
       return;
     }
     const remove = row => `<button data-ts-remove="${h(row.id)}" aria-label="移除 ${h(titleOf(row))}" title="从成表移除">×</button>`;
-    const entry = (item, i) => i < headings.length ? h(item.path[i]) : cell(item.row, displayed[i - headings.length]);
+    const editAttrs = (row, id) => {
+      if (id === 'sourceSheet' || colMap.get(id).virtual) return ' title="来源信息只读"';
+      const changed = edits.changed(row, id);
+      return ` data-ts-edit-row="${h(row.id)}" data-ts-edit-col="${h(id)}" tabindex="0"` +
+        (changed ? ' class="ts-edited" title="已修改，点击编辑或恢复原值"' : ' title="点击修改或补填文字"');
+    };
+    const entry = (item, i) => {
+      if (i < headings.length) return '<td title="分类由原始资料生成">' + lines(item.path[i]) + '</td>';
+      const id = displayed[i - headings.length];
+      return `<td${editAttrs(item.row, id)}>${cell(item.row, id, true)}</td>`;
+    };
+    const rowHead = content => `<th scope="row"><div class="ts-row-tools">${rowTools()}${content}</div>${resizeHandle()}</th>`;
     let head, body = '';
     if (compare) {
-      head = `<th>${h(label(titleColumn))}</th>` + list(rows, ({ row }) => `<th>${cell(row, titleColumn)} ${remove(row)}</th>`);
+      head = `<th>${h(label(titleColumn))}</th>` + list(rows, ({ row }) => `<th${editAttrs(row, titleColumn)}><div class="ts-row-tools">${cell(row, titleColumn, true)}${remove(row)}</div></th>`);
       const fields = [...headings, ...displayed.slice(1).map(label)];
       for (let i = start; i < Math.min(start + perPage, height); i++) {
         const at = i < headings.length ? i : i + 1;
-        body += `<tr><th>${h(fields[i])}</th>${list(rows, item => `<td>${entry(item, at)}</td>`)}</tr>`;
+        const key = i < headings.length ? 'level-' + i : 'field-' + displayed[at - headings.length];
+        body += `<tr data-ts-preview-row="${h(key)}">${rowHead(lines(fields[i]))}${list(rows, item => entry(item, at))}</tr>`;
       }
     } else {
-      head = '<th aria-label="移除"></th>' + list([...headings, ...displayed.map(label)], name => `<th>${h(name)}</th>`);
+      head = '<th aria-label="行操作" title="点箭头展开，拖动下沿调整行高">操作</th>' + list([...headings, ...displayed.map(label)], name => `<th>${h(name)}</th>`);
       body = list(rows.slice(start, start + perPage), item =>
-        `<tr><th>${remove(item.row)}</th>${list([...headings, ...displayed], (_, i) => `<td>${entry(item, i)}</td>`)}</tr>`);
+        `<tr data-ts-preview-row="item-${h(item.row.id)}">${rowHead(remove(item.row))}${list([...headings, ...displayed], (_, i) => entry(item, i))}</tr>`);
     }
     grid.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    heights.paint(grid);
     pager(page, height, previewPage, i => { previewPage = i; grid.scrollTop = 0; paintGrid(); });
   }
   $('tableExpand').onclick = () => {
-    open('成表预览', '<div class="ts-grid ts-scroll" id="tsWideGrid"></div><div id="tsWidePage"></div>', true);
+    open('成表预览', '<div class="ts-line ts-preview-tools">' + heightControls() +
+      note('拖动首列下沿调节单行，双击还原。行高仅影响预览。') +
+      '</div><div class="ts-grid ts-scroll" id="tsWideGrid"></div><div id="tsWidePage"></div>' +
+      '<div class="ts-line">' + editControls() + '<div class="ts-actions"><button class="link-btn" id="tsWideUndo">撤销编辑</button>' +
+      '<button class="link-btn" id="tsWideRedo">重做编辑</button></div></div>', true);
+    $('tsWideUndo').onclick = $('tableUndo').onclick;
+    $('tsWideRedo').onclick = $('tableRedo').onclick;
+    updateChanges();
     paintGrid();
   };
 
@@ -1548,12 +1605,16 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     return {
       ...settings(), title: preview.compare ? '产品对比' : '产品选表',
       columns: preview.displayed, rowIds: preview.rows.map(item => item.row.id),
+      edits: edits.selected(selection, preview.displayed),
       sort: $('tableSort').checked, summary: false, manifest: false, formats: ['xlsx'],
     };
   }
 
   function safetyNotes(summary = false) {
     const messages = [];
+    const count = edits.selected(selection, preview.displayed).length;
+    if (count) messages.push(`本表含 ${count} 格手动修改，按文字导出。请核对内容和公开范围。`);
+    if (edits.size > count) messages.push(`当前未显示的 ${edits.size - count} 格修改不随本表输出。`);
     if (outsideRows.size) messages.push('表中含产品搜索外的 ' + outsideRows.size + ' 款产品。');
     const hidden = preview.displayed.filter(id => outsideColumns.has(id));
     if (hidden.length) messages.push('表中含参数搜索外的列「' + hidden.map(label).join('、') + '」。');
@@ -1643,7 +1704,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
         includeImages: !count || (!$('tsIncludeImages').disabled && $('tsIncludeImages').checked),
         manifest: $('tsManifest').checked, outRoot: active(),
       });
-      dirty = false;
+      dirty = opts.edits.length !== edits.size;
       history = result.history;
       lastTitle = title;
       open('导出完成', `<h4>${h(fileNames(result))}</h4>${note(result.outDir)}${warn(result.warnings)}
@@ -1781,6 +1842,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     if (!remove) return active;
     if (!active) { delete table.catalogId; return; }
     table = rowMap = colMap = schema = selection = groups = matching = branches = preview = lookup = null;
+    edits.reset();
+    heights.reset();
     dirty = false;
     undo.length = redo.length = 0;
     $('tableSources').hidden = false;

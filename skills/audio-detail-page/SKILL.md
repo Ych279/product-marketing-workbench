@@ -101,6 +101,7 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 
 ### 使用 MCP 交付图片
 
+* 先核对 `tools/list` 和 `workbench_status.scope`。专用连接的 `flyer` 只处理详情彩页，`ecommerce` 只处理电商，`design` 支持两者。双出图质检分别检查彩页的顶层 `ok` 和电商的 `ecommerce.ok`。专用连接不提供更改默认目录、选表和商品上架工具。目录须在工作台顶部设置。需要其他功能时向用户说明所需范围，不自行切换为全部工具。
 * 先查 `workbench_status`，核对工作空间、默认 `outputRoot` 与对应的 `renderSelections[workflowId]`。也可查 `workbench_list_templates` 的 `selection`。按 `source` 区分外部模式已同步的选择（`mcp`）、本机已保存的默认设置（`studio`）和原工作流规则（`workflow`）。「跟随本机默认」可取消当前工作流的单独选择。若当前选择的 `available` 为 `false`，告知用户原因，不得自行换用其他模板或移除 Logo。
 * 准备好真实产品资料。工作台内的产品使用 `workbench_status` 列出的目录名 `sku`，外部产品使用用户授权且含 `spec.yaml` 的绝对目录 `dir`。逐款用 `workbench_qa_check` 检查，仅传一种来源。质检通过后，详情彩页调用 `workbench_run_pdp`，电商调用 `workbench_run_ecommerce`。出图只需传相同来源，建议同时带上本次查询的 `outputId`。省略 `outRoot` 和版式参数，工具将读取同一工作空间的最新设置。读取工作流、模板、素材和质检结果都不会生成图片。
 * 用户明确要求手动覆盖时才传相应版式参数，显式参数优先。用户指定使用复制指令时，核对 `workbench_status` 的 `outputId` 与指令一致，保留指令中的标识、模板、Logo 和导出参数。工作空间或路径不匹配时请停止并说明。禁止丢弃或替换标识重试。只有用户明确要求修改默认位置时才调用 `workbench_set_output_root`。

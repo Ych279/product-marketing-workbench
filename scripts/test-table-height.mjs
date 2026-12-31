@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { chromium } from 'playwright-core';
+import ExcelJS from 'exceljs';
+import { requireLocalBrowser } from '../core/browser.mjs';
+import { prepareDesktopWorkspace } from '../core/desktop-workspace.mjs';
+import { requireOutputRoot, saveWorkbenchConfig } from '../core/config.mjs';
+import { startStudioServer } from '../core/studio/server.mjs';
+import { speaker } from './fixture-large-table.mjs';
+
+const {values} = parseArgs({options:{'out-root':{type:'string'}}});
+const appRoot = path.resolve(import.meta.dirname,'..');
+const parent = fs.realpathSync(os.tmpdir());
+const tmp = fs.mkdtempSync(path.join(parent,'pmw-height-'));
+const description = ['额定功率 60 W（8 Ω）','频率范围 55 Hz 至 18 kHz','双分频系统','桌面与吊装两种安装方式',
+  '低音单元 8 英寸','高音单元 1 英寸','模拟参数，供布局测试','最后一项也要保留'].join('\n');
+let browser, server, shots;
+try {
+  const rootDir = prepareDesktopWorkspace({appRoot,workspace:path.join(tmp,'workspace')});
+  const outputRoot = requireOutputRoot({rootDir,outRootOverride:path.join(tmp,'output')});
+  saveWorkbenchConfig(rootDir,{paths:{outputRoot}});
+  if (values['out-root']) {
+    const out = requireOutputRoot({rootDir,outRootOverride:values['out-root']});
+    fs.mkdirSync(out,{recursive:true});
+    shots = fs.mkdtempSync(path.join(out,'preview-'));
+    console.log(shots);
+  }
+  const book = new ExcelJS.Workbook();
+  const tab = book.addWorksheet('模拟音箱');
+  tab.addRow(['型号','产品名称','产品图片','产品参数','净重','市场报价']);
+  const png = speaker('#285a88');
+  const imageId = book.addImage({buffer:png,extension:'png'});
+  for (let i=0; i<83; ++i) {
+    const row = tab.addRow(['LAB-'+(100+i),['会议音箱','桌面音箱','壁挂音箱'][i%3],'',
+      i%3===0 ? description : i%3===1 ? '额定功率 30 W（8 Ω）' : '两分频\n额定功率 50 W（8 Ω）',4+i%5+' kg',1680+i]);
+    if (i<9 && i%3!==1) tab.addImage(imageId,{tl:{row:row.number-1,col:2},ext:{width:120,height:80}});
+  }
+  const file = path.join(tmp,'模拟会议设备.xlsx');
+  await book.xlsx.writeFile(file);
+  const desktopSession = randomBytes(32).toString('hex');
+  const studio = await startStudioServer({rootDir,port:0,autoCheck:false,desktopSession,fetchImpl:()=>{throw Error('offline');}});
+  server = studio.server;
+  browser = await chromium.launch({executablePath:requireLocalBrowser(),headless:true,args:['--no-proxy-server',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']});
+  const page = await browser.newPage({viewport:{width:1510,height:930}});
+  page.setDefaultTimeout(12000);
+  const errors = [], changes = [];
+  await page.route('**/*',route=>{
+    const req=route.request();
+    if (new URL(req.url()).origin!==studio.url) return route.abort();
+    if (req.method()==='POST') changes.push(new URL(req.url()).pathname);
+    return route.continue({headers:{...req.headers(),'x-pmw-session':desktopSession}});
+  });
+  const ui = selector => page.locator(selector);
+  const snap = async name => {
+    if (shots) await page.screenshot({path:path.join(shots,name+'.png'),style:'#toast{visibility:hidden}'});
+  };
+  const rows = ui('#tablePreview tbody tr');
+  const heights = locator => locator.evaluateAll(all=>all.slice(0,3).map(el=>el.offsetHeight));
+  const wide = ui('#tsWideGrid tbody tr');
+  const manual = ui('#tsPreviewPanel [data-ts-height=manual]');
+  const auto = ui('#tsPreviewPanel [data-ts-height=auto]');
+  const number = ui('#tsPreviewPanel [data-ts-manual] input[type=number]');
+  const close = () => ui('#tableDialog [data-ts-close]').first().click();
+  const drag = async (handle,amount) => {
+    const box = await handle.boundingBox();
+    const x=box.x+box.width/2, y=box.y+box.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x,y+amount,{steps:5});
+    await page.mouse.up();
+  };
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(studio.url);
+  await page.waitForFunction(()=>window.workbenchReady);
+  await ui('[data-view=table]').click();
+  await ui('#tableFile').setInputFiles(file);
+  await ui('#tableDesk:visible, #tableStatus[data-tone=err]:visible').first().waitFor();
+  assert.ok(await ui('#tableDesk').isVisible(),await ui('#tableStatus').textContent());
+  await ui('#tableSelectAll').click();
+  await rows.first().locator('img').evaluate(img=>img.decode());
+  const initial=await heights(rows);
+  console.log('自动行高',initial);
+  await snap('01-智能适配');
+  assert.ok(initial[0]<=64 && initial[1]<=32 && initial[2]>initial[1] && initial[2]<=64);
+  assert.doesNotMatch(await ui('#tablePreview').innerText(),/1680/);
+  const requests=changes.length;
+  const openRow=rows.first().locator('[data-ts-unfold]');
+  await openRow.click();
+  assert.ok((await heights(rows))[0]>140);
+  assert.match(await rows.first().innerText(),/最后一项也要保留/);
+  await openRow.click();
+  assert.deepEqual(await heights(rows),initial);
+  await manual.click();
+  await number.fill('28');
+  await number.press('Enter');
+  await snap('02-手动紧凑');
+  assert.deepEqual(await heights(rows),[28,28,28]);
+  await ui('#tsPreviewPanel [data-ts-manual] input[type=range]').fill('50');
+  assert.equal(await number.inputValue(),'50');
+  assert.deepEqual(await heights(rows),[50,50,50]);
+  const handle=rows.first().locator('[data-ts-resize]');
+  await drag(handle,23);
+  assert.deepEqual(await heights(rows),[73,50,50]);
+  await ui('#tablePreviewPage [data-ts-page="1"]').click();
+  assert.deepEqual(await heights(rows),[50,50,50]);
+  await ui('#tablePreviewPage [data-ts-page="0"]').click();
+  assert.deepEqual(await heights(rows),[73,50,50]);
+  await ui('#tableExpand').click();
+  assert.deepEqual(await heights(wide),[73,50,50]);
+  await snap('03-放大预览');
+  await wide.first().locator('[data-ts-resize]').dblclick();
+  assert.equal((await heights(wide))[0],50);
+  await ui('#tsDialogBody [data-ts-manual] input[type=number]').fill('36');
+  await close();
+  assert.deepEqual(await heights(rows),[36,36,36]);
+  assert.equal(await number.inputValue(),'36');
+  assert.equal(changes.length,requests,'调整预览不得请求服务或触发导出');
+  await ui('[data-ts-bulk=none]').click();
+  await ui('[data-ts-row]').nth(0).check();
+  await ui('[data-ts-row]').nth(1).check();
+  await ui('#tableCompare').click();
+  assert.deepEqual(await heights(rows),[36,36,36]);
+  await auto.click();
+  const compared=await heights(rows);
+  assert.ok(compared[0]<=32 && compared[1]<=64 && compared[2]<=64);
+  await rows.nth(1).locator('[data-ts-resize]').press('Shift+ArrowDown');
+  assert.equal((await heights(rows))[1],compared[1]+10);
+  await ui('#tsPreviewPanel [data-ts-reset-rows]').click();
+  assert.deepEqual(await heights(rows),compared);
+  await snap('04-产品对比');
+  await ui('#tableNormal').click();
+  await manual.click();
+  await number.fill('500');
+  await number.press('Enter');
+  assert.equal(await number.inputValue(),'240');
+  await number.fill('32');
+  await number.press('Enter');
+  await page.setViewportSize({width:620,height:860});
+  await ui('#tsPreviewPanel').scrollIntoViewIfNeeded();
+  await snap('05-窄窗口');
+  assert.ok(await ui('#tsPreviewPanel').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal((await heights(rows))[0],32);
+  await page.setViewportSize({width:1510,height:930});
+  await ui('#tableExport').click();
+  await ui('#tsAcknowledge').check();
+  const done=page.waitForResponse(r=>r.url()===studio.url+'/api/table/export');
+  await ui('#tableExportGo').click();
+  const receipt=await (await done).json();
+  assert.ok(receipt.files?.length,receipt.error);
+  const saved=new ExcelJS.Workbook();
+  await saved.xlsx.readFile(receipt.files[0]);
+  const sheet=saved.worksheets[0];
+  assert.equal(sheet.getCell('D2').value,description);
+  assert.equal(sheet.getImages().length,1);
+  assert.ok(Buffer.from(saved.getImage(sheet.getImages()[0].imageId).buffer).equals(png));
+  assert.deepEqual(errors,[]);
+  console.log('✓ 常规表、对比表、放大、行高调节与还原、翻页、窄窗口、完整文字和原图导出。');
+} finally {
+  await browser?.close();
+  server?.close();
+  if (path.dirname(fs.realpathSync(tmp))===parent && path.basename(tmp).startsWith('pmw-height-')) {
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+}

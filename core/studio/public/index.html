@@ -1168,8 +1168,18 @@
                 <h3><label for="mcpConfigTextarea">连接外部客户端</label></h3>
                 <button class="btn btn--primary btn--sm" id="btnCopyMcp">复制 MCP 配置</button>
               </div>
-              <p>将配置粘贴到客户端的 MCP 设置中，启动服务后让助手调用 <code>workbench_status</code> 核对工作空间。</p>
+              <fieldset id="mcpScope" aria-describedby="mcpScopeHint">
+                <legend>工具范围（仅预览和复制）</legend>
+                <div class="mcp-options">
+                  <label><input type="radio" name="mcpScope" value="all" checked />全部工具</label>
+                  <label><input type="radio" name="mcpScope" value="design" />彩页和电商</label>
+                  <label><input type="radio" name="mcpScope" value="flyer" />仅详情彩页</label>
+                  <label><input type="radio" name="mcpScope" value="ecommerce" />仅电商详情页</label>
+                </div>
+              </fieldset>
+              <p id="mcpScopeHint" role="status"></p>
               <textarea id="mcpConfigTextarea" class="code-editor" readonly spellcheck="false"></textarea>
+              <p class="mcp-install">在客户端的 MCP 设置中替换原工作台配置，保留其他服务。重启 MCP 后，让助手调用 <code>workbench_status</code> 核对工作空间和工具范围。</p>
               <p class="muted-hint" id="mcpEntryNote"></p>
               <p class="muted-hint">配置包含本机路径，不含内置模型密钥。只连接可信客户端，并核对它的数据发送设置。</p>
             </section>
@@ -1183,15 +1193,18 @@
                 </li>
                 <li>
                   <strong>选好模板、Logo 和导出内容</strong>
-                  <p>在「外部 AI（MCP）」模式选择版式。详情彩页可单选或多选导出内容，例如只要 JPG 长图，或同时要离线网页。显示「已同步」后，直接告诉已连接的 AI 产品型号或资料目录和出图类型，无需复制指令。</p>
-                  <p>电商「单个产品」为一个型号设计主图和详情。「同系列产品」用一页对比可选型号，请在外部对话中提供系列名称、2–8 个同系列型号和授权的资料来源。各款保留自己的原图和参数。</p>
-                  <p>选择出图范围、张数和场景后，可复制指令交给已连接新版工作台 MCP 的外部 AI。无需内置 API Key。只在同意向客户端提供图片时授权查看缩略图。</p>
-                  <p>制作套装时，在电商「多产品搭配」保存常用要求，再在外部对话中指定可用的产品表。AI 可自动选品、补齐指定型号或按清单搭配。只用一次的要求直接在对话里说明。</p>
-                  <div class="mcp-links"><button type="button" class="link-btn" id="mcpPdp">详情彩页 →</button><button type="button" class="link-btn" id="mcpEcom">电商详情页 →</button></div>
+                  <p>在「外部 AI（MCP）」模式选择版式。显示「已同步」后，直接告诉已连接的 AI 产品型号或资料目录和出图类型。</p>
+                  <p data-mcp-for="flyer">详情彩页可单选或多选导出内容，例如只要 JPG 长图，或同时要离线网页。使用 AI 图片处理时，请分别确认看图和修复授权。</p>
+                  <p data-mcp-for="ecommerce">电商「单个产品」为一个型号设计主图和详情。「同系列产品」用一页对比可选型号，请提供系列名称、2–8 个同系列型号和授权的资料来源。各款保留自己的原图和参数。</p>
+                  <p data-mcp-for="ecommerce">选择出图范围、张数和场景后，可复制指令交给外部 AI。只在同意向客户端提供图片时授权查看缩略图。</p>
+                  <p data-mcp-for="ecommerce">制作套装时，在「多产品搭配」保存常用要求，再在外部对话中指定可用的产品表。AI 可自动选品、补齐指定型号或按清单搭配。</p>
+                  <div class="mcp-links"><button type="button" class="link-btn" id="mcpPdp" data-mcp-for="flyer">详情彩页 →</button><button type="button" class="link-btn" id="mcpEcom" data-mcp-for="ecommerce">电商详情页 →</button></div>
                 </li>
                 <li>
                   <strong>在「MCP 导出」核对成品</strong>
-                  <p>例如「用工作台给型号 S-02 出详情彩页」。请核对成品目录、文件类型和数量。只查询设置或质检不会生成文件。</p>
+                  <p data-mcp-for="flyer">例如「用工作台给型号 S-02 出详情彩页」。</p>
+                  <p data-mcp-for="ecommerce">例如「用工作台给型号 S-02 出电商详情页」。</p>
+                  <p>请核对成品目录、文件类型和数量。只查询设置或质检不会生成文件。</p>
                 </li>
               </ol>
             </section>
@@ -1209,22 +1222,28 @@
           <details class="card mcp-tools">
             <summary>查看外部客户端可调用的工具</summary>
             <div class="planned-steps" style="margin-top:12px;">
-              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看默认输出目录、模板与 Logo、已共享的搭配要求、可用型号及环境状态</span></div>
-              <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查询当前选择、可用模板和平台预设，按需列出 Logo 名称和编号</span></div>
-              <div class="planned-step"><strong>workbench_new_sku</strong><br><span class="muted-hint">一键初始化新产品型号目录与初始模板</span></div>
-              <div class="planned-step"><strong>workbench_inspect_ecommerce</strong><br><span class="muted-hint">整理指定型号或授权目录的素材、参数和待核对项</span></div>
-              <div class="planned-step"><strong>workbench_catalog_ecommerce</strong><br><span class="muted-hint">从授权的产品表或已建档型号中整理候选产品</span></div>
-              <div class="planned-step"><strong>workbench_compose_ecommerce</strong><br><span class="muted-hint">核对选中型号和数量，按产品分别准备套装素材与参数</span></div>
-              <div class="planned-step"><strong>workbench_view_ecommerce_assets</strong><br><span class="muted-hint">经用户授权后，按编号查看指定产品图缩略图</span></div>
-              <div class="planned-step"><strong>workbench_design_ecommerce</strong><br><span class="muted-hint">按素材和参数编号编排主图与详情，预检通过后保存方案</span></div>
-              <div class="planned-step"><strong>workbench_attach_ecommerce_scenes</strong><br><span class="muted-hint">接入外部 AI 生成的空场景，产品用原图，白底图跳过</span></div>
-              <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">核对全部产品图、表格配图、广告法与功率阻抗口径</span></div>
-              <div class="planned-step"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板导出 2x 超清产品详情彩页长图与分段图</span></div>
-              <div class="planned-step"><strong>workbench_run_ecommerce</strong><br><span class="muted-hint">按已保存的方案导出轮播主图、详情长图与切片，或沿用普通详情页</span></div>
-              <div class="planned-step"><strong>workbench_table_inspect</strong><br><span class="muted-hint">查看工作表、字段、行数和来源摘要</span></div>
-              <div class="planned-step"><strong>workbench_table_apply_schema</strong><br><span class="muted-hint">按列或分级方案预览产品树</span></div>
-              <div class="planned-step"><strong>workbench_table_export</strong><br><span class="muted-hint">按指定行列生成产品表</span></div>
-              <div class="planned-step"><strong>workbench_set_output_root</strong><br><span class="muted-hint">按用户明确指令保存本机默认输出路径（绝不进 Git）</span></div>
+              <div class="planned-step"><strong>workbench_status</strong><br><span class="muted-hint">查看工作空间、默认输出目录、模板与 Logo、可用型号及环境状态</span></div>
+              <div class="planned-step"><strong>workbench_list_templates</strong><br><span class="muted-hint">查看当前选择和可用模板，按需列出 Logo 名称和编号</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_new_sku</strong><br><span class="muted-hint">一键初始化新产品型号目录与初始模板</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_inspect_ecommerce</strong><br><span class="muted-hint">整理指定型号或授权目录的素材、参数和待核对项</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_catalog_ecommerce</strong><br><span class="muted-hint">从授权的产品表或已建档型号中整理候选产品</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_compose_ecommerce</strong><br><span class="muted-hint">按选中型号分别准备套装或同系列产品的素材与参数</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_view_ecommerce_assets</strong><br><span class="muted-hint">经用户授权后，按编号查看指定产品图缩略图</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_prepare_ecommerce_repairs</strong><br><span class="muted-hint">经用户授权后，准备电商修复副本，待用户在工作台确认</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_design_ecommerce</strong><br><span class="muted-hint">按素材和参数编号编排主图与详情，预检通过后保存方案</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_attach_ecommerce_scenes</strong><br><span class="muted-hint">接入外部 AI 生成的空场景，产品用原图，白底图跳过</span></div>
+              <div class="planned-step"><strong>workbench_qa_check</strong><br><span class="muted-hint">出图前核对产品图、参数和文案</span></div>
+              <div class="planned-step" data-mcp-for="flyer"><strong>workbench_inspect_flyer_photos</strong><br><span class="muted-hint">检查指定型号的彩页产品图及处理设置</span></div>
+              <div class="planned-step" data-mcp-for="flyer"><strong>workbench_view_flyer_photos</strong><br><span class="muted-hint">经用户授权后，对比彩页产品图缩略图</span></div>
+              <div class="planned-step" data-mcp-for="flyer"><strong>workbench_prepare_flyer_repairs</strong><br><span class="muted-hint">经用户授权后，准备彩页修复副本，待用户在工作台确认</span></div>
+              <div class="planned-step" data-mcp-for="flyer"><strong>workbench_run_pdp</strong><br><span class="muted-hint">按所选模板和导出内容生成详情彩页</span></div>
+              <div class="planned-step" data-mcp-for="ecommerce"><strong>workbench_run_ecommerce</strong><br><span class="muted-hint">按已保存的方案导出轮播主图、详情长图与切片，或沿用普通详情页</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_inspect_listing</strong><br><span class="muted-hint">核对指定商品的上架资料和图片编号</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_prepare_listing</strong><br><span class="muted-hint">准备本机上架草稿，发布须由用户在商家后台确认</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_table_inspect</strong><br><span class="muted-hint">查看工作表、字段、行数和来源摘要</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_table_apply_schema</strong><br><span class="muted-hint">按列或分级方案预览产品树</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_table_export</strong><br><span class="muted-hint">按指定行列生成产品表</span></div>
+              <div class="planned-step" data-mcp-for="all"><strong>workbench_set_output_root</strong><br><span class="muted-hint">按用户明确指令保存本机默认输出路径（绝不进 Git）</span></div>
             </div>
           </details>
         </div>

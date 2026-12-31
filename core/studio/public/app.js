@@ -2167,6 +2167,24 @@ function switchSubtab(name) {
   if (name === 'editor') return loadProductEditorData();
 }
 
+function renderMcpConfig() {
+  const state = appState.serverState;
+  const scope = $('mcpScope').querySelector('input:checked').value;
+  const config = scope === 'all' ? state?.mcpConfig : state?.scopedMcpConfigs?.[scope];
+  const view = $('view-mcp');
+  for (const item of view.querySelectorAll('[data-mcp-for]')) {
+    const group = item.dataset.mcpFor;
+    item.hidden = !(scope === 'all' || group === scope || (scope === 'design' && ['flyer','ecommerce'].includes(group)));
+  }
+  const count = view.querySelectorAll('.mcp-tools .planned-step:not([hidden])').length;
+  $('mcpConfigTextarea').value = config ? JSON.stringify(config, null, 2) : '';
+  $('btnCopyMcp').disabled = !config;
+  $('mcpScopeHint').textContent = !config ? '当前服务不支持此范围，请更新工作台后重试。'
+    : `共 ${count} 个工具。` + (scope === 'all'
+      ? '包含出图、选表、上架草稿等功能。'
+      : '只加载所选出图工具。请停用原来的全量连接，避免重复加载。');
+}
+
 async function loadState(preservePreview = false) {
   const [state] = await Promise.all([api('/api/state'), brand.load()]);
   appState.serverState = state;
@@ -2186,7 +2204,7 @@ async function loadState(preservePreview = false) {
   syncControlsFromActiveRenderState();
   renderWorkflowEditor();
   renderModelSettings();
-  $('mcpConfigTextarea').value = JSON.stringify(state.mcpConfig, null, 2);
+  renderMcpConfig();
   $('mcpEntryNote').textContent = !state.desktop ? '浏览器版移动目录后需重新复制配置。' :
     state.mcpConfig?.mcpServers?.['product-marketing-workbench']?.command?.endsWith('MCP.exe')
       ? '已使用固定入口。第一次请替换旧配置。以后同机同工作空间升级，只需重启 MCP 服务。'
@@ -2867,6 +2885,7 @@ function bindEvents() {
   $('btnSaveKbYaml').onclick = () => saveSettings('知识库配置', 'kbYamlTextarea');
 
   // External clients only receive the launcher configuration, never model settings.
+  $('mcpScope').addEventListener('change', renderMcpConfig);
   $('mcpChooseOutput').onclick = () => pickDefaultOutput();
   for (const [button, view] of [['mcpPdp', 'pdp'], ['mcpEcom', 'ecom']]) {
     $(button).onclick = () => {
@@ -2878,7 +2897,8 @@ function bindEvents() {
     };
   }
   $('btnCopyMcp').addEventListener('click', async () => {
-    const text = JSON.stringify(appState.serverState.mcpConfig, null, 2);
+    const text = $('mcpConfigTextarea').value;
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       showToast('已复制 MCP 配置。请粘贴到外部 AI 客户端的 MCP 设置中。', 'ok');

@@ -891,15 +891,17 @@ export function createStudioServer({
           }));
 
         const mcpServerPath = path.join(appRoot, 'core', 'mcp', 'server.mjs');
-        const mcpConfig = {
-          mcpServers: {
-            'product-marketing-workbench': (desktop && installedMcp(rootDir, appRoot)) || {
-              command: desktop ? process.execPath : 'node',
-              ...(desktop ? { env: { PMW_DESKTOP_WORKSPACE: rootDir } } : {}),
-              args: [mcpServerPath],
-            },
-          },
+        const mcpEntry = (desktop && installedMcp(rootDir, appRoot)) || {
+          command: desktop ? process.execPath : 'node',
+          ...(desktop ? { env: { PMW_DESKTOP_WORKSPACE: rootDir } } : {}),
+          args: [mcpServerPath],
         };
+        const mcpName = 'product-marketing-workbench';
+        const mcpConfig = { mcpServers: { [mcpName]: mcpEntry } };
+        // Each snippet is independent. A scoped connection must never also start the full server.
+        const scopedMcpConfigs = Object.fromEntries(['design', 'flyer', 'ecommerce'].map(scope => [
+          scope, { mcpServers: { [mcpName + '-' + scope]: { ...mcpEntry, args: [...mcpEntry.args, '--scope', scope] } } },
+        ]));
 
         return sendJson(res, 200, {
           rootDir,
@@ -919,6 +921,7 @@ export function createStudioServer({
           editableFiles,
           doctor,
           mcpConfig,
+          scopedMcpConfigs,
         });
       }
 

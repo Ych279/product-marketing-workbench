@@ -11,6 +11,7 @@ import { requireOutputRoot } from '../core/config.mjs';
 import { desktopHome, installedMcp, installEntries } from '../core/desktop-entries.mjs';
 import { prepareDesktop } from '../core/desktop-update.mjs';
 import { installedVersion, sha256 } from '../core/update-package.mjs';
+import { compareVersions } from '../core/update-source.mjs';
 
 const rootDir = path.resolve(import.meta.dirname,'..');
 const version = installedVersion(rootDir);
@@ -46,8 +47,9 @@ async function run(base) {
     assert.equal(result.status,1);
     assert.equal(result.stdout.length,0);
   }
-  async function connect() {
-    const child = spawn(config.command,config.args,options);
+  async function connect(scope) {
+    const args = scope ? [...config.args,'--scope',scope] : config.args;
+    const child = spawn(config.command,args,options);
     const close = once(child,'close');
     const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     try {
@@ -61,14 +63,27 @@ async function run(base) {
         return response.result;
       }
       const init = await request(1,'initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'test',version:'1'}});
-      assert.ok(init.serverInfo.name);
+      assert.equal(init.serverInfo.name,'product-marketing-workbench' + (scope ? '-' + scope : ''));
       const listed = await request(2,'tools/list',{});
-      assert.ok(listed.tools.some(tool=>tool.name === 'workbench_status'));
+      const tools = new Set(listed.tools.map(tool=>tool.name));
+      assert.ok(tools.has('workbench_status'));
+      assert.equal(tools.has('workbench_run_pdp'),scope !== 'ecommerce');
+      assert.equal(tools.has('workbench_run_ecommerce'),scope !== 'flyer');
+      assert.equal(tools.has('workbench_set_output_root'),!scope);
+      if (scope) {
+        assert.ok(!tools.has('workbench_prepare_listing') && !tools.has('workbench_new_sku'));
+        assert.ok(![...tools].some(name=>name.startsWith('workbench_table_')));
+      }
       const status = await request(3,'tools/call',{name:'workbench_status',arguments:{}});
       assert.equal(status.isError,false);
       const data = JSON.parse(status.content[0].text);
       assert.equal(data.rootDir,workspace);
       assert.equal(data.outputRoot,fs.existsSync(sentinel) ? outputRoot : null);
+      if (scope) {
+        const denied = await request(4,'tools/call',{name:'workbench_set_output_root',arguments:{}});
+        assert.equal(denied.isError,true);
+        assert.equal(JSON.parse(denied.content[0].text).code,'MCP_SCOPE_DENIED');
+      }
       child.stdin.end();
       assert.deepEqual(await close,[0,null]);
     } finally {
@@ -82,6 +97,28 @@ async function run(base) {
   blocked(['--workspace',outputRoot]);
   console.log('✓ 固定 MCP 入口、中文目录、启动环境、连续请求与关闭通过。');
 
+  function invalid(command,args) {
+    const result = spawnSync(command,args,options);
+    if (result.error) throw result.error;
+    assert.equal(result.status,2);
+    assert.equal(result.stdout.length,0);
+  }
+  invalid(launcher,[...config.args,'--scope','design']);
+  invalid(config.command,['--scope','design',...config.args]);
+  for (const args of [['--scope'],['--scope',''],['--scope','full'],['--scope','FLYER'],
+    ['--scope','design --extra'],['--scope','flyer','--scope','ecommerce'],['--self-test','design']]) {
+    invalid(config.command,[...config.args,...args]);
+  }
+  // v3.10.0 and earlier hosts reject the extra argument pair with code 2.
+  // Keep their original ZIP tests usable while requiring every new release to implement scopes.
+  const legacy = compareVersions(version,'3.10.0') <= 0 &&
+    spawnSync(config.command,[...config.args,'--scope','design'],options).status === 2;
+  if (!legacy) {
+    for (const scope of ['design','flyer','ecommerce']) await connect(scope);
+    blocked(['--workspace',outputRoot,'--scope','flyer']);
+    console.log('✓ 专用 MCP 三种范围、固定工作空间和非法参数拒绝通过。');
+  }
+
   const dll = path.join(folder,'Microsoft.Web.WebView2.WinForms.dll');
   const core = path.join(folder,'Microsoft.Web.WebView2.Core.dll');
   const mcp = path.join(folder,'app/core/mcp/server.mjs');
@@ -92,6 +129,7 @@ async function run(base) {
   await connect(); // MCP operates independently of the broken WebView controls.
   fs.writeFileSync(mcp,'模拟损坏');
   blocked();
+  if (!legacy) blocked([...config.args,'--scope','design']);
   assert.equal(fs.existsSync(dll),false,'MCP 不应自行修复或启动窗口');
   const smoke = temporary();
   const missing = spawnSync(executable,['--self-test',smoke],options);
@@ -117,6 +155,7 @@ async function run(base) {
   check(true);
   assert.equal(fs.readFileSync(dll,'utf8'),'旧版本故障');
   await connect();
+  if (!legacy) await connect('ecommerce');
   const redirected = 'v' + version + '-Link01';
   fs.symlinkSync(path.join(home,next.slot),path.join(home,redirected),'junction');
   for (const slot of [redirected,'../' + next.slot,'v3.4.0-abcdef']) {

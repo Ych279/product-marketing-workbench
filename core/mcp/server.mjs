@@ -31,21 +31,39 @@ import { createFlyerPhotos, flyerPhotoTools, flyerReviewFields, flyerPhotoInstru
 import { sharedBrief } from '../ecommerce-brief.mjs';
 import { createListingTools, listingTools } from './listing.mjs';
 
+// Only a launch with no arguments gets the legacy, unrestricted tool set.
+const argv = process.argv.slice(2);
+if (argv.length && (argv.length !== 2 || argv[0] !== '--scope' || !['design', 'flyer', 'ecommerce'].includes(argv[1]))) {
+  process.stderr.write('用法：server.mjs [--scope design|flyer|ecommerce]\n');
+  process.exit(2);
+}
+const scope = argv[1];
+const canFlyer = scope !== 'ecommerce';
+const canShop = scope !== 'flyer';
+const renderTools = {
+  ...(canFlyer && { 'pdp-generator': 'workbench_run_pdp' }),
+  ...(canShop && { 'ecommerce-detail': 'workbench_run_ecommerce' }),
+};
+const workflowIds = Object.keys(renderTools);
+const defaultWorkflow = workflowIds[0];
+const qaHint = scope === 'design' ? '两项质检独立判断，详情彩页看顶层 ok，电商详情页看 ecommerce.ok。' : '';
+
 const appRoot = path.resolve(import.meta.dirname, '..', '..');
 const rootDir = desktopChildRoot(appRoot);
 // Also anchor legacy relative product references to the selected workspace.
 process.chdir(rootDir);
 
-const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 'workbench_run_ecommerce' };
 const exportInstructions = '用户要求交付成品时，先查 workbench_status。读取模板或质检不会生成文件。' +
-  '用户要京东或拼多多上架草稿时，已建档产品用 workbench_inspect_listing 和 workbench_prepare_listing，交由用户确认发布。视觉策划传 visual:true，按授权用 sceneBudget；有 taskId 时只传 taskId 与 outputId。按返回的场景任务生成空背景，禁止外发产品原件。' +
-  designInstructions +
-  flyerPhotoInstructions +
-  '电商按 ecommerceOutputs 交付勾选文件。已保存组图方案时另核对质检中的 ecommerce 字段，只输出方案允许的内容。仅文档时无需图片。' +
-  '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
-  '彩页按 flyerOutputs 交付所选文件，HTML 已内嵌图片。不要另存网页、报告、参数小图或其他未选文件。' +
-  '质检和出图只传一种产品来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。多表套装请用保存回执中的新 sku。' +
-  '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。质检通过后，详情彩页调用 workbench_run_pdp，电商详情页调用 workbench_run_ecommerce。' +
+  (scope ? '此连接仅用于出图。' :
+    '用户要京东或拼多多上架草稿时，已建档产品用 workbench_inspect_listing 和 workbench_prepare_listing，交由用户确认发布。视觉策划传 visual:true，按授权用 sceneBudget；有 taskId 时只传 taskId 与 outputId。按返回的场景任务生成空背景，禁止外发产品原件。') +
+  (canShop ? designInstructions +
+    '电商按 ecommerceOutputs 交付勾选文件。已保存组图方案时另核对质检中的 ecommerce 字段，只输出方案允许的内容。仅文档时无需图片。多表套装请用保存回执中的新 sku。' : '') +
+  (canFlyer ? flyerPhotoInstructions +
+    '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
+    '彩页按 flyerOutputs 交付所选文件，HTML 已内嵌图片。不要另存网页、报告、参数小图或其他未选文件。' : '') +
+  '质检和出图只传一种产品来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。' +
+  '查看 renderSelections 和 outputRoot。workbench_qa_check 仅传该来源。' + qaHint + '质检通过后，' +
+  [canFlyer && '详情彩页调用 workbench_run_pdp', canShop && '电商详情页调用 workbench_run_ecommerce'].filter(Boolean).join('，') + '。' +
   '出图只需同一产品来源，工作台自动读取当前工作流的模板、Logo 和导出参数。不要自行指定版式或把查询结果整包传入。仅在用户明确指定时覆盖相应参数。' +
   '请沿用已核对的 outputId。目录不匹配或选择失效时停下说明。' +
   '成品由工作台写入用户选定的默认输出目录。不要改写默认目录、在 AI 工作区自行渲染或用产品资料目录代替输出目录。' +
@@ -53,12 +71,17 @@ const exportInstructions = '用户要求交付成品时，先查 workbench_statu
 
 function readOnlyTarget(workflowId, config = loadWorkbenchConfig(rootDir).config) {
   const outputRoot = configuredOutputRoot(rootDir, config);
+  // Scoped clients already receive the detailed design rules at initialize.
+  const nextStep = scope
+    ? '核对选择和 outputId。workbench_qa_check 只传 sku 或授权目录 dir。对应质检通过后按同一来源及 outputId 调用 ' +
+      (workflowId ? renderTools[workflowId] : Object.values(renderTools).join(' 或 ')) + '，核对 exportedFiles。'
+    : exportInstructions;
   return {
     outputRoot: outputRoot || null,
     outputId: outputId(rootDir, outputRoot) || null,
     exportStatus: 'read_only',
     ...(workflowId ? { runTool: renderTools[workflowId] } : { runTools: renderTools }),
-    nextStep: outputRoot ? exportInstructions : '尚未选择输出目录。请用户在工作台顶部选择默认输出目录，再调用出图工具。禁止自行指定 AI 工作区。',
+    nextStep: qaHint + (outputRoot ? nextStep : '尚未选择输出目录。请用户在工作台顶部选择默认输出目录，再调用出图工具。禁止自行指定 AI 工作区。'),
   };
 }
 
@@ -217,8 +240,8 @@ const TOOLS = [
   ...flyerPhotoTools,
   {
     name: 'workbench_status',
-    description:
-      '出图前查询工作台默认输出路径、可用型号、套装常用要求 ecommerceBrief 及两条工作流的当前选择 renderSelections。优先用外部 AI 模式同步的设置，其次用本机已保存的默认设置，最后按工作流规则。',
+    description: '出图前查询工作台默认输出路径、可用型号、' + (canShop ? '套装常用要求 ecommerceBrief 及' : '') +
+      '当前选择 renderSelections。优先用外部 AI 模式同步的设置，其次用本机已保存的默认设置，最后按工作流规则。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -230,8 +253,8 @@ const TOOLS = [
       properties: {
         workflowId: {
           type: 'string',
-          enum: ['pdp-generator', 'ecommerce-detail'],
-          description: '工作流 ID，默认 pdp-generator',
+          enum: workflowIds,
+          description: '工作流 ID，默认 ' + defaultWorkflow,
         },
         includeLogos: { type: 'boolean', description: '用户需要选择公司 Logo 时才开启，仅列出本机编号和名称。' },
       },
@@ -334,6 +357,18 @@ const TOOLS = [
   },
 ];
 
+// Use the same allowlist for discovery and dispatch, including direct calls
+// made by clients that cached a different connection's tools/list result.
+const scopeNames = new Set([
+  'workbench_status', 'workbench_list_templates', 'workbench_qa_check', ...Object.values(renderTools),
+  ...(canFlyer ? flyerPhotoTools.map(tool => tool.name) : []),
+  ...(canShop ? designTools.map(tool => tool.name) : []),
+]);
+const availableTools = TOOLS.filter(tool => !scope || scopeNames.has(tool.name));
+function denyScope() {
+  throw Object.assign(new Error('此出图连接不支持该工具、工作流或参数，请核对 tools/list。'), { code: 'MCP_SCOPE_DENIED' });
+}
+
 function listAvailableSkus() {
   const prodRoot = resolveProductsRoot(rootDir);
   if (!fs.existsSync(prodRoot)) return [];
@@ -343,7 +378,7 @@ function listAvailableSkus() {
     .map((d) => d.name);
 }
 
-const design = createDesigner({
+const design = canShop && createDesigner({
   rootDir, productDirectory, renderTarget,
   readTarget() {
     const {config}=loadWorkbenchConfig(rootDir);
@@ -353,8 +388,8 @@ const design = createDesigner({
   },
 });
 
-const listing = createListingTools(rootDir);
-const flyerPhotos = createFlyerPhotos({
+const listing = !scope && createListingTools(rootDir);
+const flyerPhotos = canFlyer && createFlyerPhotos({
   rootDir, productDirectory, renderTarget,
   readTarget() {
     const {config}=loadWorkbenchConfig(rootDir);
@@ -363,6 +398,11 @@ const flyerPhotos = createFlyerPhotos({
   },
 });
 async function handleToolCall(name, args = {}) {
+  if (scope) {
+    const tool = availableTools.find(t => t.name === name);
+    if (!tool || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !Object.hasOwn(tool.inputSchema.properties, key))) denyScope();
+  }
   if (flyerPhotoTools.some(t=>t.name===name)) return flyerPhotos.call(name,args);
   if (listingTools.some(t=>t.name===name)) return listing(name,args);
   if (designTools.some(t=>t.name===name)) return design(name,args);
@@ -370,7 +410,8 @@ async function handleToolCall(name, args = {}) {
   switch (name) {
     case 'workbench_status': {
       const { config, configPath } = loadWorkbenchConfig(rootDir);
-      const workflows = listWorkflows(rootDir).map((w) => ({
+      const definitions = scope ? workflowIds.map(id => loadWorkflowDefinition(rootDir, id)) : listWorkflows(rootDir);
+      const workflows = definitions.map((w) => ({
         id: w.id,
         name: w.name,
         status: w.status,
@@ -378,22 +419,20 @@ async function handleToolCall(name, args = {}) {
       }));
       return {
         rootDir,
-        configPath,
+        ...(scope ? { scope } : { configPath, kbDir: config.paths?.kbDir || null, browserPath: findLocalBrowser() }),
         ...readOnlyTarget(undefined, config),
-        renderSelections: Object.fromEntries(Object.keys(renderTools).map(id => [id, renderSelection(id, config).selection])),
-        kbDir: config.paths?.kbDir || null,
+        renderSelections: Object.fromEntries(workflowIds.map(id => [id, renderSelection(id, config).selection])),
         productsRoot: resolveProductsRoot(rootDir),
         availableSkus: listAvailableSkus(),
-        ecommerceDesignTools: designTools.map(t=>t.name),
-        flyerPhotoTools: flyerPhotoTools.map(t=>t.name),
-        ...sharedBrief(config),
-        browserPath: findLocalBrowser(),
+        ...(canShop && { ecommerceDesignTools: designTools.map(t=>t.name), ...sharedBrief(config) }),
+        ...(canFlyer && { flyerPhotoTools: flyerPhotoTools.map(t=>t.name) }),
         workflows,
       };
     }
 
     case 'workbench_list_templates': {
-      const wfId = args.workflowId || 'pdp-generator';
+      if (scope && args.workflowId !== undefined && !workflowIds.includes(args.workflowId)) denyScope();
+      const wfId = args.workflowId || defaultWorkflow;
       if (!Object.hasOwn(renderTools, wfId)) throw new Error('请选择详情彩页或电商详情页工作流。');
       const { config } = loadWorkbenchConfig(rootDir);
       const wf = loadWorkflowDefinition(rootDir, wfId);
@@ -443,20 +482,33 @@ async function handleToolCall(name, args = {}) {
 
     case 'workbench_qa_check': {
       const skuDir = productDirectory(args);
-      const qa = runFullQa(skuDir, rootDir);
-      const source = yaml.load(fs.readFileSync(productFile(skuDir,'spec.yaml'),'utf8'));
-      const saved = source?.ecommerce;
+      // In the dual connection, either layout can fail independently. Keep the
+      // legacy server's conditional ecommerce checks and error handling intact.
+      let flyerQa;
+      if (canFlyer) {
+        try {
+          flyerQa = runFullQa(skuDir, rootDir);
+        } catch (err) {
+          if (scope !== 'design') throw err;
+          flyerQa = {errors:[err.message], warnings:[], passed:[]};
+        }
+      }
+      const source = scope ? null : yaml.load(fs.readFileSync(productFile(skuDir, 'spec.yaml'), 'utf8'));
+      let shopQa;
       let ecommerce;
-      if (saved?.enabled || ['shop','both'].includes(source?.variants?.scope)) {
+      if (canShop && (scope || source?.ecommerce?.enabled || ['shop','both'].includes(source?.variants?.scope))) {
         try {
           const id = 'ecommerce-detail';
           const wf = loadWorkflowDefinition(rootDir,id);
-          const shop = runFullQa(skuDir,rootDir,wf.steps?.find(s=>s.id==='load-spec')?.rulesFile,undefined,id);
-          const plan = shop.spec.ecommerce;
-          ecommerce = {ok:!shop.errors.length,target:plan?.target || 'detail',...compositionCounts(shop.spec),
-            errors:shop.errors,warnings:shop.warnings,passed:shop.passed};
-        } catch (err) { ecommerce = {ok:false,errors:[err.message]}; }
+          shopQa = runFullQa(skuDir,rootDir,wf.steps?.find(s=>s.id==='load-spec')?.rulesFile,undefined,id);
+          ecommerce = {ok:!shopQa.errors.length,target:shopQa.spec.ecommerce?.target || 'detail',...compositionCounts(shopQa.spec),
+            errors:shopQa.errors,warnings:shopQa.warnings,passed:shopQa.passed};
+        } catch (err) {
+          shopQa = {errors:[err.message], warnings:[], passed:[]};
+          ecommerce = {ok:false,errors:shopQa.errors};
+        }
       }
+      const qa = flyerQa || shopQa;
       return {
         ok: qa.errors.length === 0,
         ...(ecommerce && {ecommerce}),
@@ -465,7 +517,7 @@ async function handleToolCall(name, args = {}) {
         errors: qa.errors,
         warnings: qa.warnings,
         passed: qa.passed,
-        markdown: formatQaMarkdown(path.basename(skuDir), qa),
+        markdown: formatQaMarkdown(path.basename(skuDir), qa, [], canFlyer ? {} : { spec: qa.spec, ecommerceOutputs: true }),
       };
     }
 
@@ -527,7 +579,7 @@ async function handleMessage(msg) {
           capabilities: { tools: {} },
           instructions: exportInstructions,
           serverInfo: {
-            name: 'product-marketing-workbench',
+            name: 'product-marketing-workbench' + (scope ? '-' + scope : ''),
             version: JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')).version,
           },
         },
@@ -539,7 +591,7 @@ async function handleMessage(msg) {
     }
 
     if (method === 'tools/list') {
-      return sendResponse({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+      return sendResponse({ jsonrpc: '2.0', id, result: { tools: availableTools } });
     }
 
     if (method === 'tools/call') {

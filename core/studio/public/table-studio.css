@@ -254,7 +254,35 @@
 #tableRoot [data-ts-remove]:hover { background: #ffe1e1; color: var(--err-text); }
 #tableRoot .ts-filters { font-size: 12px; gap: 5px 12px; }
 #tableRoot .ts-empty { display: grid; height: 100%; place-items: center; color: var(--text-muted); text-align: center; padding: 14px; }
-#tableRoot .ts-grid { border: 1px solid var(--border); border-radius: 8px; }
+#tableRoot .ts-preview-tools { gap: 4px 10px; }
+#tableRoot .ts-height, #tableRoot [data-ts-manual] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+#tableRoot .ts-height .ts-switch { padding: 2px; }
+#tableRoot .ts-height button { padding: 3px 7px; font-size: 12px; }
+#tableRoot .ts-height input[type=range] { width: clamp(64px, 8cqw, 110px); accent-color: var(--accent); cursor: pointer; }
+#tableRoot .ts-height input[type=number] {
+  width: 54px;
+  height: 25px;
+  padding: 2px 1px 2px 5px;
+  font: inherit;
+  color: var(--text-strong);
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+#tableRoot .ts-grid {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  --ts-rh: 30px;
+  --ts-room: 54px;
+  --ts-lines: 3;
+}
 #tableRoot .ts-grid table {
   min-width: 100%;
   width: max-content;
@@ -278,7 +306,125 @@
 #tableRoot .ts-grid thead th:first-child { background: #254572; z-index: 3; }
 #tableRoot .ts-grid tbody tr:nth-child(even) td { background: #f7faff; }
 #tableRoot .ts-grid tbody tr:hover td { background: var(--ts-soft); }
+#tableRoot .ts-grid [data-ts-edit-row] { cursor: text; }
+#tableRoot .ts-grid [data-ts-edit-row]:is(:hover, :focus-visible) {
+  outline: 2px solid #5e95f0;
+  outline-offset: -2px;
+}
+#tableRoot .ts-grid tbody tr td.ts-edited {
+  background: #e1f5ed;
+  box-shadow: inset 3px 0 #0b9069;
+}
+#tableRoot .ts-grid thead th.ts-edited { box-shadow: inset 0 -3px #55e8bd; }
+#tableRoot .ts-edits:not(:has([data-ts-clear-edits][hidden])) .ts-note { color: #087357; font-weight: 600; }
+#tableRoot .ts-edits { gap: 5px; }
+#tableRoot #tsCellEditor { width: min(470px, calc(100vw - 26px)); }
+#tableRoot #tsCellLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tableRoot #tsCellOriginal summary { color: var(--accent); font-size: 12px; cursor: pointer; }
+#tableRoot #tsCellOriginal div {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f1f5fa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow: auto;
+}
+#tableRoot #tsCellValue { width: 100%; min-height: 80px; max-height: 46dvh; font: inherit; line-height: 1.65; }
+#tableRoot #tsCellRevert { margin-right: auto; }
+#tableRoot #tsCellLength { font-variant-numeric: tabular-nums; }
+#tableRoot #tableDialog:has(#tsWideGrid) { width: min(1460px, calc(100vw - 48px)); }
 #tableRoot img { display: block; max-width: 112px; max-height: 90px; object-fit: contain; }
+#tableRoot .ts-grid thead { --ts-lines: 2; --ts-room: 36px; }
+#tableRoot .ts-grid thead th { padding-block: 7px; }
+#tableRoot .ts-grid tbody tr { height: var(--ts-rh); }
+#tableRoot .ts-grid tbody :is(td, th:first-child) {
+  padding-block: 4px;
+  line-height: 18px;
+  vertical-align: middle;
+}
+#tableRoot .ts-grid .ts-lines {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--ts-lines);
+  overflow: hidden;
+  line-height: 18px;
+  max-height: var(--ts-room);
+  overflow-wrap: anywhere;
+}
+#tableRoot .ts-grid .ts-mixed, #tableRoot .ts-row-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+#tableRoot .ts-grid img {
+  max-height: var(--ts-room);
+  max-width: 110px;
+  width: auto;
+  height: auto;
+  margin-inline: auto;
+}
+#tableRoot .ts-grid .ts-mixed img { min-width: 0; max-width: 48%; }
+#tableRoot .ts-grid .ts-row-open { height: auto; }
+#tableRoot .ts-grid .ts-row-open .ts-lines { display: block; overflow: visible; max-height: none; }
+#tableRoot .ts-grid .ts-row-open img { max-height: 160px; max-width: 180px; }
+#tableRoot .ts-grid .ts-row-open .ts-mixed { flex-direction: column; align-items: flex-start; }
+#tableRoot .ts-grid .ts-row-open th:first-child { vertical-align: top; }
+#tableRoot .ts-grid .ts-row-open .ts-row-tools { position: sticky; top: 40px; }
+#tableRoot .ts-row-tools { justify-content: center; }
+#tableRoot .ts-row-tools :is([data-ts-unfold], [data-ts-remove]) {
+  flex: 0 0 18px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+}
+#tableRoot [data-ts-unfold] {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: var(--ts-ink);
+  border-radius: 4px;
+}
+#tableRoot [data-ts-unfold]:hover { background: #dce7f8; }
+#tableRoot [data-ts-unfold][aria-expanded=true] svg { transform: rotate(90deg); }
+#tableRoot [data-ts-resize] {
+  position: absolute;
+  inset: auto 0 -1px;
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+#tableRoot .ts-row-sized [data-ts-resize] { border-bottom-color: #97b5f3; }
+#tableRoot [data-ts-resize]:not([data-pixels])::after {
+  content: '';
+  display: block;
+  width: 15px;
+  height: 2px;
+  margin: auto;
+  border-radius: 2px;
+  background: #b1c4dd;
+}
+#tableRoot [data-ts-resize]:is(:hover, :focus-visible, [data-pixels]) { border-bottom-color: var(--accent); }
+#tableRoot [data-ts-resize][data-pixels]::after {
+  content: attr(data-pixels);
+  position: absolute;
+  left: 100%;
+  bottom: -10px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+  color: white;
+  background: var(--ts-ink);
+  font-size: 12px;
+}
 #tableRoot .ts-bottom { padding-top: 4px; }
 
 /* Native, keyboard-accessible dialogs */
@@ -321,7 +467,7 @@
 #tableRoot .ts-item .ts-actions, #tableRoot .ts-item small, #tableRoot .ts-item select { flex: none; }
 #tableRoot .ts-level span { font-size: 12px; white-space: nowrap; }
 #tableRoot .ts-level select { flex: 1; }
-#tableRoot #tsWideGrid { max-height: calc(90dvh - 150px); }
+#tableRoot #tsWideGrid { max-height: max(130px, calc(90dvh - 200px)); }
 #tableRoot .ts-record { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 12px; }
 #tableRoot .ts-record p { font-size: 12px; margin-top: 4px; }
 #tableRoot .ts-fields { display: grid; grid-template-columns: minmax(100px, 30%) minmax(0, 1fr); gap: 10px; }

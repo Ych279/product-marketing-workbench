@@ -21,6 +21,35 @@ export function publicOnly(columns, access) {
   if (columns.some(c => accessOf(c, access) !== 'public')) no('仅允许明确标为公开的非敏感列，请检查所选字段及分类列。', 403);
 }
 
+// Apply literal text to the output copies only. Grouping, source snapshots,
+// AI inputs and same-row image references continue to use the original data.
+function applyPreviewEdits(rows, columns, edits = []) {
+  if (!Array.isArray(edits) || edits.length > 5000) no('成表修改须为清单，最多修改 5000 格。');
+  if (!edits.length) return;
+  const targets = new Map(rows.map(row => [row.id, row]));
+  const fields = new Set(columns.filter(c => !c.virtual && c.id !== 'sourceSheet').map(c => c.id));
+  const seen = new Set();
+  let size = 0;
+  for (const edit of edits) {
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3) no('成表修改格式无效。');
+    const { rowId, columnId, value } = edit;
+    const row = targets.get(rowId);
+    if (!row || !fields.has(columnId)) no('只能修改当前成表中已选的产品行和数据列。');
+    const key = JSON.stringify([rowId, columnId]);
+    if (seen.has(key)) no('同一单元格不能重复修改。');
+    seen.add(key);
+    if (typeof value !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/u.test(value)) {
+      no('单元格必须为有效文字，请移除不可用的控制字符。');
+    }
+    size += value.length;
+    if (value.length > 32767 || size > 1_000_000) no('每格最多 32767 个字符，修改内容合计最多 100 万个字符。');
+    if (value !== row.cells[columnId]) {
+      row.cells[columnId] = value;
+      delete row.meta[columnId];
+    }
+  }
+}
+
 export function selection(table, body, schema) {
   const columns = pick(table.columns, body.columns, '导出列');
   const selected = pick(table.rows, body.rowIds, '产品行');
@@ -56,6 +85,7 @@ export function selection(table, body, schema) {
     for (const [n, col] of extra.entries()) cells[col.id] = paths[i][n] ?? '';
     return { id: r.id, cells, meta, images, path: summary ? paths[i] : [] };
   });
+  applyPreviewEdits(rows, columns, body.edits);
   return { title: body.title || '产品选表', columns: [...extra, ...columns], rows, compare, titleColumn,
     formats: body.formats, summary, includeImages: body.includeImages !== false,
     manifest: body.manifest === true ? { sourceHash: table.sourceHash } : false };

@@ -6,6 +6,11 @@
 
 ---
 
+## v3.11.0 · 成表预览与出图专用 MCP
+
+- `core/studio/public/table-row-height.js` 只管理预览行高。`table-editor.js` 以产品行和字段编号记录本次手改的文字。复制和导出只传成表选中的 `edits`。`workflows/product-table/hierarchy.mjs` 复核行列和权限，修改输出副本。保留空字符串、原图与原始分级，不向 AI、资料中心、用途预设和原表写回手改值。运行 `npm.cmd run test:table`。
+- 无参数 MCP 保留全部工具。专用连接由 `--scope design|flyer|ecommerce` 限定。客户端复制配置后替换原工作台连接并重启。工具发现、调用、状态、模板和质检都须按范围处理。默认目录由工作台设置，专用连接不得扩权。双出图分别看顶层 `ok` 和 `ecommerce.ok`。运行 `npm.cmd run test:detail-mcp`，发布时用新版桌面 ZIP 运行 `scripts/test-stable.mjs`。
+
 ## v3.10.0 · 智能选表中心的报价表目录
 
 - 工作台默认用 `seriesMode: auto` 识别报价簿。普通读取用 `plain`，手动分系列用 `series`。CLI、MCP 原有调用默认沿用普通读取策略。保留手选范围，识别规则在 `workflows/product-table/price-sheet.mjs`。小表和大表共用选页、表头与非产品行过滤，隐藏页不参与选表。
