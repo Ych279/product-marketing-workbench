@@ -100,8 +100,13 @@ export function scanSource(rootDir,dir,args,{boundOnly=false}={}) {
     if(!Array.isArray(spec?.sections)|| (spec.ecommerce!==undefined && spec.ecommerce?.version!==1))
       invalid('产品模块或已有电商方案的版本不兼容，请先在工作台检查资料。');
   }
-  const tables=productTables(dir);
-  const bound=spec.sections.filter(s=>s?.type==='spec_sheet' && getSectionTableRef(s));
+  const series=spec.ecommerce?.category==='series';
+  if (series && boundOnly) invalid('系列为多款对比页，单款上架请分别选择对应的原始产品档案。','SERIES_SINGLE_REQUIRED');
+  if (series && [args.model,args.category,args.table,args.sheet].some(v=>v!==undefined)) {
+    invalid('这是已保存的系列对比页。请用各款原始产品资料单独设计或重新选款。','SERIES_SINGLE_REQUIRED');
+  }
+  const tables=series ? [] : productTables(dir);
+  const bound=series ? [] : spec.sections.filter(s=>s?.type==='spec_sheet' && getSectionTableRef(s));
   if (bound.length>8) invalid('同时绑定的规格表过多，请按产品拆分。');
   for(const s of bound){
     const ref=path.relative(dir,resolveSectionTablePath(dir,s).fullPath).replaceAll('\\','/');
@@ -122,7 +127,10 @@ export function scanSource(rootDir,dir,args,{boundOnly=false}={}) {
     total+=bytes.length;
     if(total>96*MB) invalid('规格表总大小超过上限，请只保留本款资料。');
   }
-  const result=collectDesignFacts({skuDir:dir,spec,model:args.model,category:args.category,table,sheet:args.sheet,inputs});
+  // A saved series permits re-export or a background-only edit. Never flatten
+  // the specifications of different alternatives into a single product.
+  const result=series ? {category:'series',model:spec.meta?.model,facts:[],issues:[]} :
+    collectDesignFacts({skuDir:dir,spec,model:args.model,category:args.category,table,sheet:args.sheet,inputs});
   const issues=[...result.issues];
   if(!table&&!bound.length&&tables.length>1) issues.push('目录有多张表，请指定 table 后重新读取，尚未自动选表。');
   const assets=[];

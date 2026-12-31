@@ -286,6 +286,11 @@ export function* designRecords(work) {
         if (heading) for (const {row} of rows) addPhotos(heading,row,pictures.get(row)||[],state);
       });
       item.uses = item.needsModel ? [] : [...uses.values()];
+      // Rows may have a brand or range label outside the technical data.
+      // Keep it local for conflict checks, never add it to the public facts.
+      if (!item.needsModel) Object.defineProperty(item,'identityFields',{value:fields
+        .filter(({name,value})=>/^(?:(?:产品|商品)?(?:品牌|系列(?:名|名称)?)|brand|series)$/i.test(key(name)) && safeDesignLabel(value))
+        .map(({name,value})=>({name:key(name),value:text(value)}))});
       if (!category && item.category==='other') item.category = sourceCategory([work.sheet,table]);
       return item;
     }};

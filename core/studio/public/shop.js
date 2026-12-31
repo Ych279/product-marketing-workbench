@@ -40,7 +40,7 @@ const specCard = { type: 'spec', title: '产品技术参数' };
 const clone = x => structuredClone(x);
 const mounted = new WeakMap();
 
-function open({ root, data, plan: saved, save, close, upload, template, imageFit='auto' }) {
+function open({ root, data, plan: saved, save, close, upload, template, singleProduct=false, imageFit='auto' }) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
   const { signal } = controller;
@@ -89,7 +89,7 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
   plan.tableError = data.shopTableError || '';
   // Editor-only data. Changing a gallery never writes back the variant table.
   plan.variants = variants;
-  if (!saved && style==='stage-orange' && firstImage) {
+  if (!saved && (singleProduct || style==='stage-orange') && firstImage) {
     Object.assign(plan, posterForProduct(base,firstImage.relPath));
   }
   const positions = { main: 0, detail: 0 };
@@ -107,14 +107,14 @@ function open({ root, data, plan: saved, save, close, upload, template, imageFit
   root.setAttribute('aria-labelledby', 'shopTitleBar');
   root.innerHTML = `<style>${shopCss}\n${variantCss}</style>
     <header class="sc-bar">
-      <div class="sc-brand"><span class="sc-logo">W</span><h2 id="shopTitleBar">电商组图</h2><span class="sc-name" title="${text(title)}">${text(title)} · ${text(template?.name)}</span></div>
+      <div class="sc-brand"><span class="sc-logo">W</span><h2 id="shopTitleBar">${plan.category==='kit'?'组合搭配':'单个产品'}</h2><span class="sc-name" title="${text(title)}">${text(title)} · ${text(template?.name)}</span></div>
       <label class="sc-toggle"><input id="shopEnabled" type="checkbox" ${plan.enabled ? 'checked' : ''}>启用组图方案</label>
       ${action('close', '关闭', false, 'sc-close')}
     </header>
     <div class="sc-nav">
       <div class="sc-tabs" role="group" aria-label="编辑区域">
-        <button type="button" data-shop-view="main">主图组合</button>
-        <button type="button" data-shop-view="detail">详情页搭配</button>
+        <button type="button" data-shop-view="main">轮播主图</button>
+        <button type="button" data-shop-view="detail">详情页</button>
         <button type="button" data-shop-view="all">整套预览</button>
       </div>
       <div class="sc-settings">

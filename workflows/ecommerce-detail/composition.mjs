@@ -1,13 +1,16 @@
 // A product has one optional shop plan. Its section order is independent of the flyer.
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { resolveAssetFile } from '../pdp-generator/paths.mjs';
 import { getSectionTableRef, resolveSectionTablePath, loadTableFile, specColumns } from '../pdp-generator/table-loader.mjs';
 import { normalizeSpecs, getSpecGroups } from './specifications.mjs';
 import { variantsFor } from './variants.mjs';
 import { sceneLimit } from './poster.mjs';
 import { sceneFilePattern } from './scene-plan.mjs';
+import { normalizeSeries, seriesContent } from './series-cards.mjs';
 
 const prepared = Symbol('prepared shop composition');
+const comparison = Symbol('checked series comparison');
 const moduleTypes = new Set(['hero', 'highlights', 'gallery_story', 'image_table', 'io_diagram', 'acoustic_metrics', 'notes_and_box']);
 const invalid = message => { throw Object.assign(new Error(message), { status: 400, code: 'INVALID_SHOP_PLAN' }); };
 function text(value, limit) {
@@ -93,16 +96,37 @@ function normalizeCard(c, detail, kit) {
 
 export function normalizeComposition(p) {
   if (p?.version !== 1 || typeof p.enabled !== 'boolean') invalid('请打开主图组合与详情页重新保存当前方案。');
-  if (!['speaker','amp','mic','display','kit','other'].includes(p.category)) invalid('请选择商品品类。');
+  if (!['speaker','amp','mic','display','kit','series','other'].includes(p.category)) invalid('请选择商品品类。');
+  if (p.category!=='series' && p.series!==undefined) invalid('请单独创建同系列方案。');
   if (!['both','main','detail'].includes(p.target)) invalid('请选择主图、详情页或整套导出。');
   const size = number(p.size,800,600,2400);
   if (!Number.isInteger(size)) invalid('主图边长应为整数。');
-  return {
+  const plan = {
     version:1, enabled:p.enabled, category:p.category, target:p.target, size,
     main:list(p.main,20,'轮播主图').map(c=>normalizeCard(c,false,p.category==='kit')),
     detail:list(p.detail,40,'详情内容').map(c=>normalizeCard(c,true,p.category==='kit')),
     specs:normalizeSpecs(p.specs ?? []), includeTable:p.includeTable !== false,
   };
+  if (p.category==='series') {
+    if (plan.includeTable || (plan.target!=='detail' && !plan.main.length))
+      invalid('同系列方案请按选定的型号与原图重新生成，不要另绑参数表。');
+    plan.series=normalizeSeries(p.series,image);
+    const expected=seriesContent(plan,plan.main.length);
+    for (const part of ['main','detail']) {
+      const cards=plan[part];
+      if (cards.length!==expected[part].length) invalid('请重新生成完整的同系列组图。');
+      for (const [i,card] of cards.entries()) {
+        const original=expected[part][i];
+        const canonical=normalizeCard(original,part==='detail',false);
+        if (card.backgroundImage && sceneFilePattern.test(card.backgroundImage.split('/').at(-1)) &&
+            card.scene!=='white') canonical.backgroundImage=card.backgroundImage;
+        if (!isDeepStrictEqual(canonical,card)) invalid('同系列图片、文案或参数与选定型号不一致，请重新生成。');
+        if (original.seriesLayout) card.seriesLayout=original.seriesLayout;
+      }
+    }
+    Object.defineProperty(plan,comparison,{value:expected.comparison});
+  }
+  return plan;
 }
 
 // Refer to the product's actual bound sheet. Do not snapshot a workbook into the plan.
@@ -180,6 +204,7 @@ export function compositionCounts(spec) {
     mainCount: plan?.main.length || 0,
     detailCount: plan?.target === 'main' ? 0 : spec.sections.length + (separateTable ? 1 : 0),
     ...(spec.variants ? {variantCount:spec.variants.rows.length} : {}),
+    ...(plan?.series ? {seriesCount:plan.series.members.length} : {}),
     ...(files.size ? {sceneUsage:{...sceneUsage,backgrounds:files.size}} : {}),
   };
 }
@@ -188,6 +213,7 @@ export function prepareComposition(spec, skuDir, inputs, stagedImages) {
   if (!spec?.ecommerce?.enabled || spec[prepared]) return spec;
   const p = normalizeComposition(spec.ecommerce);
   const variants = variantsFor(spec.variants, 'ecommerce-detail');
+  if (variants && p.category==='series') invalid('同系列已有独立选型对比，不能再绑定同款多规格。');
   if (variants && p.category === 'kit') invalid('同款多规格与多产品套装含义不同，请为单款商品设置规格。');
   const sections = [];
   if (p.target !== 'detail' && !p.main.length) invalid('请至少添加一张轮播主图。');
@@ -213,6 +239,8 @@ export function prepareComposition(spec, skuDir, inputs, stagedImages) {
   } else p.main = [];
   if (p.target !== 'main') {
     sections.push(...p.detail.map((c,i)=>build(c,i,false)));
+    if (p[comparison]) sections.splice(1,0,{id:'series-comparison',type:'shop_card',
+      card:{type:'series-comparison',items:[],comparison:p[comparison]},items:[]});
     const groups = getSpecGroups(p, p.includeTable ? readShopTable(spec,skuDir,inputs) : []);
     if (!groups.length && !variants) invalid('请在详情页末尾填写产品技术参数，或绑定一份有效的规格表。');
     sections.push({id:'shop-specs',type:'spec_sheet',eyebrow:'SPECIFICATIONS',title:'产品技术参数',groups});

@@ -26,6 +26,7 @@ import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createListingApi } from './listing.mjs';
 import { createBatchApi } from './batch.mjs';
+import { makeProductGroup } from './product-groups.mjs';
 import { aiReuseStatus, aiReuseControl } from '../ai-reuse.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { createAssistantApi } from './assistant.mjs';
@@ -529,16 +530,18 @@ function listProducts(rootDir) {
       let model = '';
       let theme = '';
       let template = '';
+      let productMode = 'single';
       try {
         const spec = yaml.load(fs.readFileSync(path.join(dir, 'spec.yaml'), 'utf8')) || {};
         model = String(spec.meta?.model || '');
         title = String(spec.meta?.title || model || d.name);
         theme = spec.theme || '';
         template = spec.template || '';
+        if (['kit','series'].includes(spec.ecommerce?.category)) productMode=spec.ecommerce.category;
       } catch {
         // Keep defaults
       }
-      return { id: d.name, model, title, theme, template, dir };
+      return { id: d.name, model, title, theme, template, dir, productMode };
     });
 }
 
@@ -1302,6 +1305,12 @@ export function createStudioServer({
         return sendJson(res, 200, data);
       }
 
+      if (req.method === 'POST' && pathname === '/api/pdp/product-group') {
+        const body = await readJsonBody(req);
+        try { return sendJson(res,200,await makeProductGroup(rootDir,body)); }
+        catch (err) { return sendJson(res,err.status || 400,{error:err.message,code:err.code}); }
+      }
+
       if (req.method === 'POST' && pathname === '/api/pdp/variants') {
         const body = await readJsonBody(req);
         if (!body.revision || Boolean(body.sku) === Boolean(body.dir)) {
@@ -1320,8 +1329,8 @@ export function createStudioServer({
           const wasInShop = ['shop','both'].includes(spec.variants?.scope);
           spec.variants = normalizeVariants(body.variants);
           if (spec.ecommerce?.enabled) {
-            if (spec.ecommerce.category === 'kit' && variantsFor(spec.variants,'ecommerce-detail')) {
-              throw new Error('该产品已启用组合套装，请为单款商品设置电商规格。');
+            if (['kit','series'].includes(spec.ecommerce.category) && variantsFor(spec.variants,'ecommerce-detail')) {
+              throw new Error('该产品已启用组合套装或同系列对比，请为单款商品设置电商规格。');
             }
             if (wasInShop && variantsFor(spec.variants,'ecommerce-detail') === null) prepareComposition(spec,skuDir);
           }
@@ -1349,6 +1358,9 @@ export function createStudioServer({
             throw new Error('电商配置格式不兼容，已保留原始资料。');
           }
           const plan = normalizeComposition(body.plan);
+          if (spec.ecommerce?.category==='series' || plan.category==='series') {
+            throw new Error('系列产品图与参数按型号绑定，请从「同系列产品」重新选款创建。');
+          }
           spec.ecommerce = plan;
           if (plan.enabled) {
             if (plan.target !== 'main') anchorSections(plan,spec);

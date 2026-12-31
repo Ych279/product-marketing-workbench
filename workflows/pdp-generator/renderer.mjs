@@ -963,7 +963,7 @@ function renderDocument({
 <head>
   <meta charset="UTF-8" />
   ${spec.variants ? `<meta name="variant-count" content="${spec.variants.rows.length}" />` : ''}
-  ${composition ? `<meta name="shop-target" content="${composition.target}" data-main-size="${composition.size}" />` : ''}
+  ${composition ? `<meta name="shop-target" content="${composition.target}" data-main-size="${composition.size}" data-category="${composition.category}" />` : ''}
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imageSources}; style-src 'unsafe-inline'; base-uri 'none'" />
   <meta name="viewport" content="width=${effectiveWidth}, initial-scale=1.0" />
   <title>${esc(names ? kitCopy(meta.title || '',names) || '套装详情' : meta.title || meta.model || '产品详情彩页')}</title>

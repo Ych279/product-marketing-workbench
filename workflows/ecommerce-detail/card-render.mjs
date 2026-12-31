@@ -64,6 +64,38 @@ export const shopCss = `
     font-family:"Source Han Serif SC","Songti SC","SimSun",serif; border:none; padding:0; }
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-title { font-weight:900; color:#ffbc75; }
   [data-template="ecom-conversion"] .shop-card:has(.shop-caption) .shop-grid { padding:2cqw 3.5cqw 4cqw; }
+  .series-panel {display:flex;flex-direction:column;background:white;color:#112039;text-align:left}
+  .series-head {position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;
+    flex:none;padding:5.25cqw 6cqw;color:#fff;background:linear-gradient(115deg,#101824,#274668)}
+  [data-template="ecom-warm-story"] .series-head {background:linear-gradient(115deg,#392b22,#835a44)}
+  [data-template="ecom-conversion"] .series-head {background:linear-gradient(115deg,#260e1b,#881c35)}
+  .series-head .shop-background {z-index:-2}
+  .series-head:has(.shop-background)::before {position:absolute;inset:0;z-index:-1;content:"";
+    background:linear-gradient(100deg,#0c1426f5,#0c142690 60%,#0c142629)}
+  .series-panel:has(.pdp-logo-row) .series-head {padding-top:13cqw}
+  .series-head h2 {font:800 var(--headline,5.1cqw)/1.15 "Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+    letter-spacing:-.026em;color:inherit;margin:0;overflow-wrap:anywhere;max-width:100%}
+  .series-head p {font-size:3.15cqw;line-height:1.38;font-weight:550;margin:1.9cqw 0 0;color:inherit;
+    overflow-wrap:anywhere;max-width:100%;border-left:.55cqw solid #ffbf70;padding-left:1.9cqw}
+  .series-line {display:flex;flex:1;min-height:0;flex-wrap:wrap;justify-content:center;padding:3cqw}
+  .series-line figure {margin:0;padding:2.4cqw 1.2cqw;display:flex;flex-direction:column;min-height:0;
+    align-items:stretch;gap:1.6cqw;width:var(--slot);height:var(--height)}
+  .series-line .series-frame {display:grid;grid-template:100% / 100%;overflow:hidden;flex:1;min-height:0}
+  .series-line .series-photo {width:100%;height:100%;object-fit:contain}
+  .series-panel--wide figure {padding-block:1.25cqw;gap:.6cqw}
+  .series-line figcaption {text-align:center;font-weight:700;line-height:1.24;overflow-wrap:anywhere;
+    font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+  .series-panel--focus .series-head {order:1;background:#eff3f8;color:#112039}
+  .series-panel--focus .series-head:has(.shop-background) {color:white}
+  .series-panel--compare {display:block;padding:6cqw;color:#142238;background:#f2f5f9}
+  .series-panel--compare h2 {font-size:5.15cqw;line-height:1.25;font-weight:800;margin:0 0 3.5cqw;color:inherit}
+  .series-panel--compare p {margin:2cqw 0 0;font-size:2.65cqw;color:#3d4c60}
+  .series-panel--compare table {width:100%;border-collapse:collapse;table-layout:fixed;background:#fff;
+    font-size:3cqw;line-height:1.45;text-align:left;font-variant-numeric:tabular-nums}
+  .series-panel--compare :is(th,td) {text-align:left;padding:2.6cqw 1.7cqw;color:inherit;background:none;
+    font-size:inherit;vertical-align:middle;overflow-wrap:anywhere;border:0;border-bottom:1px solid #dfe6ee}
+  .series-panel--compare thead {background:#14253a;color:#fff}
+  .series-panel--compare tbody th {color:#16426f;font-weight:700}
   ${posterCss}
   ${kitCss}
 `;
@@ -90,6 +122,34 @@ function displayKit(card,names) {
   return {...card,items,title,subtitle};
 }
 
+// A comparison is derived only after validating all series rows. It has a
+// separate export slice and never claims the models share a product photo.
+function renderComparison({columns,rows},slice) {
+  const header=columns.map(label=>'<th scope="col">'+escape(label)+'</th>').join('');
+  const body=rows.map(([model,...values])=>'<tr><th scope="row">'+escape(model)+'</th>'+
+    values.map(value=>'<td>'+escape(value || '—')+'</td>').join('')+'</tr>').join('');
+  const missing=rows.some(row=>row.includes(''))?'<p>— 表示该型号资料未提供。</p>':'';
+  return '<section class="shop-card series-panel series-panel--compare"'+slice+'><h2>系列选型对比</h2>'+
+    '<table><thead><tr><th scope="col">型号</th>'+header+'</tr></thead><tbody>'+body+'</tbody></table>'+missing+'</section>';
+}
+
+function renderSeries(card,image,slice,logoHtml) {
+  const units=s=>s.replace(/[^\x00-\x7f]/g,'xx').length;
+  const n=card.items.length;
+  const cols=card.seriesLayout==='wide' ? (n<=3?1:2) : n<=3?n:Math.ceil(n/2);
+  const size=Math.max(2.5,Math.min(6.9,159/units(card.title)));
+  const background=card.backgroundImage?image(card.backgroundImage,'shop-background',''):'';
+  const photos=card.items.map(({image:file,caption})=>{
+    const font=caption?Math.max(1.7,Math.min(3.55,173/(cols*units(caption)))):0;
+    return '<figure><div class="series-frame">'+image(file,'series-photo',caption || card.title,{fit:true})+'</div>'+
+      (caption?'<figcaption style="font-size:'+font+'cqw">'+escape(caption)+'</figcaption>':'')+'</figure>';
+  }).join('');
+  return '<section class="shop-card shop-card--square series-panel series-panel--'+escape(card.seriesLayout)+'"'+slice+'>'+
+    '<div class="series-head" style="--headline:'+size+'cqw">'+background+'<h2>'+escape(card.title)+'</h2>'+
+    '<p>'+escape(card.subtitle)+'</p></div><div class="series-line" style="--slot:'+(100/cols-.01)+'%;--height:'+
+    (100/Math.ceil(n/cols)-.01)+'%">'+photos+'</div>'+logoHtml+'</section>';
+}
+
 export function renderShopCard(card, { src, square = false, id, logoHtml = '', productPhoto, style, brand, variants, kitPhotos, names } = {}) {
   if (names || card.kitLayout) card=displayKit(card,names || kitNames({category:'kit',main:[card]}));
   const color = /^#[a-f0-9]{6}$/i.test(card.background) ? card.background : '#111b2a';
@@ -102,6 +162,8 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
     return `<img class="${cls}" ${attrs}${cropStyle(crop)} alt="${escape(alt)}" draggable="false">`;
   };
   const slice = id ? ` data-slice="${escape(id)}"` : '';
+  if (card.type==='series-comparison') return renderComparison(card.comparison,slice);
+  if (card.seriesLayout) return renderSeries(card,image,slice,logoHtml);
   if (card.type==='poster') return renderPoster(card,{image,style,brand,variants,logoHtml,shape:'shop-card--square',slice});
   if (card.kitLayout) return renderKit(card,{image,escape,logoHtml,kitPhotos,slice,color});
   const items = card.items || [];

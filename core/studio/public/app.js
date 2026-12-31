@@ -1,6 +1,7 @@
 import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
 import { initProductCenter } from './product-center.js';
+import { initProductModes } from './product-modes.js';
 import { initBrand, logoParams, describeFlyerExtras, flyerOutputKeys, describeFlyerOutputs, exportTotals } from './brand.js';
 import { bindEcommerceOutputs, syncEcommerceOutputs, ecommerceOutputKeys, describeEcommerceOutputs } from './ecommerce-outputs.js';
 import { initKitBrief } from './kit-brief.js';
@@ -63,6 +64,7 @@ let shopSession = null;
 let variantSession = null;
 let shopLoading = false;
 let shopTarget = '';
+let shopCategory = '';
 let shopSize = 0;
 let shopPreview = 'detail';
 let shopSource = '';
@@ -425,7 +427,9 @@ function renderMcpStatus() {
   }
   if (saved || inherited?.template) {
     const kit = id === 'ecommerce-detail' && $('mcpShopKit').checked;
-    return show('ready', (kit ? '版式' : '') + (saved ? '已同步 · ' + kind : '已同步 · 跟随本机默认'),
+    const series = id === 'ecommerce-detail' && $('mcpShopSeries').checked;
+    return show('ready', (kit || series ? '版式' : '') + (saved ? '已同步 · ' + kind : '已同步 · 跟随本机默认'),
+      series ? '请在外部对话中说明系列名称、2–8 个同系列型号及资料来源。范围与张数仅随复制指令传递。' :
       kit ? '在外部对话中指定可用的产品表和本次要求。已保存的搭配要求可直接使用，无需复制。' :
         '直接告诉已连接的 AI 用工作台给指定型号出' + kind + '，无需复制指令。',
       saved && '跟随本机默认', () => queueMcpDesign(id, true));
@@ -657,11 +661,28 @@ function updateRunButton() {
   if (shopSource !== productQueryString()) {
     shopSource = productQueryString();
     shopTarget = '';
+    shopCategory = '';
     shopSize = 0;
     shopPreview = 'detail';
   }
+  const registered = !appState.externalSkuDir && appState.serverState?.products?.find(p=>p.id===appState.selectedSku);
+  const mode = shopCategory || registered?.productMode || 'single';
+  const series = mode==='series';
+  $('productModes').hidden = !localShop;
+  $('openVisual').hidden = !isEcom || (localShop && series);
+  if (localShop) {
+    $('pmCurrent').textContent = registered?.title || (appState.externalSkuDir ? '外部目录' : '未选择型号');
+    $('pmCurrent').title = $('pmCurrent').textContent;
+    $('pmHelp').textContent = series ? '同系列共用一套主图和详情页，分款展示原图与参数。' :
+      mode==='kit' ? '按实际数量组合展示，多款商品一起出售。' : '一款单独展示，同系列分款对比，组合搭配一起出售。';
+    for (const b of $('productModes').querySelectorAll('button')) {
+      b.setAttribute('aria-current', String(!!getProductSource() && b.dataset.productMode===mode));
+      b.disabled = shopLoading || appState.exporting;
+    }
+  }
   $('shopLaunch').hidden = !localShop;
-  $('openVariants').hidden = appState.externalMode;
+  $('openVariants').hidden = appState.externalMode || (localShop && mode!=='single');
+  $('shopActionTitle').textContent = series?'打开或新建系列方案':mode==='kit'?'编辑套装主图与详情页':'编辑主图与详情页';
   $('openVariants').disabled = appState.exporting || shopLoading;
   $('openShop').disabled = !localShop || shopLoading || appState.exporting;
   $('shopSummary').textContent = !getProductSource() ? '先到「产品与导出」选择型号' :
@@ -833,7 +854,6 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   $('flyerExtras').hidden = isEcom;
   $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
   $('showEcommerceOutputs').hidden = $('ecommerceOutputs').hidden = !isEcom;
-  $('openVisual').hidden=!isEcom;
   $('imageFormatField').hidden = !isEcom;
   const outputs = new Set(isEcom ? [] : flyerOutputKeys(cfg));
   for (const box of $('flyerOutputs').querySelectorAll('input')) box.checked = outputs.has(box.value);
@@ -1078,6 +1098,7 @@ function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
     if (localShop) {
       const meta = frame.contentDocument?.querySelector('meta[name="shop-target"]');
       shopTarget = meta?.content || '';
+      shopCategory = meta ? (['series','kit'].includes(meta.dataset.category)?meta.dataset.category:'single') : '';
       shopSize = Number(meta?.dataset.mainSize) || 0;
       updateRunButton();
     }
@@ -1643,7 +1664,7 @@ async function openVariantEditor() {
   } finally {shopLoading=false;updateRunButton();}
 }
 
-async function openShop() {
+async function openShop(singleProduct=false) {
   if (appState.externalMode || appState.activeRenderWorkflow !== 'ecommerce-detail' || shopSession ||
       shopLoading || appState.exporting || productSaving) return;
   if (!getProductSource()) {
@@ -1671,6 +1692,11 @@ async function openShop() {
     const [data] = await Promise.all([fetchData(), import('./shop-specs.js'), import('./shop.js')]);
     check();
     if (data.yamlError) throw Error('请先修复产品资料中的 YAML 错误。');
+    if (data.spec?.ecommerce?.category==='series') {
+      if (singleProduct) throw Error('请从单个产品中选择原始单品档案。');
+      return productModes.show('series');
+    }
+    if (singleProduct && data.spec?.ecommerce?.category==='kit') throw Error('请为单个产品选择原始单品档案。');
     if (!data.isDemo && !getEffectiveOutRoot()) {
       await pickTempOutput('选择本次组图的成品输出目录');
       if (!getEffectiveOutRoot()) return;
@@ -1679,7 +1705,7 @@ async function openShop() {
     const outRoot = getEffectiveOutRoot();
     root.showModal();
     shopSession = window.ShopComposer.open({
-      root, data, plan:data.spec.ecommerce || null, close,
+      root, data, plan:data.spec.ecommerce || null, close, singleProduct,
       imageFit:currentRenderCfg().imageFit,
       template:getWfTemplates('ecommerce-detail').find(t=>t.id===currentRenderCfg().template),
       upload:async files => {
@@ -1695,6 +1721,9 @@ async function openShop() {
         })});
         shopPreview = plan.target === 'main' ? 'main' : 'detail';
         shopTarget = plan.enabled ? plan.target : '';
+        shopCategory = plan.category==='kit'?'kit':'single';
+        const current=!appState.externalSkuDir && appState.serverState.products.find(p=>p.id===appState.selectedSku);
+        if (current) current.productMode=shopCategory;
         shopSize = plan.size;
         close();
         invalidateQuality();
@@ -1702,7 +1731,7 @@ async function openShop() {
         updateRunButton();
         renderTemplates();
         refreshPreview();
-        showToast(plan.enabled ? '组合方案已保存，当前型号的本机和 MCP 出图会沿用。' : '方案已停用，已恢复普通详情页。', 'ok');
+        showToast(plan.enabled ? '方案已保存，当前型号的本机和 MCP 出图会沿用。' : '方案已停用，已恢复普通详情页。', 'ok');
       },
     });
   } catch (error) {
@@ -2956,6 +2985,29 @@ const kitBrief = initKitBrief({
   },
 });
 initKitRepair({api,getMcpOutputId,showToast});
+const productModes=initProductModes({
+  api,escapeText,notify:showToast,output:getEffectiveOutRoot,pickOutput:pickTempOutput,
+  state() {
+    if (appState.externalMode || appState.activeRenderWorkflow!=='ecommerce-detail' || appState.exporting || productSaving) return;
+    if (editedFields.size) return showToast('请先保存素材与文案，再选择产品类型。','err');
+    if (brand.busy()) return showToast('请等待版式加载完成。');
+    const external=appState.externalSkuDir;
+    return {products:appState.serverState.products,external:external && !['kit','series'].includes(shopCategory) ? external : '',
+      current:external?'':appState.selectedSku,template:currentRenderCfg().template};
+  },
+  select(id,edit) {
+    if (id && !switchProduct(id)) return;
+    if (edit) openShop(true).catch(e=>showToast(e.message,'err'));
+  },
+  async created(sku) {
+    resetProductDraft();
+    appState.selectedSku=sku;
+    appState.externalSkuDir='';
+    await loadState(true);
+    refreshPreview();
+    showToast('已新建「'+sku+'」。核对预览后即可生成成品。','ok');
+  },
+});
 const brand = initBrand({
   api, readFileAsBase64, showToast, getConfig: currentRenderCfg,
   allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState),

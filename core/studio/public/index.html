@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/shop.css" />
   <link rel="stylesheet" href="/shop-specs.css" />
+  <link rel="stylesheet" href="/product-modes.css" />
   <link rel="stylesheet" href="/kit-repair.css" />
   <link rel="stylesheet" href="/listing.css" />
 </head>
@@ -231,6 +232,15 @@
               </button>
             </div>
             <div class="design-scroll" id="brandPane">
+              <section id="productModes" aria-label="电商产品类型" hidden>
+                <div class="pm-head"><strong>选择产品类型</strong><span id="pmCurrent"></span></div>
+                <div class="pm-actions">
+                  <button type="button" data-product-mode="single" aria-haspopup="dialog">单个产品</button>
+                  <button type="button" data-product-mode="series" aria-haspopup="dialog">同系列产品</button>
+                  <button type="button" data-product-mode="kit" aria-haspopup="dialog">组合搭配</button>
+                </div>
+                <small id="pmHelp"></small>
+              </section>
               <button type="button" id="openVisual" hidden>
                 <strong>AI 商品视觉策划</strong><span>京东 / 拼多多</span><span>逐屏设计 →</span>
               </button>
@@ -242,11 +252,13 @@
               </button>
               <section class="card" id="mcpShopBrief" aria-labelledby="mcpShopHeading" hidden>
                 <div class="card__head"><h3 id="mcpShopHeading">电商出图方式</h3><small id="kitStatus" role="status" hidden></small></div>
-                <div class="mcp-shop-modes" role="radiogroup" aria-label="电商出图方式">
+                <div class="mcp-shop-modes" role="radiogroup" aria-label="电商出图方式" aria-describedby="mcpShopHint">
+                  <label><input type="radio" name="mcpShopMode" id="mcpShopAuto" value="design" aria-controls="mcpShopDetails mcpScenePanel">单个产品</label>
+                  <label><input type="radio" name="mcpShopMode" id="mcpShopSeries" value="series" aria-controls="mcpShopDetails mcpScenePanel">同系列产品</label>
+                  <label><input type="radio" name="mcpShopMode" id="mcpShopKit" value="kit" aria-controls="kitBrief mcpScenePanel">多产品搭配</label>
                   <label><input type="radio" name="mcpShopMode" value="saved" checked>沿用已保存方案</label>
-                  <label><input type="radio" name="mcpShopMode" id="mcpShopAuto" value="design">AI 自主设计</label>
-                  <label><input type="radio" name="mcpShopMode" id="mcpShopKit" value="kit" aria-controls="kitBrief">多产品搭配</label>
                 </div>
+                <p id="mcpShopHint" aria-live="polite"></p>
                 <div id="mcpShopDetails" hidden>
                   <label>出图范围
                     <select id="mcpShopTarget" class="input">
@@ -268,7 +280,6 @@
                   <label id="mcpKeepLayoutField"><input type="checkbox" id="mcpKeepLayout">只换已保存组图的背景</label>
                   <p id="mcpSceneHint"></p>
                 </div>
-                <p id="mcpShopHint"></p>
                 <fieldset id="kitBrief" aria-label="多产品搭配常用要求" hidden>
                   <label class="kit-row" for="kitMode">搭配方式
                     <select id="kitMode" class="input">
@@ -328,7 +339,7 @@
               <div class="shop-launch" id="shopLaunch" hidden>
                 <button id="openShop" type="button" aria-haspopup="dialog" aria-controls="shopDialog">
                   <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18M14 3v12M14 9h7M6 12l3-4 3 4"/></svg>
-                  <span><strong>主图组合与详情搭配</strong><small id="shopSummary">轮播主图、自由拼图与技术参数</small></span>
+                  <span><strong id="shopActionTitle">编辑主图与详情页</strong><small id="shopSummary">轮播主图、自由拼图与技术参数</small></span>
                   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>
                 </button>
                 <div id="shopPreviewSwitch" role="group" aria-label="切换电商成品预览" hidden>
@@ -1173,7 +1184,8 @@
                 <li>
                   <strong>选好模板、Logo 和导出内容</strong>
                   <p>在「外部 AI（MCP）」模式选择版式。详情彩页可单选或多选导出内容，例如只要 JPG 长图，或同时要离线网页。显示「已同步」后，直接告诉已连接的 AI 产品型号或资料目录和出图类型，无需复制指令。</p>
-                  <p>电商组图可让外部 AI 按授权的图片和表格设计主图、搭配详情并整理技术参数。请连接支持自主设计的新版工作台 MCP，无需内置 API Key。只在同意向客户端提供图片时授权查看缩略图。</p>
+                  <p>电商「单个产品」为一个型号设计主图和详情。「同系列产品」用一页对比可选型号，请在外部对话中提供系列名称、2–8 个同系列型号和授权的资料来源。各款保留自己的原图和参数。</p>
+                  <p>选择出图范围、张数和场景后，可复制指令交给已连接新版工作台 MCP 的外部 AI。无需内置 API Key。只在同意向客户端提供图片时授权查看缩略图。</p>
                   <p>制作套装时，在电商「多产品搭配」保存常用要求，再在外部对话中指定可用的产品表。AI 可自动选品、补齐指定型号或按清单搭配。只用一次的要求直接在对话里说明。</p>
                   <div class="mcp-links"><button type="button" class="link-btn" id="mcpPdp">详情彩页 →</button><button type="button" class="link-btn" id="mcpEcom">电商详情页 →</button></div>
                 </li>
@@ -1443,7 +1455,8 @@
       </div>
     </div>
   </dialog>
-  <dialog id="shopDialog" aria-label="主图组合与详情搭配"></dialog>
+  <dialog id="shopDialog" aria-label="编辑主图与详情页"></dialog>
+  <dialog id="productModeDialog" aria-labelledby="pmTitle"></dialog>
   <dialog id="variantDialog" aria-label="同款多规格"></dialog>
   <dialog id="suiteDialog" aria-labelledby="suiteTitle">
     <header><h2 id="suiteTitle"></h2><button type="button" class="link-btn" id="closeSuite">关闭</button></header>

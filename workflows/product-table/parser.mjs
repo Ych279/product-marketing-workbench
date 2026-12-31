@@ -4,6 +4,7 @@ import { inflateRawSync } from 'node:zlib';
 import { imageSize } from 'image-size';
 import { readZipEntries } from '../pdp-generator/xlsx.mjs';
 import { indexWorkbook } from './indexed-workbook.mjs';
+import { inspectPriceSheet, priceHeaderLimit } from './price-sheet.mjs';
 
 const MiB = 1024 * 1024;
 const maxRows = 50_000;
@@ -157,7 +158,53 @@ function sheetFilter(tabs, requested) {
   return selected;
 }
 
-async function xlsx(bytes, requested, warn) {
+// Probe only visible headers. Never expand a user's selection to other tabs.
+function selectSheets(tabs, { sheets, seriesMode }, probe, warn) {
+  const selected = sheetFilter(tabs, sheets);
+  const manual = !!sheets?.length;
+  if (seriesMode === 'plain') return { chosen: selected, seriesTree: false, directorySheets: [] };
+  const candidates = manual ? selected : tabs;
+  const details = new Map();
+  for (const tab of candidates) {
+    const preview = { name: tab.name, rows: probe(tab) };
+    const result = inspectPriceSheet(preview);
+    details.set(tab, result);
+    // Keep ordinary workbooks on their first sheet. A cover can come before
+    // the index, but is never itself enough to infer a price workbook.
+    const cover = result.kind === 'other' && (preview.rows.size <= 1 || /封面|前言|使用说明/.test(tab.name));
+    if (!manual && seriesMode === 'auto' && tab === tabs[0] &&
+        !cover && result.kind !== 'index' && !result.quotation) break;
+  }
+  const indexes = candidates.filter(tab => details.get(tab)?.kind === 'index');
+  const directorySheets = indexes.map(tab => tab.name);
+  const products = candidates.filter(tab => details.get(tab)?.kind === 'product');
+  const quotes = products.filter(tab => details.get(tab).quotation);
+  let chosen = selected, seriesTree = seriesMode === 'series';
+  if (manual) {
+    // Selecting all tabs should not reintroduce index entries as products.
+    // An index alone can still be checked, and plain mode always keeps it.
+    if (indexes.length && (products.length || seriesTree) && selected.length > indexes.length) {
+      chosen = selected.filter(tab => !indexes.includes(tab));
+    }
+    if (seriesMode === 'auto') seriesTree = products.length === chosen.length &&
+      (tabs.length > 1 || quotes.length > 0);
+  } else if (seriesTree) {
+    chosen = tabs.filter(tab => !indexes.includes(tab));
+  } else if (indexes.length && tabs.length > 1) {
+    chosen = products;
+    seriesTree = true;
+  } else if (quotes.length) {
+    chosen = quotes;
+    seriesTree = true;
+  }
+  limit(chosen.length, '只识别到系列目录，未找到可用的产品页。请手动选择工作表和表头，或切换为普通表。');
+  if (seriesTree && !manual && chosen.length + indexes.length < tabs.length) {
+    warn('有工作表未自动识别为产品页，请在“工作表与表头”中核对或手动选择。');
+  }
+  return { chosen, seriesTree, directorySheets };
+}
+
+async function xlsx(bytes, options, warn, available) {
   inspectWorkbook(bytes);
   const { default: ExcelJS } = await import('exceljs');
   const book = new ExcelJS.Workbook();
@@ -165,9 +212,22 @@ async function xlsx(bytes, requested, warn) {
   const tabs = book.worksheets.map((sheet, i) => ({ sheet, name: sheet.name, index: i + 1 }))
     .filter(t => !['hidden', 'veryHidden'].includes(t.sheet.state));
   if (tabs.length !== book.worksheets.length) warn('已跳过隐藏的工作表。');
-  const chosen = sheetFilter(tabs, requested);
+  available.push(...tabs.map(tab => tab.name));
+  const selection = selectSheets(tabs, options, ({sheet}) => {
+    const rows = new Map();
+    sheet.eachRow((row, n) => {
+      if (row.hidden || rows.size >= priceHeaderLimit) return;
+      const cells = [];
+      row.eachCell((cell, c) => {
+        if (sheet.getColumn(c).hidden || (cell.isMerged && cell.master.address !== cell.address)) return;
+        if (cell.text) cells[c - 1] = cell.text;
+      });
+      if (cells.length) rows.set(n, cells);
+    });
+    return rows;
+  }, warn);
   let characters = 0, imageBytes = 0, pictures = 0;
-  for (const tab of chosen) {
+  for (const tab of selection.chosen) {
     const rows = new Map(), images = new Map(), merged = new Map();
     const { sheet } = tab;
     sheet.eachRow((row, number) => {
@@ -218,10 +278,10 @@ async function xlsx(bytes, requested, warn) {
     }
     Object.assign(tab, { rows, images, merged });
   }
-  return { tabs, chosen };
+  return { tabs, ...selection };
 }
 
-async function xls(bytes, requested, warn) {
+async function xls(bytes, options, warn, available) {
   const { readXls, CellError } = await import('xls-reader');
   let sheets;
   try { ({ sheets } = readXls(bytes)); }
@@ -229,10 +289,18 @@ async function xls(bytes, requested, warn) {
   limit(sheets.length <= 64, 'Excel 最多支持 64 张工作表。');
   const tabs = sheets.map((sheet, i) => ({ name: sheet.name, index: i + 1, sheet }))
     .filter(t => t.sheet.visibility === 'visible');
-  const chosen = sheetFilter(tabs, requested);
+  available.push(...tabs.map(tab => tab.name));
+  const selection = selectSheets(tabs, options, ({sheet}) => {
+    const rows = new Map();
+    for (const [i, row] of sheet.rows.entries()) {
+      if (row?.some(value => value != null)) rows.set(i + 1, row);
+      if (rows.size >= priceHeaderLimit) break;
+    }
+    return rows;
+  }, warn);
   warn('旧版 XLS 仅导入可见工作表中的值，无法识别隐藏行列、合并范围、图片和自定义显示格式。请先核对或另存为 XLSX。');
   let cells = 0, characters = 0;
-  for (const tab of chosen) {
+  for (const tab of selection.chosen) {
     tab.rows = new Map();
     tab.sheet.rows.forEach((row, i) => {
       cells += row.length;
@@ -246,43 +314,50 @@ async function xls(bytes, requested, warn) {
       }));
     });
   }
-  return { tabs, chosen };
+  return { tabs, ...selection };
 }
 
 function asText(cell) {
   return typeof cell === 'string' ? cell : cell?.display ?? '';
 }
 
-function headerIndex(tab, override) {
+function headerIndex(tab, override, auto = true) {
   const chosen = typeof override === 'object' && override ? Object.getOwnPropertyDescriptor(override, tab.name)?.value : override;
-  const rows = [...tab.rows.keys()].sort((a, b) => a - b);
   if (chosen != null && chosen !== '' && chosen !== 0 && chosen !== '0' && chosen !== 'auto') {
     const number = Number(chosen);
     limit(Number.isInteger(number) && number > 0 && tab.rows.has(number), '指定的表头行不存在或已隐藏。');
     return number;
   }
+  if (!auto) return null;
   // Skip blank rows and one-cell title banners. Do not skip two-column headers
   // simply because a later data row has more values.
-  const sample = rows.slice(0, 25);
+  const sample = [...tab.rows.keys()].sort((a, b) => a - b).slice(0, priceHeaderLimit);
   const occupied = n => tab.rows.get(n).filter(cell => asText(cell).trim()).length;
   return sample.find(n => occupied(n) >= 2) ?? sample.find(n => occupied(n)) ?? null;
 }
 
-function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
-  const columns = [], rows = [], headerRows = Object.create(null);
+function toTable({tabs, chosen, seriesTree, directorySheets}, headerRow, fillMerged, warnings) {
+  const columns = [], rows = [], headerRows = Object.create(null), sheetColumns = Object.create(null);
+  const sheetNames = [];
   let expandedChars = 0;
   const byName = new Map(), labels = new Set();
-  const multi = tabs.length > 1;
+  const multi = tabs.length > 1 || seriesTree;
   if (multi) {
     columns.push({ id: 'sourceSheet', name: '来源工作表', virtual: true, sources: [] });
     labels.add('来源工作表');
-    warnings.add('多表按相同表头及同名列的出现顺序对齐，请核对单位和列含义。');
+    if (tabs.length > 1) warnings.add('多表按相同表头及同名列的出现顺序对齐，请核对单位和列含义。');
   }
+  let skipped = 0;
   for (const tab of chosen) {
-    const header = headerIndex(tab, headerRow);
+    const fixed = headerIndex(tab, headerRow, false);
+    const price = seriesTree ? inspectPriceSheet(tab, fixed) : null;
+    const header = fixed ?? price?.headerRow ?? headerIndex(tab);
     if (!header) { warnings.add('已跳过没有可用表头的工作表。'); continue; }
+    const numbers = [...tab.rows.keys()].filter(r => r > header && !price?.skipRows.has(r)).sort((a, b) => a - b);
+    skipped += price?.skipRows.size || 0;
+    if (!numbers.length) { warnings.add('已跳过表头下方没有可用数据的工作表。'); continue; }
+    sheetNames.push(tab.name);
     headerRows[tab.name] = header;
-    const numbers = [...tab.rows.keys()].filter(r => r > header).sort((a, b) => a - b);
     const physical = new Set();
     for (const n of [header, ...numbers]) {
       tab.rows.get(n).forEach((_, i) => physical.add(i + 1));
@@ -310,6 +385,7 @@ function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
       column.sources.push({ sheet: tab.name, columnNumber: c });
       ids.set(c, column.id);
     }
+    sheetColumns[tab.name] = [...ids.values()];
     limit(numbers.length + rows.length <= maxRows &&
       (numbers.length + rows.length) * (columns.length - Number(multi)) <= maxCells,
     '所选表格超过 5 万行或 50 万个数据单元格，请分批导入。');
@@ -330,7 +406,7 @@ function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
         for (const [c, [r0, c0]] of tab.merged.get(n)) {
           const id = ids.get(c);
           // Do not project a confidential column into its public neighbour.
-          if (id && c === c0 && r0 > header && !cells[id]) {
+          if (id && c === c0 && r0 > header && !price?.skipRows.has(r0) && !cells[id]) {
             const text = asText(tab.rows.get(r0)?.[c0 - 1]);
             expandedChars += text.length;
             limit(expandedChars <= 8_000_000,'合并单元格展开后内容过多，请关闭合并填充或拆分工作表。');
@@ -342,13 +418,14 @@ function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
     }
   }
   limit(rows.length && columns.length, '表头下方没有可用数据，请确认工作表和表头行号。');
+  if (skipped) warnings.add('已略过 ' + skipped + ' 行分组标题、重复表头或其他非产品行。可切换为普通表核对原始行。');
   if (multi) for (const row of rows) {
     for (const { id } of columns) {
       row.cells[id] ??= '';
       row.groupCells[id] ??= '';
     }
   }
-  return { sheets: tabs.map(t => t.name), sheetNames: chosen.map(t => t.name), headerRows,
+  return { sheets: tabs.map(t => t.name), sheetNames, headerRows, sheetColumns, seriesTree, directorySheets,
     columns, rows, warnings: [...warnings] };
 }
 
@@ -379,20 +456,22 @@ function parseWorkbook(options) {
 }
 
 export async function parseTable({ name = '', bytes, text, sheet, sheets = sheet, headerRow, fillMerged = true,
-  localPath, digest, stamp }) {
+  localPath, digest, stamp, seriesMode = 'plain' }) {
   if (typeof sheets === 'string') sheets = sheets ? [sheets] : [];
+  limit(['plain', 'auto', 'series'].includes(seriesMode), '请选择有效的工作表识别方式。');
+  const options = { name, sheets, headerRow, fillMerged, seriesMode };
   const pasted = typeof text === 'string';
   const ext = path.extname(name).toLowerCase();
   const warnings = new Set();
   const warn = message => warnings.add(message);
   if (localPath) {
     limit(!pasted && !bytes && ['.xlsx','.xlsm'].includes(ext),'大表读取只适用于 XLSX 和 XLSM。');
-    const options = { name,localPath,digest,stamp,sheets,headerRow,fillMerged };
+    Object.assign(options, { localPath, digest, stamp });
     if (!workerData?.tableWorkbook) return parseWorkbook(options);
     const available = [];
     try {
-      const {tabs,chosen,sourceDigest} = indexWorkbook(options,{sheetFilter,typed,cellAddress},warnings,available);
-      return {...toTable(tabs,chosen,headerRow,fillMerged,warnings),sourceDigest};
+      const indexed = indexWorkbook(options,{selectSheets,typed,cellAddress},warnings,available);
+      return {...toTable(indexed,headerRow,fillMerged,warnings),sourceDigest:indexed.sourceDigest};
     } catch (error) {
       error.available = available;
       throw error;
@@ -403,21 +482,26 @@ export async function parseTable({ name = '', bytes, text, sheet, sheets = sheet
   limit(length > 0 && length <= 32 * MiB, '表格为空或超过 32 MiB，请分批导入。');
   const input = pasted ? null : Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   if (!pasted && ['.xlsx', '.xlsm', '.xls'].includes(ext) && !workerData?.tableWorkbook) {
-    return parseWorkbook({ name, bytes: input, sheets, headerRow, fillMerged });
+    return parseWorkbook({ ...options, bytes: input });
   }
-  let tabs, chosen;
   if (pasted || ['.csv', '.tsv'].includes(ext)) {
     const data = (pasted ? text : decode(input)).replace(/^\uFEFF/, '');
     limit(!data.includes('\0'), '表格含无效控制字符。');
     const csv = ext === '.csv' && (!pasted || !data.includes('\t'));
-    tabs = delimited(data, csv ? ',' : '\t', csv ? 'CSV' : 'TSV');
-    chosen = sheetFilter(tabs, sheets);
-  } else if (['.xlsx', '.xlsm'].includes(ext)) {
-    ({ tabs, chosen } = await xlsx(input, sheets, warn));
-  } else if (ext === '.xls') {
-    ({ tabs, chosen } = await xls(input, sheets, warn));
-  } else throw new Error('仅支持 XLSX、XLSM、XLS、CSV 及粘贴的 TSV。');
-  return toTable(tabs, chosen, headerRow, fillMerged, warnings);
+    const tabs = delimited(data, csv ? ',' : '\t', csv ? 'CSV' : 'TSV');
+    const chosen = sheetFilter(tabs, sheets);
+    return toTable({tabs,chosen,seriesTree:seriesMode === 'series',directorySheets:[]},headerRow,fillMerged,warnings);
+  }
+  const available = [];
+  try {
+    const read = ext === '.xls' ? xls : ['.xlsx', '.xlsm'].includes(ext) ? xlsx : null;
+    limit(read, '仅支持 XLSX、XLSM、XLS、CSV 及粘贴的 TSV。');
+    const book = await read(input, options, warn, available);
+    return toTable(book, headerRow, fillMerged, warnings);
+  } catch (error) {
+    error.available = available;
+    throw error;
+  }
 }
 
 if (parentPort && workerData?.tableWorkbook) {

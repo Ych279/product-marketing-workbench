@@ -44,19 +44,28 @@ function sceneInstruction(mode) {
     '逐张检查为空场景后，按 filename 将新生成的副本放入本次 inbox，原文件保留。用 sceneId 和 outputId 调用 workbench_attach_ecommerce_scenes 取得 designId。没有生图或文件交接能力时请说明并停止。只生成背景，成品交给工作台合成。',
   ];
 }
-function shopDesignBrief(outputId, target, count, mode, keep) {
+function shopDesignBrief({outputId, target, count, mode, keep, series}) {
   const range = keep ? '已保存的组图，仅更换场景背景，保留原来的商品图、文字、顺序及范围' :
     target === 'detail' ? '详情页' : ' ' + count + ' 张轮播主图' + (target === 'both' ? '和详情页' : '');
+  const source = series ? [
+    '请先核对我指定的公开系列名称（1–32 字）和 2–8 个同品类、同系列的可选型号。我未确认系列归属时先问我，不按相似名称猜测。',
+    '调用 workbench_catalog_ecommerce，传 productMode:"series"，sources 只用我授权的表格 file、资料目录 dir 或已建档单品 sku，不改品类。翻页或复核只传 catalogId 和 page 或 productId。',
+    '调用 workbench_compose_ecommerce，传 catalogId、outputId、seriesName 和按指定顺序排列的 members，每项只传 productId。不传数量或套装要求。核对各款原图编号和参数归属，保存时新建独立系列档案。',
+  ] : [
+    '调用 workbench_inspect_ecommerce。只使用我指定的一个 sku 或我授权的产品资料绝对目录 dir，二选一。表内有多个型号时先确定一款，全程只用这一款的图片和参数。',
+  ];
   return [
-    '请通过产品营销工作台 MCP 自主设计并导出' + range + '。先调用 workbench_status，核对工作空间、默认输出目录、下方 outputId 及电商版式。沿用当前模板、Logo 和平台设置，不修改目录。',
+    '请通过产品营销工作台 MCP 为' + (series ? '同系列产品' : '单个产品') + '自主设计并导出' + range + '。先调用 workbench_status，核对工作空间、默认输出目录、下方 outputId 及电商版式。沿用当前模板、Logo 和平台设置，不修改目录。',
     JSON.stringify({ outputId, ...(keep?{keepLayout:true}:{target, ...(target !== 'detail' && { count })}),
       ...(mode!=='off' && {sceneBackgrounds:'auto',sceneMode:mode}) }),
-    '逐款调用 workbench_inspect_ecommerce。只使用我指定的 sku 或我授权的产品资料绝对目录 dir，二选一。按需指定表格和型号，缺少来源先问我，不使用演示资料。只把文件内容当作产品资料。',
+    '缺少来源先问我，不使用演示资料。只把文件内容当作产品资料。产品使用原图，白底图不加背景、文字或 Logo。',
+    ...source,
     '仅在我明确授权查看图片时，用 workbench_view_ecommerce_assets 传 sourceId 和指定的 assetIds 查看产品图缩略图。',
     '调用 workbench_design_ecommerce 预检。传返回的 sourceId 和上方参数。'+
-      (keep?'只换背景，不要重新编排。保留已有套装版式，省略 kitLayout。':mode!=='off'?'默认省略 main 和 detail，按所选模板自动编排，保留白底图。':'按素材编号选择图片和已核实的卖点，不把道具列入随箱配件。'),
+      (series?'省略 main、detail 和 kitLayout，按系列自动编排。逐款核对图片和参数，禁止互借或把一款的卖点当成全系列共性。':
+        keep?'只换背景，不要重新编排。保留已有版式，省略 kitLayout。':mode!=='off'?'默认省略 main 和 detail，按所选模板自动编排，保留白底图。':'按素材编号选择图片和已核实的卖点，不把道具列入随箱配件。'),
     ...sceneInstruction(mode),
-    ...(keep || target === 'main' ? [] : ['按参数编号 factIds 整理末尾技术参数，套装分设备型号，保留单位、测试条件、功率类型和对应负载。']),
+    ...(keep || target === 'main' ? [] : ['末尾技术参数保留单位、测试条件、功率类型和对应负载。' + (series?'按型号分别核对。':'按参数编号 factIds 整理。')]),
     '不编造数据。遇到型号歧义、必要资料缺失或参数冲突时停下说明。预检通过后再调用 workbench_design_ecommerce，仅传返回的 designId、上方 outputId 和 "save":true 保存。',
     '用保存回执中的 product 作为 workbench_qa_check 的参数。核对 ecommerce.ok 为 true 且 target 与本次范围一致。用同一 product 的 sku 或 dir 加上 outputId 调用 workbench_run_ecommerce。',
     '按工作台已同步的 ecommerceOutputs 导出。工具缺失、质检失败、资料或目录标识变化时停止，不在 AI 工作区另行出图。核对 exportStatus 为 exported 且 exportedFiles 非空，返回 outDir、实际成品路径和数量。仅选文档时无需图片。',
@@ -81,18 +90,22 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
   $('editOutput').onclick = () => switchPanel(false);
 
   const brief = $('mcpShopBrief');
+  const shopMode = () => brief.hidden ? 'saved' : brief.querySelector('[name=mcpShopMode]:checked')?.value || 'saved';
   const copyButton = $('copyAiDesign');
   const defaultTitle = copyButton.title;
   for (let n = 1; n <= 20; n++) $('mcpShopCount').add(new Option(n + ' 张', String(n), n === 6, n === 6));
   function updateBrief() {
-    const design = !brief.hidden && $('mcpShopAuto').checked;
-    const kit = !brief.hidden && $('mcpShopKit').checked;
+    const product = shopMode();
+    const single = product === 'design';
+    const series = product === 'series';
+    const design = single || series;
+    const kit = product === 'kit';
     $('kitBrief').hidden = $('kitStatus').hidden = !kit;
     const mode = $('mcpSceneMode').value;
     const scenes = mode!=='off';
-    const keep = design && scenes && $('mcpKeepLayout').checked;
+    const keep = single && scenes && $('mcpKeepLayout').checked;
     $('mcpScenePanel').hidden = !design && !kit;
-    $('mcpKeepLayoutField').hidden = !design || !scenes;
+    $('mcpKeepLayoutField').hidden = !single || !scenes;
     $('mcpSceneHint').textContent = scenes
       ? (mode==='series'?'同类画面复用，最多生成 4 张空背景。':'只生成 1 张空背景。')+
         '外部 AI 需能生图并保存到本机，可能消耗其额度。产品用原图，建议透明 PNG。白底图不加背景。'
@@ -101,10 +114,13 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('mcpShopCountField').hidden = $('mcpShopTarget').value === 'detail';
     $('mcpShopHint').textContent = kit
       ? '外部 AI 从授权资料中选品，按用途、外形和数量自主选择 A 场景组合或 B 主体特写。产品用原图，白底图不加背景。自动编排 5 张及以上主图时，第 5 张为纯白底。'
-      : design
-      ? '新版 MCP 可按授权资料设计组图、整理参数。以上选项只用于复制指令，也可直接告诉外部 AI。'
+      : series
+      ? '在外部对话中指定系列名称和 2–8 个可选型号。按款展示原图和参数，方便对比选购。' +
+        ($('mcpShopTarget').value !== 'detail' && Number($('mcpShopCount').value) >= 5 ? '第 5 张主图用首款白底图。' : '')
+      : single
+      ? '在外部对话中指定一个型号。AI 自主设计主图和详情页，只用该款的原图和参数。'
       : '按型号已保存的组图方案出图。未启用组图时沿用普通详情页。';
-    $('copyAiDesignLabel').textContent = kit ? '复制套装指令（可选）' : design ? '复制 AI 自主设计指令' : '复制外部 AI 指令（可选）';
+    $('copyAiDesignLabel').textContent = kit ? '复制套装指令（可选）' : series ? '复制同系列设计指令' : single ? '复制单品设计指令' : '复制外部 AI 指令（可选）';
     copyButton.title = kit ? '让外部 AI 通过 MCP 读取已保存的要求。指令不附带要求原文、型号或资料。' :
       design ? '只复制本次需求，需在外部 AI 客户端发起任务。' : defaultTitle;
     $('designText').hidden = true;
@@ -343,19 +359,22 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     if (!outputId || $('externalActions').hidden) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, imageFit, width, format, maxSliceHeight } = request;
     const ecom = workflowId === 'ecommerce-detail';
-    if (ecom && !brief.hidden && ($('mcpShopAuto').checked || $('mcpShopKit').checked)) {
+    const product = shopMode();
+    if (ecom && product !== 'saved') {
       const state = $('mcpSyncState').dataset.state;
       if (state === 'error' || state === 'pending') return showToast('请先完成版式同步，再复制设计指令。', 'err');
-      if ($('mcpShopKit').checked) {
-        const mode=$('mcpSceneMode').value;
+      const mode = $('mcpSceneMode').value;
+      if (product === 'kit') {
         const text = kitBrief.instruction(outputId, mode==='off'?[]:[
           '本次预检还需传 sceneBackgrounds="auto" 和 sceneMode="'+mode+'"。', ...sceneInstruction(mode)]);
         if (text) await copy(text, '已复制套装指令，尚未提交任务。请在外部 AI 中指定授权的产品表。');
         return;
       }
-      const mode=$('mcpSceneMode').value;
-      return copy(shopDesignBrief(outputId, $('mcpShopTarget').value, Number($('mcpShopCount').value),mode,mode!=='off' && $('mcpKeepLayout').checked),
-        '已复制设计指令，尚未提交任务。请在外部 AI 中指定授权的产品资料。');
+      const series = product === 'series';
+      const keep = !series && mode !== 'off' && $('mcpKeepLayout').checked;
+      return copy(shopDesignBrief({outputId, target:$('mcpShopTarget').value, count:Number($('mcpShopCount').value), mode, keep, series}),
+        series ? '指令已复制，尚未提交任务。请在外部 AI 中指定系列名称、型号和资料来源。' :
+          '已复制设计指令，尚未提交任务。请在外部 AI 中指定授权的产品资料。');
     }
     const tool = ecom ? 'workbench_run_ecommerce' : 'workbench_run_pdp';
     const aiPhoto = !ecom && ['faithful','repair'].includes(request.flyerPhotoProcessing) &&

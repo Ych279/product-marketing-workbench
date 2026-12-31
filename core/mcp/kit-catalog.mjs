@@ -58,7 +58,7 @@ function decode(read) {
 }
 
 export function scanKitCatalog(rootDir,sources) {
-  if (!Array.isArray(sources) || !sources.length || sources.length>12) invalid('请选择 1 到 12 个套装资料来源。');
+  if (!Array.isArray(sources) || !sources.length || sources.length>12) invalid('请选择 1 到 12 个产品资料来源。');
   const hashes = [], candidates = new Map(), galleries = new Map(), issues = new Set();
   let sheets = 0, tables = 0, tableBytes = 0, total = 0, facts = 0, assets = 0;
   // A saved SKU and a raw table can point at the same physical image. Reserve
@@ -92,7 +92,10 @@ export function scanKitCatalog(rootDir,sources) {
     const title = publicName(data.title) ? caption(data.title) : model;
     const product = {model,category,title,origin,uses:data.uses||[],facts:rows,assets:[],issues:[...data.issues]};
     if (ownFacts.length!==data.facts.length) product.issues.push('已排除其他设备的参数。');
-    candidates.set(id,{product,external});
+    const identityFields=data.identityFields || [
+      {name:'品牌',value:data.spec?.meta?.brand},{name:'系列',value:data.spec?.meta?.series},
+    ].filter(f=>typeof f.value==='string' && safeDesignLabel(f.value));
+    candidates.set(id,{product,external,identityFields});
     return product;
   }
   function addPhoto(product,bytes,file,label) {
@@ -120,6 +123,10 @@ export function scanKitCatalog(rootDir,sources) {
       // A filter is never evidence for an otherwise unidentified product.
       const item = scanSource(rootDir,dir,{...input,model:undefined});
       hashes.push(item.digest);
+      if (item.category==='series') {
+        issues.add('已跳过同系列对比页。请指定各款原始产品资料，不要把整页作为一个型号。');
+        continue;
+      }
       if (model && key(item.model)!==key(model)) {
         issues.add('已跳过未标明型号或与筛选型号不符的已建档产品。');
         continue;
@@ -186,7 +193,34 @@ export function scanKitCatalog(rootDir,sources) {
     }
     if (conflict) product.issues.push('多款产品引用了同一文件，已跳过该图片。');
     if (!product.assets.length) product.issues.push(missing);
-    products.push({id:'P'+(products.length+1),...product});
+    const candidate={id:'P'+(products.length+1),...product};
+    Object.defineProperty(candidate,'identityFields',{value:entry.identityFields});
+    products.push(candidate);
   }
   return {digest:revision(JSON.stringify([hashes,products,[...issues]])),products,issues:[...issues]};
+}
+
+// A catalog stays read-only. Re-index each original and fact with its owner
+// before it can participate in a new kit or a comparison of alternatives.
+export function catalogMaterials(selected,sources) {
+  const assets=[],facts=[],members=[],issues=[];
+  for (const {product,quantity} of selected) {
+    const {id:productId,model,category,title}=product;
+    members.push({id:productId,model,category,title,...(quantity===undefined?{}:{quantity})});
+    issues.push(...product.issues.map(issue=>model+' · '+issue));
+    for (const asset of product.assets) {
+      const id='I'+(assets.length+1);
+      const file='images/'+productId+'-'+id+'-'+asset.digest.slice(0,16)+path.extname(asset.file);
+      assets.push({...asset,bytes:asset.bytes,id,file,productId});
+    }
+    for (const f of product.facts) {
+      if (f.model && key(f.model)!==key(model)) invalid('技术参数与型号不一致，请核对原表。');
+      facts.push({...f,id:'F'+(facts.length+1),productId,model});
+    }
+  }
+  if (facts.length>300) invalid('所选产品合计超过 300 项参数，请先精简表格。');
+  const sourceDirs=[...new Set(sources.map(s=>s.dir))];
+  const uses=selected.flatMap(({product})=>product.uses || []);
+  return {existing:false,dir:sourceDirs[0],sourceDirs,uses,members,assets,facts,issues,
+    sections:[],tables:[],spec:{meta:{},sections:[]}};
 }

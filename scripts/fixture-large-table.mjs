@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip'; // Already installed with ExcelJS.
 import { requireOutputRoot } from '../core/config.mjs';
 
-function speaker(color) {
+export function speaker(color) {
   const canvas = createCanvas(1200, 800);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#e2e0db';

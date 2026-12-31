@@ -6,6 +6,18 @@
 
 ---
 
+## v3.10.0 · 智能选表中心的报价表目录
+
+- 工作台默认用 `seriesMode: auto` 识别报价簿。普通读取用 `plain`，手动分系列用 `series`。CLI、MCP 原有调用默认沿用普通读取策略。保留手选范围，识别规则在 `workflows/product-table/price-sheet.mjs`。小表和大表共用选页、表头与非产品行过滤，隐藏页不参与选表。
+- 系列用底部工作表名称，产品用原始行号定位，字段仅用该工作表的 `sheetColumns`。原始值、同行原图、分级数据和字段权限分开核对。快照只保存已载入的工作表，旧目录页快照不能补出未导入的产品。
+- 运行 `npm.cmd run test:directory` 与 `npm.cmd run test:table`。用 `node scripts/test-sheet-directory.mjs --large --out-root "<隔离验收目录>"` 测试超过 500 MiB 的虚构多系列报价簿并保留截图。禁止提交原表和验收资料。
+
+## v3.10.0 · 电商详情页的三类产品
+
+- 本机入口见 `core/studio/public/product-modes.js`。单品调用现有编辑器。系列与搭配通过 `POST /api/pdp/product-group` 核对已建档的单品及其原图，确认后新建独立档案。不得用前端传入的图片或数值拼接。输出目录、成员、原图或参数有变化应重新核对。
+- 同系列共用一套主图和详情页，选 2–8 款同品类的独立产品，按归属保留原图、型号及参数。区别于共图的 `variants` 和一起交付的 `kit`。系列出图规则见 `workflows/ecommerce-detail/series-cards.mjs`，方案 `ecommerce.category: series`。对比表仅在准备详情时从各款技术参数构建。不可把系列当单款上架或套用套装数量、型号清单。
+- MCP 目录首次传 `productMode:"series"`，组合传 `seriesName` 和有序的产品编号，不传数量。详见 `skills/audio-detail-page/SKILL.md`。用虚构资料运行 `npm.cmd run test:series`，并回归单品、搭配、白底和场景。
+
 ## v3.9.0 · 产品资料中心、AI 结果复用和批量续做
 
 - `workflows/product-table/catalog.mjs` 仅在用户确认后把当前选表及原图快照保存到工作空间内的 `data/product-catalog/`。当前默认输出目录、来源表、行列编号和权限须重验。敏感和内部列留在选表，跨流程通过 `catalog-item.mjs` 按单行取用，禁止复制相邻行或继承公开授权。不要向模型或发布包提供本地数据文件。

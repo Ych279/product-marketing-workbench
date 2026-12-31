@@ -81,8 +81,8 @@ function directory(dir) {
   safeFolder(dir);
 }
 
-export function saveDesign(rootDir,source,product,spec) {
-  requireOutputRoot({rootDir});
+export function saveDesign(rootDir,source,product,spec,options={}) {
+  requireOutputRoot({rootDir,outRootOverride:options.outRoot});
   const parent=resolveProductsRoot(rootDir);
   const dir=source.existing ? source.dir : path.join(parent,product.sku);
   assertPersonalPath(rootDir,dir);

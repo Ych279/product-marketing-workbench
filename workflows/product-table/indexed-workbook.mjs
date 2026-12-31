@@ -4,6 +4,7 @@ import { getAttr, parseSharedStrings, parseWorkbookSheets } from '../pdp-generat
 import { readSheetRows } from '../pdp-generator/sheet-media.mjs';
 import { openFileZip } from './file-zip.mjs';
 import { fileStamp } from './table-pictures.mjs';
+import { priceHeaderLimit } from './price-sheet.mjs';
 
 const MiB = 1024 ** 2;
 
@@ -102,6 +103,12 @@ function mergedCells(xml,cellAddress) {
     if (++count>3000 || r>bottom || c>right || right>16384 || bottom>1048576 || area>500000) {
       throw new Error('合并单元格过多或范围异常，请拆分或取消合并。');
     }
+    // Record just the end of a horizontal banner for price-sheet recognition.
+    // The grouping pass only follows same-column vertical references.
+    if (right > c) {
+      if (!merged.has(r)) merged.set(r,new Map());
+      merged.get(r).set(right,[r,c]);
+    }
     for (let i=r+1; i<=bottom; i++) {
       if (!merged.has(i)) merged.set(i,new Map());
       merged.get(i).set(c,[r,c]);
@@ -110,7 +117,24 @@ function mergedCells(xml,cellAddress) {
   return merged;
 }
 
-export function indexWorkbook({localPath,digest,stamp,sheets}, {sheetFilter,cellAddress,typed}, warnings,available) {
+// Use the same hidden-cell and shared-string rules as the full parser. The
+// preview never follows drawings or references to other workbook parts.
+function probeHeader(book, tab, strings) {
+  const xml = book.getText(tab.target);
+  let end = 0, count = 0;
+  for (const row of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    if (!/<(?:v|is)\b/.test(row[2] || '') || /^(?:true|1)$/i.test(getAttr(row[1],'hidden'))) continue;
+    end = row.index + row[0].length;
+    if (++count >= priceHeaderLimit) break;
+  }
+  if (!end) return new Map();
+  const headerOnly = { getText: part => part === tab.target ? xml.slice(0,end) : '', picture: () => undefined };
+  const {rows} = readSheetRows(headerOnly,tab,null,strings,false,new Set(),value => value);
+  return new Map(rows.map(({row,cells}) => [row,cells]));
+}
+
+export function indexWorkbook(options, {selectSheets,cellAddress,typed}, warnings,available) {
+  const {localPath,digest,stamp} = options;
   const origin = {file:localPath,stamp:stamp || fileStamp(localPath)};
   const zip = openFileZip(localPath);
   const warn = msg => warnings.add(msg);
@@ -124,9 +148,10 @@ export function indexWorkbook({localPath,digest,stamp,sheets}, {sheetFilter,cell
     if (tabs.length !== visible.length) warn('已跳过图表页或不支持的工作表。');
     if (new Set(tabs.map(t=>t.name)).size !== tabs.length) throw new Error('Excel 含重名工作表，请先更名。');
     for (const tab of tabs) available.push(tab.name);
-    const chosen = sheetFilter(tabs,sheets), strings = parseSharedStrings(book);
+    const strings = parseSharedStrings(book);
+    const selection = selectSheets(tabs,options,tab => probeHeader(book,tab,strings),warn);
     const readCell = readCells(book,typed,warn);
-    for (const tab of chosen) {
+    for (const tab of selection.chosen) {
       const data = readSheetRows(book,tab,null,strings,false,warnings,readCell);
       tab.rows = new Map(data.rows.map(({row,cells})=>[row,cells]));
       tab.images = new Map();
@@ -140,6 +165,6 @@ export function indexWorkbook({localPath,digest,stamp,sheets}, {sheetFilter,cell
     }
     const sourceDigest = digest || fingerprint(localPath);
     if (fileStamp(localPath) !== origin.stamp) throw new Error('表格在读取期间发生变化，请重新导入。');
-    return {tabs,chosen,sourceDigest};
+    return {tabs,...selection,sourceDigest};
   } finally { zip.close(); }
 }

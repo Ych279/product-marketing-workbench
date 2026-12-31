@@ -57,7 +57,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
           <circle cx="62" cy="46" r="13" fill="#15876e"/><path d="m56 46 4 4 8-9" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
         </svg>
         <h3>把表格拖到这里</h3>
-        <p>支持 XLSX、XLSM 大表，按需读取图片<br />每批最多 8 个文件，合计 1 GiB<br />其中 XLS、CSV 和 TSV 合计不超过 24 MiB</p>
+        <p>报价表自动按系列、产品、字段分级<br />支持 XLSX、XLSM 大表，按需读取图片<br />每批最多 8 个文件，合计 1 GiB<br />其中 XLS、CSV 和 TSV 合计不超过 24 MiB</p>
         <input id="tableFile" type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv" multiple hidden />
         <button class="btn btn--primary" id="tableBrowse">选择本机表格</button>
       </div>
@@ -239,6 +239,19 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       const data = input.largeFiles
         ? await importLargeTable({root,files:input.largeFiles,api,post,replace})
         : await post(action,action === 'load' || action === 'catalog-open' ? {...input,replace} : input);
+      if (data.chooseSheet) {
+        const { name, message, sheets, index } = data.chooseSheet;
+        open('改选工作表', note(name + ' · ' + message) +
+          '<select class="input" aria-label="可见工作表" id="tsRetrySheet">' +
+          list(sheets, s => '<option>' + h(s) + '</option>') + '</select>' +
+          '<div class="ts-end"><button class="btn btn--primary" id="tsRetry">读取所选工作表</button></div>');
+        $('tsRetrySheet').selectedIndex = sheets.findIndex(s => s !== (input.files[index].sheet || sheets[0]));
+        $('tsRetry').onclick = () => {
+          input.files[index].sheet = $('tsRetrySheet').value;
+          load(input);
+        };
+        return;
+      }
       close();
       table = data;
       history = table.history;
@@ -255,7 +268,6 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       columns = data.columns.filter(c => !c.sensitive && !['internal', 'secret'].includes(c.access)).map(c => c.id);
       dirty = false;
       treePage = 0;
-      collapsed = new Set();
       colView = 'group';
       $('tableSources').hidden = true;
       $('tableReplace').hidden = false;
@@ -287,7 +299,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       return showToast('旧版 XLS、CSV 和 TSV 合计最多 24 MiB。大表请另存为 XLSX。','err');
     }
     if (total > 24*1024**2) return load({largeFiles:files});
-    load(async () => ({ files: await Promise.all(files.map(readFile)) }));
+    load(async () => ({ files: await Promise.all(files.map(readFile)), allowChoice: true }));
   }
 
   $('tableCenter').onclick = () => seeCatalog(table?.catalogId);
@@ -377,23 +389,33 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   };
 
   $('tableSheets').onclick = () => {
-    open('工作表与表头', `<div class="ts-line"><h4>选择一张工作表，或勾选多张合并</h4>
+    const modes = [['auto','自动识别'], ['series','按工作表分系列'], ['plain','普通表格（保留原始行）']];
+    const mode = table.seriesMode ? `<div class="ts-line">
+      <label>读取方式 <select class="input" id="tsSheetMode">${list(modes, ([id, name]) =>
+        `<option value="${id}" ${id === table.seriesMode ? 'selected' : ''}>${name}</option>`)}</select></label>
+      <button class="link-btn" id="tsDetectSeries">重新识别整本表</button></div>
+      ${note('按系列读取时，工作表名是系列，展开产品可查看同行的每项数据。与产品页一起勾选的目录会自动跳过，选“普通表格”可核对原始行。')}` : '';
+    open('工作表与表头', mode + `<div class="ts-line"><h4>选择一张工作表，或勾选多张合并</h4>
         <label><input type="checkbox" id="tsSheetsAll" ${checked(table.sheetNames.length === table.sheets.length)} />全选</label></div>
       <div class="ts-scroll ts-list">${list(table.sheets, (sheet, i) => `<label class="ts-item">
         <input type="checkbox" data-ts-sheet="${i}" ${checked(table.sheetNames.includes(sheet))} />${h(sheet)}
-        <small>${table.headerRows[sheet] ? '表头在第 ' + h(table.headerRows[sheet]) + ' 行' : ''}</small></label>`)}</div>
+        <small>${table.directorySheets?.includes(sheet) ? '目录页' :
+          Object.hasOwn(table.headerRows, sheet) ? '表头在第 ' + h(table.headerRows[sheet]) + ' 行' : ''}</small></label>`)}</div>
       <div class="ts-line"><label>表头行号 <input class="input" type="number" min="1" placeholder="自动探测" id="tsHeaderRow" /></label>
         <label><input type="checkbox" id="tsMerged" ${checked(fillMerged)} />分级时展开合并单元格</label></div>
       ${note('行号留空可逐表识别，填入数字会统一指定起始行。重新读取后需重新选择产品和参数。')}
       <div class="ts-end"><button class="btn btn--primary" id="tsReparse">重新读取</button></div>`);
     $('tsSheetsAll').onchange = e => all('[data-ts-sheet]').forEach(el => { el.checked = e.target.checked; });
+    if (table.seriesMode) $('tsDetectSeries').onclick = () =>
+      load({ token:table.token, seriesMode:'auto', sheets:[], fillMerged:$('tsMerged').checked }, 'reparse');
     for (const input of all('[data-ts-sheet]')) input.onchange = () =>
       tri($('tsSheetsAll'), all('[data-ts-sheet]:checked').length, table.sheets.length);
     $('tsReparse').onclick = () => {
       const sheets = all('[data-ts-sheet]:checked').map(el => table.sheets[Number(el.dataset.tsSheet)]);
       if (!sheets.length) return status('至少选择一张工作表。');
       if (!$('tsHeaderRow').reportValidity()) return;
-      load({ token: table.token, sheets, headerRow: Number(val('tsHeaderRow')) || undefined, fillMerged: $('tsMerged').checked }, 'reparse');
+      load({ token: table.token, sheets, seriesMode:$('tsSheetMode')?.value,
+        headerRow: Number(val('tsHeaderRow')) || undefined, fillMerged: $('tsMerged').checked }, 'reparse');
     };
   };
   $('tableWarnings').onclick = () => open('导入提示', warn(table.warnings));
@@ -403,10 +425,21 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   function move(array, index, to) {
     if (to >= 0 && to < array.length) array.splice(to, 0, array.splice(index, 1)[0]);
   }
+  function bySheet() {
+    return table.seriesTree && !schema && levels.length === 1 && levels[0] === 'sourceSheet';
+  }
   function resetTree() {
     collapsed = new Set();
     treePage = 0;
     searchable();
+    if (bySheet() && !val('tableSearch') && table.sheetNames.length > 1) {
+      const first = lookup[0].path[0];
+      // Leave room for the other series on books with many products per page.
+      const showFirst = lookup.slice(0, 9).some(item => item.path[0] !== first);
+      for (const name of table.sheetNames) {
+        if (!showFirst || name !== first) collapsed.add(JSON.stringify([name]));
+      }
+    }
     renderTree();
   }
   $('tableLevels').onclick = () => {
@@ -460,6 +493,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   const hasImage = (row, id) => row.images?.includes(id);
   const pathOf = row => {
     if (schema) return schema.rowPaths[row.id]?.length ? schema.rowPaths[row.id] : ['未分类'];
+    if (bySheet()) return [row.sheet];
     return levels.map(id => (row.groupCells?.[id] ?? row.cells[id])?.trim() || '未分类');
   };
   function searchable() {
@@ -470,7 +504,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       const path = pathOf(row);
       const title = row.cells[titleColumn]?.trim();
       names.set(title, (names.get(title) || 0) + 1);
-      return { row, path, key: [...path, titleOf(row), ...identity.map(c => row.cells[c.id])].join(' ').toLowerCase() };
+      const titleKey = table.seriesTree && title ? title.replace(/\s*\r?\n\s*/g, '') : '';
+      return { row, path, key: [...path, titleOf(row), titleKey, ...identity.map(c => row.cells[c.id])].join(' ').toLowerCase() };
     });
     for (const { row } of lookup) {
       const title = row.cells[titleColumn]?.trim();
@@ -604,8 +639,43 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     $('tsLookupText').focus();
   };
 
+  // In a workbook the union of headers can contain fields that belong to other sheets.
+  function sourceColumns(row) {
+    if (!table.seriesTree) return table.columns;
+    const ids = table.sheetColumns?.[row.sheet];
+    return Array.isArray(ids) ? ids.map(id => colMap.get(id)).filter(Boolean)
+      : table.columns.filter(c => c.id !== 'sourceSheet');
+  }
+  function productTitle(row) {
+    if (!table.seriesTree || titleColumn !== table.titleColumn) return titleOf(row);
+    const fields = sourceColumns(row);
+    function part(pattern) {
+      const col = fields.find(c => !c.sensitive && row.cells[c.id]?.trim() &&
+        pattern.test(columnKey(c.name).replace(/\s+/g, '').replace(/(?:\(\d+\)|:|\*)$/, '')));
+      return col ? row.cells[col.id].trim() : '';
+    }
+    const model = part(/^(?:(?:产品|商品|设备|规格及?)?型号|型号规格|sku|model)$/).replace(/\s*\r?\n\s*/g, '');
+    const name = part(/^(?:(?:产品|商品|设备)?名称|品名|产品名|商品名|productname|name)$/).replace(/\s+/g, ' ');
+    return unique([model, name].filter(Boolean)).join(' · ') || titleOf(row);
+  }
+  function rowFields(row) {
+    return `<small>${h(row.sheet)} · 第 ${h(row.rowNumber)} 行 · 本机查看</small>
+      <dl>${list(sourceColumns(row), c => `<div data-ts-field="${h(c.id)}">
+        <dt>${h(c.name)}<small data-ts-permission="${h(access[c.id])}">${permissions[access[c.id]]}</small></dt>
+        <dd>${allowed(c.id) ? cell(row, c.id) || '—' : '未公开，已隐藏'}</dd></div>`)}</dl>
+      <small>导出字段在「选择参数」中统一勾选。</small>`;
+  }
+  const expandedRows = new Set();
+  let expandedToken, foldsBeforeSearch;
+
   // Compute group membership across the whole search result. Limit DOM nodes to one page.
   function renderTree() {
+    if (expandedToken !== table.token) {
+      expandedRows.clear();
+      foldsBeforeSearch = undefined;
+      expandedToken = table.token;
+    }
+    if (!bySheet()) foldsBeforeSearch = undefined;
     const query = val('tableSearch').toLowerCase();
     let rows = lookup;
     if (query) {
@@ -668,11 +738,17 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       }
       for (const row of node.leaves) {
         if (pos >= start && pos < end) {
-          const title = titleOf(row);
+          const title = productTitle(row);
+          const id = h(row.id);
+          const expanded = expandedRows.has(row.id);
           html += `<div class="ts-leaf" data-depth="${Math.min(3, depth)}">
+            ${table.seriesTree ? `<button data-ts-expand="${id}" aria-expanded="${expanded}" aria-controls="tsFields-${id}"
+              aria-label="展开或收起 ${h(title)} 的数据">${expanded ? '▾' : '▸'}</button>` : ''}
             <label title="${h(title)} · ${h(row.sheet)} 第 ${h(row.rowNumber)} 行">
-              <input type="checkbox" data-ts-row="${h(row.id)}" ${checked(selection.has(row.id))} /><span>${h(title)}</span></label>
-            <button class="link-btn" data-ts-detail="${h(row.id)}" aria-label="查看 ${h(title)} 的详情">${row.issues?.length ? '核对' : '详情'}</button></div>`;
+              <input type="checkbox" data-ts-row="${id}" ${checked(selection.has(row.id))} /><span>${h(title)}</span></label>
+            <button class="link-btn" data-ts-detail="${id}" aria-label="查看 ${h(title)} 的详情">${row.issues?.length ? '核对' : '详情'}</button></div>`;
+          if (table.seriesTree) html += `<div id="tsFields-${id}" data-ts-fields="${id}"
+            ${expanded ? '' : 'hidden'}>${expanded ? rowFields(row) : ''}</div>`;
         }
         pos++;
       }
@@ -712,7 +788,14 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   $('tableSearch').oninput = () => {
     treePage = 0;
     $('tableTree').scrollTop = 0;
-    collapsed.clear();
+    // Show matches in closed series, then restore the directory on clearing the search.
+    if (bySheet() && val('tableSearch')) {
+      foldsBeforeSearch ??= collapsed;
+      collapsed = new Set();
+    } else {
+      collapsed = foldsBeforeSearch ?? new Set();
+      foldsBeforeSearch = undefined;
+    }
     renderTree();
   };
   for (const btn of all('[data-ts-bulk]')) btn.onclick = () =>
@@ -722,6 +805,19 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     mutateRows(ids, target.checked ? 'all' : 'none');
   };
   $('tableTree').onclick = ({ target }) => {
+    if (target.hasAttribute('data-ts-expand')) {
+      // Opening a row should not regroup a large workbook or fetch other products' images.
+      const id = target.dataset.tsExpand;
+      const panel = $(target.getAttribute('aria-controls'));
+      const expand = !expandedRows.has(id);
+      if (expand) expandedRows.add(id);
+      else expandedRows.delete(id);
+      target.setAttribute('aria-expanded', expand);
+      target.textContent = expand ? '▾' : '▸';
+      panel.innerHTML = expand ? rowFields(rowMap.get(id)) : '';
+      panel.hidden = !expand;
+      return;
+    }
     if (target.hasAttribute('data-ts-detail')) detail(rowMap.get(target.dataset.tsDetail));
     if (!target.hasAttribute('data-ts-fold')) return;
     const { key } = branches[target.dataset.tsFold];
@@ -735,9 +831,9 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     return image + h(row.cells[id]);
   }
   function detail(row) {
-    open(titleOf(row), `${note('原始资料 · ' + row.sheet + ' 第 ' + row.rowNumber + ' 行，仅在本机查看。')}
+    open(productTitle(row), `${note('原始资料 · ' + row.sheet + ' 第 ' + row.rowNumber + ' 行，仅在本机查看。')}
       ${warn(row.issues)}
-      <dl class="ts-fields">${list(table.columns, c => `<dt>${h(c.name)}<small>${permissions[access[c.id]]}</small></dt>
+      <dl class="ts-fields">${list(sourceColumns(row), c => `<dt>${h(c.name)}<small>${permissions[access[c.id]]}</small></dt>
         <dd>${cell(row, c.id) || '—'}</dd>`)}</dl>`);
   }
 
@@ -989,6 +1085,12 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     updateChanges();
     const grouping = schema ? 'AI 分级' : levels.map(label).join(' › ') || '未分级';
     $('tableCaption').textContent = `${sourceTypes[table.kind]} · ${table.name} · ${table.rows.length} 行 × ${table.columns.length} 列 · ${grouping}`;
+    if (bySheet()) {
+      const skipped = table.directorySheets?.filter(s => !table.sheetNames.includes(s)).length;
+      $('tableCaption').textContent = `${sourceTypes[table.kind]} · ${table.name} · ${table.sheetNames.length} 个系列 · ${table.rows.length} 款产品 · 系列 › 产品 › 字段` +
+        (skipped ? ' · 已跳过 ' + skipped + ' 张目录页' : '');
+    }
+    $('tableSearch').placeholder = bySheet() ? '搜索系列、型号、产品名称或已选参数' : '搜索产品、分类或已选参数';
     if (table.indexed) $('tableCaption').textContent += ' · 图片按需读取';
     $('tableCaption').title = $('tableCaption').textContent;
     columns = unique(columns.filter(allowed));

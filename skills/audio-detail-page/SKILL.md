@@ -31,6 +31,13 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 3. 按 `filename` 把生成的图片副本放入回执的 `inbox`，不移动原件。仅传 `sceneId` 与原 `outputId` 调用 `workbench_attach_ecommerce_scenes`，核对画面归属、数量和跳过项。无法生图或交接文件时说明原因，不能声称已生成。未返回场景任务时核对跳过原因。
 4. 取得 `designId` 后按原流程保存、质检、出图。工作台在本机叠加产品原图。核对 `ecommerce.sceneUsage`、实际主图与详情文件。每个编号仅在当前连接内有效 15 分钟。
 
+## 单个产品、同系列产品与组合搭配
+
+- 先核对 `workbench_status`、输出目录和当前电商选择。单品用 `workbench_inspect_ecommerce` 只读该型号。沿用已保存方案时可直接质检出图。
+- 用户要同系列可选型号共用主图和详情页时，确认公开系列名称和 2–8 个型号，不能根据相似命名自动补款。用 `workbench_catalog_ecommerce` 传 `productMode:"series"` 和授权的 `sources`，仅首次传模式。核对每款的原图和参数归属，缺图或品牌、品类、系列冲突时停止核对。仅获得本次看图授权后才可查看缩略图。
+- `workbench_compose_ecommerce` 传 `catalogId`、`outputId`、`seriesName`、按指定顺序的 `members:[{productId:"P1"},{productId:"P2"}]`。不传数量、搭配要求或品类覆盖。`workbench_design_ecommerce` 用返回的 `sourceId` 预检，按需传范围、主图张数、参数编号和空场景，省略 `kitLayout`、`main`、`detail`。主图满 5 张时第 5 张为首款白底图。各款参数不互借，不宣称成套交付。
+- 预检后按原流程保存、质检、出图。新系列单独建档，已有系列可重出或仅换背景。调整时从各款来源重新建系列。一起出售的多件设备使用多产品搭配，单款同外观规格仍用原规格表。
+
 ## 同款多规格与电商套版（v3.7.0）
 
 同一件产品可选多个规格时，先确认它们可共用当前外观图。用户可在「本机制作 → 同款多规格」手填或从 Excel 粘贴对比项。按产品已保存的展示范围质检和出图。不要从其他型号补参数或图片。首屏文案和原有参数表须复核是否适用于整系列。多台设备一起销售继续用下方的套装流程。

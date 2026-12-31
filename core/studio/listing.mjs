@@ -79,7 +79,7 @@ export function createListingApi(rootDir,{fetchImpl,browser=createListingBrowser
     if (!body || Array.isArray(body) || typeof body!=='object') throw new Error('请求无效。');
     target(rootDir,body.outputId);
     if (method==='GET') {
-      if (action==='list') return {drafts:listDrafts(rootDir,body.outputId),products:products().filter(p=>p.id!=='studio-demo').map(({id,title})=>({id,title}))};
+      if (action==='list') return {drafts:listDrafts(rootDir,body.outputId),products:products().filter(p=>p.id!=='studio-demo' && p.productMode!=='series').map(({id,title})=>({id,title}))};
       if (action==='draft') return show(readDraft(rootDir,body));
       if (action==='plate') {
         const row=readDraft(rootDir,body);

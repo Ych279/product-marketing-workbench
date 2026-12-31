@@ -99,23 +99,26 @@ export function upload(body) {
   if (typeof body.text === 'string' && body.text.trim()) return { kind: 'text', files: [{ name: '粘贴表格', text: body.text }] };
   if (!Array.isArray(body.files) || !body.files.length || body.files.length > 8) no('请选择 1 至 8 个本机表格。');
   let total = 0;
-  const files = body.files.map(({ name, base64 }) => {
+  const files = body.files.map(({ name, base64, sheet }) => {
     if (typeof name !== 'string' || name.length > 255 || /[\\/\0]/.test(name) ||
         typeof base64 !== 'string' || /[^a-zA-Z0-9+/=]/.test(base64)) no('上传文件名或内容错误。');
     const bytes = Buffer.from(base64, 'base64');
     total += bytes.length;
     if (total > 24 * 1024 ** 2) no('一次最多上传 24 MiB，请分批选择。');
-    return { name, bytes };
+    if (sheet != null && typeof sheet !== 'string') no('请重新选择工作表。');
+    return { name, bytes, sheet };
   });
   return { kind: 'file', files };
 }
 
+const excel = file => /\.xls[xm]?$/i.test(file.name);
 async function parseFile(file,options) {
   let result;
   try {
-    result = await parseTable({...file,...options,digest:file.stamp ? file.digest : undefined});
+    result = await parseTable({...file,...options,seriesMode:excel(file) ? options.seriesMode : 'plain',
+      digest:file.stamp ? file.digest : undefined});
   } catch (err) {
-    if (file.localPath && err.available?.length > 1) err.workbook = file;
+    if (err.available?.length > 1 && excel(file)) err.workbook = file;
     throw err;
   }
   if (file.localPath) {
@@ -128,19 +131,23 @@ async function parseFile(file,options) {
 // Align columns by literal header and occurrence. Never merge rows by a guessed SKU.
 async function combine(files, options) {
   const sheets = [], sheetNames = [], headerRows = {}, rows = [], warnings = new Set();
+  const sheetColumns = {}, directorySheets = [];
+  let seriesTree = false;
   const columns = [{ id: 'sourceSheet', name: '来源工作表', virtual: true }];
   const ids = new Map(), names = new Set(['来源工作表']);
   for (const [i, file] of files.entries()) {
     const prefix = (i + 1) + '. ' + file.name + ' / ';
     const selected = options.sheets?.filter(s => s.startsWith(prefix)).map(s => s.slice(prefix.length));
     if (options.sheets?.length && !selected.length) {
-      sheets.push(...file.tabs);
+      sheets.push(...(file.tabs || []));
       continue;
     }
     const table = await parseFile(file,{ ...options, sheets: selected });
     file.tabs = table.sheets.map(s => prefix + s);
     sheets.push(...file.tabs);
     sheetNames.push(...table.sheetNames.map(s => prefix + s));
+    directorySheets.push(...table.directorySheets.map(s => prefix + s));
+    seriesTree ||= table.seriesTree;
     for (const [k, v] of Object.entries(table.headerRows)) headerRows[prefix + k] = v;
     for (const w of table.warnings) warnings.add(w);
     const remap = new Map(), occurrences = new Map();
@@ -154,9 +161,12 @@ async function combine(files, options) {
         for (let k = 2; names.has(name); ++k) name = col.name + '（' + k + '）';
         names.add(name);
         ids.set(key, id);
-        columns.push({ id, name });
+        columns.push({ id, name, rawName:col.rawName });
       }
       remap.set(col.id, ids.get(key));
+    }
+    for (const [sheet, keys] of Object.entries(table.sheetColumns)) {
+      sheetColumns[prefix + sheet] = keys.map(id => remap.get(id));
     }
     checkSize(rows.length + table.rows.length, columns.length);
     for (const r of table.rows) {
@@ -175,27 +185,33 @@ async function combine(files, options) {
     r.groupCells[id] ??= '';
   }
   warnings.add('多个文件按同名表头和出现次序追加行，请核对单位。来源工作表含文件名。');
-  return { sheets, sheetNames, headerRows, columns, rows, warnings: [...warnings] };
+  return { sheets, sheetNames, headerRows, sheetColumns, seriesTree, directorySheets, columns, rows, warnings: [...warnings] };
 }
 
 export async function openSource(rootDir, input, body = {}) {
   const wf = definition(rootDir);
   const { kind, files } = input;
-  const options = { sheets: body.sheets, headerRow: body.headerRow || undefined, fillMerged: body.fillMerged !== false };
+  const supportsSeries = kind === 'file' && files.some(excel);
+  const seriesMode = supportsSeries ? body.seriesMode ?? 'plain' : 'plain';
+  const options = { sheets: body.sheets, headerRow: body.headerRow || undefined, fillMerged: body.fillMerged !== false, seriesMode };
   const parsed = kind === 'knowledge' ? fromKnowledge(rootDir, true) : files.length > 1 ? await combine(files, options)
     : await parseFile(files[0],options);
   const sourceHash = parsed.sourceHash || hash(JSON.stringify([files.map(f => [f.name, f.digest || hash(f.bytes ?? f.text)]),
-    parsed.sheetNames, parsed.headerRows, options.fillMerged]));
+    parsed.sheetNames, parsed.headerRows, options.fillMerged,
+    ...(parsed.seriesTree ? ['series-v1', parsed.rows.map(row => row.id)] : [])]));
   const impliedPublic = ['knowledge', 'demo'].includes(kind);
-  const columns = parsed.columns.map(({ id, name, virtual }) => {
+  const columns = parsed.columns.map(({ id, name, virtual, rawName }) => {
     const sensitive = restricted(wf, name);
-    const access = sensitive ? 'secret' : virtual ? 'internal' : impliedPublic ? 'public' : 'unknown';
+    // An unlabelled extra column can be a vendor note or an internal quote.
+    const unlabelled = parsed.seriesTree && !virtual && !rawName?.trim();
+    const access = sensitive ? 'secret' : virtual || unlabelled ? 'internal' : impliedPublic ? 'public' : 'unknown';
     const group = sensitive ? '内部字段' : virtual ? '来源' : /分类|类别|名称|型号|系列|品类|sku|model/i.test(name) ? '基础信息' : '产品参数';
-    return { id, name, access, group, sensitive };
+    return { id, name, access, group: unlabelled ? '无表头字段' : group, sensitive };
   });
   const guess = words => words.map(key => columns.find(c => clean(key) === clean(c.name))?.id).filter(Boolean);
   const titleColumn = guess(wf.titleKeywords)[0] || columns.find(c => !c.sensitive && c.id !== 'sourceSheet')?.id || columns[0].id;
-  const levels = [...new Set(guess(wf.groupKeywords))].filter(id => id !== titleColumn).slice(0, 3);
+  const levels = parsed.seriesTree ? ['sourceSheet']
+    : [...new Set(guess(wf.groupKeywords))].filter(id => id !== titleColumn).slice(0, 3);
   const counts = new Map();
   for (const r of parsed.rows) {
     const key = r.cells[titleColumn].trim();
@@ -207,5 +223,6 @@ export async function openSource(rootDir, input, body = {}) {
   }
   const name = kind === 'knowledge' ? '知识库产品' : files.length === 1 ? files[0].name : files.length + ' 个文件';
   return { ...parsed, name, sourceHash, token: randomUUID(), kind, columns, titleColumn, levels,
+    ...(supportsSeries && {seriesMode}),
     ...(files?.some(f=>f.localPath) && {indexed:true}) };
 }

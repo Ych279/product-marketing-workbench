@@ -75,6 +75,7 @@ function settings(table, schema, body) {
   });
   const sheets = table.sheetNames;
   return { kind: 'catalog', titleColumn, levels, columns, sheets, sheetNames: sheets, headerRows: table.headerRows,
+    ...(table.seriesTree && {seriesTree:true, sheetColumns:table.sheetColumns}),
     warnings: table.warnings, sourceHash: table.sourceHash, name: field(body.name, 255, '资料表名称') || table.name,
     grouping: schema && { sources: schema.sources, columnGroups: schema.columnGroups } };
 }

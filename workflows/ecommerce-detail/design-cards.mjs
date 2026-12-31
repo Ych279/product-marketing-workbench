@@ -3,6 +3,7 @@
 import { normalizeComposition } from './composition.mjs';
 import { getSpecGroups } from './specifications.mjs';
 import { prepareKit, autoKitCards, customKitCards } from './kit-cards.mjs';
+import { seriesFromSource, seriesContent } from './series-cards.mjs';
 import { posterSet } from './poster.mjs';
 import { variantsFor } from './variants.mjs';
 
@@ -283,6 +284,13 @@ export function buildDesignPlan(ctx, options={}) {
     fail('轮播主图应为 1 至 20 张，自定义主图数量必须与 count 相符。');
   }
   const selected = contextFor(ctx,options);
+  if (ctx.category==='series') {
+    const series=seriesFromSource(selected,options,safe);
+    const specs=series.members.flatMap(m=>selected.facts.filter(f=>f.spec.model===m.model).map(f=>f.spec));
+    const plan={version:1,enabled:true,category:'series',target,size,includeTable:false,series,specs};
+    const {main,detail}=seriesContent(plan,count);
+    return normalizeComposition({...plan,main,detail});
+  }
   const context = ctx.members===undefined ? selected : prepareKit(selected,target,safe,options.kitLayout);
   const specs = context.facts.map(f=>f.spec);
   const groups = getSpecGroups({category:context.category,specs});

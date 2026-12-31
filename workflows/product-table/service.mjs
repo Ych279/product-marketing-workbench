@@ -36,12 +36,16 @@ export function createTableApi(rootDir, fetchImpl) {
         input.retry(error.workbook,error.available);
         return {chooseSheet:{name:error.workbook.name,sheets:error.available,message:error.message}};
       }
+      if (!oldToken && !input.retry && error.workbook && options.allowChoice) {
+        return {chooseSheet:{name:error.workbook.name,index:input.files.indexOf(error.workbook),
+          sheets:error.available,message:error.message}};
+      }
       if (!oldToken) input.release?.();
       throw error;
     } finally { parsing = false; }
   }
   async function load(input,options,oldToken) {
-    const table = await openSource(rootDir, input, options);
+    const table = await openSource(rootDir, input, { ...options, seriesMode: options.seriesMode ?? 'auto' });
     return present({ input, table }, options.replace, oldToken);
   }
   function present({ input, table, schema }, replace, oldToken) {
@@ -84,7 +88,8 @@ export function createTableApi(rootDir, fetchImpl) {
     if (method === 'POST' && action === 'begin') return transfers.begin(body.files);
     if (method === 'POST' && action === 'cancel') { transfers.cancel(body.ticket); return {ok:true}; }
     if (method === 'POST' && action === 'finish') return start(transfers.take(body.ticket,body.sheet), {replace:body.replace});
-    if (method === 'POST' && action === 'load') return start(upload(body), {replace:body.replace});
+    if (method === 'POST' && action === 'load') return start(upload(body),
+      {replace:body.replace, allowChoice:body.allowChoice === true, seriesMode:body.seriesMode});
     const session = sessions.get(body.token);
     if (!session) no('表格会话已失效，请重新导入。', 409);
     const { input, table, schemas } = session;
