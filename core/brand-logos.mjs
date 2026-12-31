@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
-import { loadWorkbenchConfig, requireOutputRoot } from './config.mjs';
+import { loadWorkbenchConfig, requireOutputRoot, saveWorkbenchConfig } from './config.mjs';
 
 // A logo belongs to the workspace, never a SKU or the installed templates.
 // Only normalized PNGs are stored. A render references their content, not a path.
@@ -46,7 +46,7 @@ function checkedLogo(rootDir, id) {
   if (fingerprint(bytes) !== id || imageSize(bytes).type !== 'png') {
     throw invalid('公司 Logo 内容已变化，请重新上传并核对。', 409);
   }
-  return { file, bytes };
+  return { file, bytes, name: item.name };
 }
 
 export function readLogo(rootDir, id) {
@@ -97,17 +97,61 @@ export async function addLogo(rootDir, { name, outRoot }, bytes) {
   return { id, duplicate: false };
 }
 
-export function deleteLogo(rootDir, { logo, outRoot }) {
-  requireOutputRoot({ rootDir, outRootOverride: outRoot });
-  const { file } = checkedLogo(rootDir, logo);
-  const { renderDefaults = {}, mcpDesigns = {} } = loadWorkbenchConfig(rootDir).config;
+function logoUses(config, logo) {
+  const uses = [];
   for (const [id, label] of [['pdp-generator', '详情彩页'], ['ecommerce-detail', '电商详情页']]) {
-    if (mcpDesigns?.[id]?.logo === logo) {
-      throw invalid('「' + label + '」的外部 AI 正在使用此 Logo。请先在外部 AI 模式改选或取消使用。', 409);
-    }
-    if (renderDefaults?.[id]?.logo === logo) {
-      throw invalid('这是「' + label + '」的默认 Logo。请先在该页面改选并保存默认设置。', 409);
+    for (const [key, mode] of [['renderDefaults', '本机默认'], ['mcpDesigns', '外部 AI（MCP）']]) {
+      if (config[key]?.[id]?.logo === logo) uses.push({ key, id, label: label + ' · ' + mode });
     }
   }
-  fs.unlinkSync(file);
+  return uses;
+}
+
+function removalState(rootDir, { logo, outRoot }) {
+  const target = requireOutputRoot({ rootDir, outRootOverride: outRoot });
+  const { file, name } = checkedLogo(rootDir, logo);
+  const uses = logoUses(loadWorkbenchConfig(rootDir).config, logo);
+  const stat = fs.lstatSync(file, { bigint: true });
+  const version = fingerprint(JSON.stringify([target, logo, name, String(stat.ino), String(stat.ctimeNs)]));
+  const revision = fingerprint(JSON.stringify([version, uses]));
+  return { file, name, uses, version, revision };
+}
+
+export function previewLogoDeletion(rootDir, options) {
+  const { name, uses, revision } = removalState(rootDir, options);
+  return { name, revision, uses: uses.map(use => use.label) };
+}
+
+// Release exactly the reviewed references first. Preserve the rest of each
+// design, including the distinction between an MCP choice and inheritance.
+export function deleteLogo(rootDir, options) {
+  const { logo, confirmed, revision, release } = options;
+  const state = removalState(rootDir, options);
+  if (confirmed !== true || revision !== state.revision || (state.uses.length && release !== true)) {
+    throw invalid('请重新核对这张 Logo 的使用位置，确认后再删除。', 409);
+  }
+  function changeReferences(uses, value) {
+    const patch = {};
+    for (const { key, id } of uses) (patch[key] ??= {})[id] = { logo: value };
+    if (uses.length) saveWorkbenchConfig(rootDir, patch);
+  }
+  changeReferences(state.uses, '');
+  try {
+    const current = removalState(rootDir, options);
+    if (current.uses.length || current.version !== state.version) {
+      throw invalid('Logo 或使用位置已变化，请刷新后重新核对。', 409);
+    }
+    fs.unlinkSync(current.file);
+  } catch (error) {
+    try {
+      if (state.uses.length && fs.existsSync(state.file)) {
+        checkedLogo(rootDir, logo);
+        const { config } = loadWorkbenchConfig(rootDir);
+        changeReferences(state.uses.filter(({ key, id }) => config[key]?.[id]?.logo === ''), logo);
+      }
+    } catch {
+      throw invalid('未能完成删除或恢复设置，请刷新并核对两条工作流的 Logo。', 409);
+    }
+    throw error;
+  }
 }

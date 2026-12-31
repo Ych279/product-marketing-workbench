@@ -1,3 +1,5 @@
+import { reuseNote } from './ai-reuse.js';
+
 // Excel stays in a short-lived local session. Only the reviewed text can reach a model.
 export function initSheetFill({api, context, apply, readFileAsBase64, escapeText:esc, showToast}) {
   const dlg = document.createElement('dialog');
@@ -49,8 +51,10 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
           </div>
           <p id="sfAiInfo"></p><button class="link-btn" id="sfUndo" hidden>还原表格原文</button>
           <div id="sfConsent" hidden>
-            <strong>本次将发送给内置文字模型的内容</strong><p id="sfEndpoint"></p><pre id="sfPrompt"></pre>
+            <strong>核对内置 AI 起草范围</strong><p id="sfEndpoint"></p><pre id="sfPrompt"></pre>
+            <p id="sfReuseNote" hidden></p>
             <div class="sf-actions"><button class="btn btn--sm btn--outline" id="sfBack">取消</button>
+            <button class="btn btn--sm btn--primary" id="sfReuse" hidden>复用本机建议</button>
             <button class="btn btn--sm btn--primary" id="sfSend">确认发送一次</button></div>
           </div>
           <label id="sfSpecOption"><input type="checkbox" id="sfSpecs"> <span id="sfSpecCount"></span></label>
@@ -96,6 +100,8 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     $('Last').hidden = !recent;
     $('Remember').checked = false;
     $('Advanced').open = false;
+    $('Advanced').hidden = $('Search').parentElement.hidden = $('Remember').parentElement.hidden = false;
+    $('Title').textContent = '从 Excel 智能填入';
     $('Layout').value = 'rows';
     $('FileName').textContent = '提取原图和参数，核对后再填入';
     sync();
@@ -172,7 +178,7 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     $('SpecCount').textContent = `用这 ${specs.length} 项参数生成独立规格表并绑定`;
     $('SpecRows').innerHTML = specs.map(s=>`<div><b>${esc(s.label)}</b>${esc(s.value)}</div>`).join('');
     $('Undo').hidden = !copy;
-    $('AiInfo').textContent = copy ? copy.warnings.join(' ') :
+    $('AiInfo').textContent = copy ? (copy.reused?'已复用本机建议。':'')+copy.warnings.join(' ') :
       ctx.aiReady ? '内置文字模型只接收指令和已确认的字段文字，不发送图片和整张表。' : '可直接使用原表内容。需要起草文案时，请在「内置 AI（API Key）」配置文字模型。';
     updateTarget();
   }
@@ -229,6 +235,10 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     $('LayoutInfo').textContent = [next.layout==='rows'?'一行一个型号':'一列一个型号',
       next.headerRow?'表头在第 '+next.headerRow+' 行':'未识别表头','调整识别方式'].join(' · ');
     $('Advanced').open = !next.products.length;
+    if (input.center) {
+      $('Title').textContent = '从产品资料中心填入';
+      $('Advanced').hidden = $('Search').parentElement.hidden = $('Remember').parentElement.hidden = $('Reset').hidden = true;
+    }
     $('Search').value = '';
     await filter();
   }
@@ -297,17 +307,24 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     ticket = req.ticket;
     $('Endpoint').textContent = req.model+' · '+req.endpoint;
     $('Prompt').textContent = req.instructions+'\n\n'+req.prompt;
+    $('ReuseNote').textContent = reuseNote(req.reuse);
+    $('ReuseNote').hidden = !req.reuse?.enabled;
+    $('Reuse').hidden = !req.reuse?.available;
+    $('Send').textContent = req.reuse?.available ? '重新发送一次' : '确认发送一次';
+    $('Send').className = 'btn btn--sm '+(req.reuse?.available ? 'btn--outline' : 'btn--primary');
     $('Consent').hidden=false;
     $('Consent').scrollIntoView({block:'nearest'});
   });
   $('Back').onclick = ()=>{hideConsent();sync();};
-  $('Send').onclick = ()=>run('正在起草，请稍候…',async()=>{
-    const request = {...selection(),ticket,confirmed:true};
+  const ask = reuse=>run(reuse?'正在本机核对建议…':'正在起草，请稍候…',async()=>{
+    const request = {...selection(),ticket,confirmed:true,reuse};
     hideConsent();
     copy = await post('ask',request);
     preview();
     $('Headline').scrollIntoView({block:'center'});
   });
+  $('Send').onclick = ()=>ask(false);
+  $('Reuse').onclick = ()=>ask(true);
   $('Apply').onclick = ()=>run('正在导入已选素材…',async()=>{
     const fresh = $('Dest').value==='new';
     const name = $('Name').value.trim();
@@ -332,6 +349,6 @@ export function initSheetFill({api, context, apply, readFileAsBase64, escapeText
     $('Dest').options[1].disabled = !ctx.editable;
     $('Dest').options[1].textContent = ctx.editable ? '当前 · '+ctx.name : '当前产品只读';
     dlg.showModal();
-    if (existing) await run('正在读取已有表格…',()=>inspect({...ctx.target,...existing}));
+    if (existing) await run('正在读取产品资料…',()=>inspect({...ctx.target,...existing}));
   }};
 }

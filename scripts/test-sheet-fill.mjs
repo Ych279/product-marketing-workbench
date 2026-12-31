@@ -134,6 +134,11 @@ try {
   assert.equal(calls.length,1);
   assert.doesNotMatch(calls[0],/织物面网|664\.89|data:image|\.xlsx|DEMO-A1/);
   assert.equal(await el('#sfHeadline').innerText(),reply.title);
+  await click('#sfAi');
+  await click('#sfReuse');
+  await ready();
+  assert.match(await el('#sfAiInfo').innerText(),/复用/);
+  assert.equal(calls.length,1);
   await el('#sfRemember').check();
   await click('#sfApply');
   await el('#unsavedProduct').waitFor();

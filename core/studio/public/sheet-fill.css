@@ -75,6 +75,7 @@
 #sfBadges { display:flex; gap:6px; flex-wrap:wrap; }
 #sfBadges span { background:white; padding:4px 7px; border-radius:6px; font-size:12px; margin-top:8px; }
 #sfConsent { padding:12px; background:#fff9ed; border:1px solid var(--warn-border); border-radius:10px; }
+#sfConsent .sf-actions { flex-wrap:wrap; gap:6px; }
 #sfPrompt { max-height:165px; margin:8px 0; overflow:auto; white-space:pre-wrap; word-break:break-word; font:inherit; font-size:12px; }
 .sf-target { grid-template-columns:1fr 1.2fr; }
 #sfDest:has([value=current]:checked) { grid-column:1/-1; }

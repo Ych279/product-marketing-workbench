@@ -27,6 +27,7 @@ import { runFullQa, formatQaMarkdown, resolveRenderOptions } from '../../workflo
 import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
 import { compositionCounts } from '../../workflows/ecommerce-detail/composition.mjs';
 import { createDesigner, designTools, designInstructions } from './design.mjs';
+import { createFlyerPhotos, flyerPhotoTools, flyerReviewFields, flyerPhotoInstructions } from './flyer-photos.mjs';
 import { sharedBrief } from '../ecommerce-brief.mjs';
 import { createListingTools, listingTools } from './listing.mjs';
 
@@ -39,7 +40,8 @@ const renderTools = { 'pdp-generator': 'workbench_run_pdp', 'ecommerce-detail': 
 const exportInstructions = '用户要求交付成品时，先查 workbench_status。读取模板或质检不会生成文件。' +
   '用户要京东或拼多多上架草稿时，已建档产品用 workbench_inspect_listing 和 workbench_prepare_listing，交由用户确认发布。视觉策划传 visual:true，按授权用 sceneBudget；有 taskId 时只传 taskId 与 outputId。按返回的场景任务生成空背景，禁止外发产品原件。' +
   designInstructions +
-  '电商型号已保存组图方案时，另核对质检中的 ecommerce 字段，按方案导出轮播主图、详情长图及切片或其中一类。' +
+  flyerPhotoInstructions +
+  '电商按 ecommerceOutputs 交付勾选文件。已保存组图方案时另核对质检中的 ecommerce 字段，只输出方案允许的内容。仅文档时无需图片。' +
   '详情彩页按工作台 flyerExtras 选择显示适用场景、表底附注和页脚声明，默认全部隐藏。只用已有资料，不把隐藏内容移到卖点或图片，保留真实技术参数及其测量条件。' +
   '彩页按 flyerOutputs 交付所选文件，HTML 已内嵌图片。不要另存网页、报告、参数小图或其他未选文件。' +
   '质检和出图只传一种产品来源，使用 availableSkus 中的目录名 sku 或用户授权的产品目录绝对路径 dir。多表套装请用保存回执中的新 sku。' +
@@ -98,12 +100,16 @@ function renderSelection(workflowId, config, args = {}) {
     width: args.width ?? layout?.options?.width,
     format: args.format ?? layout?.options?.format,
     maxSliceHeight: args.maxSliceHeight ?? layout?.options?.maxSliceHeight,
+    ...(workflowId === 'ecommerce-detail' && {
+      ecommerceOutputs: args.ecommerceOutputs === undefined ? saved?.ecommerceOutputs : args.ecommerceOutputs,
+    }),
     logo: args.logo ?? saved?.logo,
     logoPosition: args.logoPosition ?? saved?.logoPosition,
     logoSize: args.logoSize ?? saved?.logoSize,
     imageFit: args.imageFit ?? saved?.imageFit,
     ...(workflowId === 'pdp-generator' ? {
       flyerExtras: args.flyerExtras === undefined ? saved?.flyerExtras : args.flyerExtras,
+      flyerPhotoProcessing: saved?.flyerPhotoProcessing,
       flyerOutputs: args.flyerOutputs === undefined ? saved?.flyerOutputs : args.flyerOutputs,
     } : {}),
   };
@@ -129,7 +135,9 @@ function renderSelection(workflowId, config, args = {}) {
       source, available: true, template: render.template.id, templateName: render.template.name,
       preset: render.presetName, theme: render.theme, width: render.width, format: render.format,
       maxSliceHeight: render.maxSliceHeight, imageFit: render.imageFit.mode,
+      ...(workflowId === 'ecommerce-detail' && { ecommerceOutputs: render.ecommerceOutputs }),
       ...(workflowId === 'pdp-generator' ? { flyerExtras: render.flyerExtras, flyerOutputs: render.flyerOutputs } : {}),
+      ...(workflowId === 'pdp-generator' && { flyerPhotoProcessing: render.flyerPhotoProcessing }),
       logo: render.logo?.id || '', logoPosition: render.logo?.position || 'left', logoSize: render.logo?.size || 'medium',
       ...(source === 'workflow' ? { note: '尚未保存版式。这里显示工作流默认值，实际出图也会按工作流规则读取产品设置。' } : {}),
     };
@@ -206,6 +214,7 @@ const TOOLS = [
   ...tableTools,
   ...listingTools,
   ...designTools,
+  ...flyerPhotoTools,
   {
     name: 'workbench_status',
     description:
@@ -275,12 +284,13 @@ const TOOLS = [
   {
     name: 'workbench_run_pdp',
     description:
-      '只需指定 sku 或 dir。沿用工作台当前的彩页模板、Logo 和导出内容，写入默认目录。仅按用户明确要求覆盖选项。返回 outDir 和 exportedFiles 中的实际路径。',
+      '指定 sku 或 dir。沿用工作台彩页模板、Logo 和导出内容。启用 AI 处理时先调用 workbench_inspect_flyer_photos，按本次授权核对后追加 sourceId、photoReviews 及适用的 repairId。返回 outDir 和 exportedFiles。',
     inputSchema: {
       type: 'object',
       properties: {
         ...productFields,
         template: { type: 'string', description: '彩页模板 ID（hifi-flagship / catalog-clean / compact-cards / retro-acoustic / stage-teal）' },
+        ...flyerReviewFields,
         ...designFields,
         flyerOutputs: {
           type: 'string', minLength: 2, maxLength: 64,
@@ -300,14 +310,14 @@ const TOOLS = [
   {
     name: 'workbench_run_ecommerce',
     description:
-      '只需指定 sku 或 dir。自动使用工作台当前的电商模板、平台预设和 Logo。启用电商组图时按该型号的方案导出轮播主图、含技术参数的详情页或两者，普通详情页导出长图和切片。仅按用户明确要求覆盖版式。请返回 outDir 和 exportedImages 中的实际路径。',
+      '只需指定 sku 或 dir。沿用工作台电商模板、平台、Logo 和导出内容，在商品方案范围内交付。仅按用户要求覆盖。返回 outDir 和 exportedFiles 中的实际路径，仅选文档时允许没有图片。',
     inputSchema: {
       type: 'object',
       properties: {
         ...productFields,
         preset: {
           type: 'string',
-          description: '电商平台预设（taobao-mobile / douyin-fast / jd-mobile / jd-pc-png）',
+          description: '电商平台预设（taobao-mobile / douyin-fast / jd-mobile / jd-pc-png / pdd-mobile）',
         },
         template: {
           type: 'string',
@@ -317,6 +327,7 @@ const TOOLS = [
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
         width: { type: 'number', description: '画布逻辑宽度，如 750 或 990' },
         format: { type: 'string', enum: ['both', 'jpg', 'png'], description: '导出图片格式' },
+        ecommerceOutputs: { type: 'string', description: '默认沿用电商导出内容。英文逗号组合 main 轮播主图、full 详情长图、slices 非参数切片、spec 参数小图、html 离线网页、md 质检报告。未启用主图时不会生成主图。' },
       },
       additionalProperties: false,
     },
@@ -343,7 +354,16 @@ const design = createDesigner({
 });
 
 const listing = createListingTools(rootDir);
+const flyerPhotos = createFlyerPhotos({
+  rootDir, productDirectory, renderTarget,
+  readTarget() {
+    const {config}=loadWorkbenchConfig(rootDir);
+    const id='pdp-generator';
+    return {outputId:readOnlyTarget(id,config).outputId,selection:renderSelection(id,config).selection};
+  },
+});
 async function handleToolCall(name, args = {}) {
+  if (flyerPhotoTools.some(t=>t.name===name)) return flyerPhotos.call(name,args);
   if (listingTools.some(t=>t.name===name)) return listing(name,args);
   if (designTools.some(t=>t.name===name)) return design(name,args);
   if (tableTools.some(t => t.name === name)) return tableTool(rootDir, name, args);
@@ -365,6 +385,7 @@ async function handleToolCall(name, args = {}) {
         productsRoot: resolveProductsRoot(rootDir),
         availableSkus: listAvailableSkus(),
         ecommerceDesignTools: designTools.map(t=>t.name),
+        flyerPhotoTools: flyerPhotoTools.map(t=>t.name),
         ...sharedBrief(config),
         browserPath: findLocalBrowser(),
         workflows,
@@ -455,6 +476,7 @@ async function handleToolCall(name, args = {}) {
       const dir = productDirectory(args);
       const { selection, options } = renderSelection(workflowId, loadWorkbenchConfig(rootDir).config, args);
       if (!selection.available) throw Object.assign(new Error(selection.error), { code: 'RENDER_SELECTION_INVALID' });
+      const photoReview = workflowId === 'pdp-generator' && await flyerPhotos.forRun(args,dir,selection,options);
       const ctx = await runWorkflow({
         rootDir,
         workflowId,
@@ -467,6 +489,7 @@ async function handleToolCall(name, args = {}) {
       const { sliceReport, documents, ...receipt } = delivery;
       return {
         ...receipt,
+        ...(photoReview && {photoReview}),
         outputRoot, outputId: outputId(rootDir, outputRoot),
         exportStatus: 'exported', imageCount: sliceReport.length, historySaved,
         documentCount: exportedDocuments.length, fileCount: exportedFiles.length,
@@ -524,7 +547,7 @@ async function handleMessage(msg) {
       const toolArgs = params?.arguments || {};
       try {
         const result = await handleToolCall(toolName, toolArgs);
-        const isGallery=toolName==='workbench_view_ecommerce_assets';
+        const isGallery=toolName==='workbench_view_ecommerce_assets' || toolName==='workbench_view_flyer_photos';
         const summary=isGallery ? { ...result,images:undefined } : result;
         return sendResponse({
           jsonrpc: '2.0',

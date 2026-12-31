@@ -97,7 +97,7 @@ async function decode(bytes) {
   return {bitmap,width,height,ext:type};
 }
 
-export async function openRepair(rootDir,entries,binding) {
+export async function openRepair(rootDir,entries,binding,scope) {
   checkEntries(entries);
   // Snapshot and decode the entire authorised batch before creating any files.
   const copies=entries.map(({asset,bytes})=>{
@@ -112,12 +112,12 @@ export async function openRepair(rootDir,entries,binding) {
   const id=randomUUID(), records=folder(rootDir,[review],true), dir=folder(rootDir,[inbox,id],true);
   const options={flag:'wx',mode:0o600};
   for (const [i,job] of jobs.entries()) fs.writeFileSync(path.join(dir,jobNames(job).original),copies[i].bytes,options);
-  const state={version:1,id,createdAt:Date.now(),jobs,binding};
+  const state={version:1,id,createdAt:Date.now(),jobs,binding,scope};
   fs.writeFileSync(path.join(records,id+'.json'),JSON.stringify(state),options);
   return {id,dir,jobs:jobs.map(jobNames)};
 }
 
-export function listRepairs(rootDir) {
+export function listRepairs(rootDir,scope) {
   const records=folder(rootDir,[review]);
   if (!records) return [];
   const tasks=[];
@@ -125,6 +125,7 @@ export function listRepairs(rootDir) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || !taskId.test(entry.name.slice(0,-5))) continue;
     try {
       const {state}=request(rootDir,entry.name.slice(0,-5));
+      if (state.scope!==scope) continue;
       tasks.push({id:state.id,createdAt:new Date(state.createdAt).toISOString(),jobs:state.jobs.map(jobNames)});
     } catch { /* Ignore missing or damaged hand-offs. Never enumerate arbitrary files. */ }
   }
@@ -140,8 +141,9 @@ function stale() {
   invalid('修复任务或图片已变化，请重新预览后确认。','REPAIR_STALE');
 }
 
-async function inspect(rootDir,id) {
+async function inspect(rootDir,id,scope) {
   const initial=request(rootDir,id);
+  if (initial.state.scope!==scope) invalid('修复任务不属于当前工作流或输出目录。','REPAIR_SOURCE_CHANGED');
   const {createCanvas}=await import('@napi-rs/canvas');
   const jobs=[],bindings=[];
   for (const item of initial.state.jobs) {
@@ -178,16 +180,16 @@ async function inspect(rootDir,id) {
 
 // Preview bytes may be shown in Studio. A design may consume them only when
 // approved and after checking sourceDigest against the live product asset.
-export async function readRepair(rootDir,id,binding) {
-  const {current,result}=await inspect(rootDir,id);
+export async function readRepair(rootDir,id,binding,scope) {
+  const {current,result}=await inspect(rootDir,id,scope);
   if (binding!==undefined && current.state.binding!==binding)
     invalid('套装来源、搭配要求或输出位置已变化，请重新发起修复。','REPAIR_SOURCE_CHANGED');
   return result;
 }
 
 // Only the Studio confirmation endpoint calls this function, never MCP.
-export async function approveRepair(rootDir,id,digests) {
-  const {current,approval,result}=await inspect(rootDir,id);
+export async function approveRepair(rootDir,id,digests,scope) {
+  const {current,approval,result}=await inspect(rootDir,id,scope);
   if (!Array.isArray(digests) || digests.length!==result.jobs.length ||
       result.jobs.some(({asset,sourceDigest,digest},i)=>digests[i]?.asset!==asset ||
         digests[i].sourceDigest!==sourceDigest || digests[i].digest!==digest)) stale();

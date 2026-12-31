@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isAiConfigured, requestModel } from '../ai.mjs';
+import { reuseFor } from '../ai-reuse.mjs';
 import { loadWorkbenchConfig, outputId as targetId, requireOutputRoot } from '../config.mjs';
 import { normalizeAIListing, sensitiveListingText } from '../listing-fields.mjs';
 import { visualInstructions } from '../visual-plan.mjs';
@@ -112,9 +113,9 @@ export function createListingAI({rootDir,fetchImpl,now=Date.now}) {
     const {binding,preview} = prepare(rootDir,input);
     const token = randomUUID();
     if (pending.size>=16) pending.delete(pending.keys().next().value);
-    // Only a digest and the expiry survive between preview and confirmation.
-    pending.set(token,{binding,expires:now()+ttl});
-    return {token,...preview};
+    const cache=reuseFor(rootDir,'listing',binding);
+    pending.set(token,{binding,expires:now()+ttl,cache});
+    return {token,...preview,reuse:cache.notice};
   }
   async function generate(input) {
     const {token,confirmed,platform} = input;
@@ -125,11 +126,18 @@ export function createListingAI({rootDir,fetchImpl,now=Date.now}) {
     if (!item || item.expires<=now()) no('预览已失效，请重新核对。',409);
     const {config,binding,product,preview:{prompt,instructions}} = prepare(rootDir,input);
     if (binding!==item.binding) no('商品资料、上架要求或模型配置已变化，请重新预览。',409);
+    const normalize = ({fields,plan})=>normalizeAIListing({fields,plan,platform,context:product,rootDir});
+    if (input.reuseText===true) return item.cache.read(saved=>normalize(decode(saved,product.visual?.target)));
     active=true;
     try {
       const answer = await requestModel({config:config.ai.text,fetchImpl,prompt,instructions});
-      const {fields,plan} = decode(answer,product.visual?.target);
-      return normalizeAIListing({fields,plan,platform,context:product,rootDir});
+      if (prepare(rootDir,input).binding!==binding) no('上架资料或模型已变化，请重新预览。',409);
+      const suggestion = decode(answer,product.visual?.target);
+      const checked = normalize(suggestion);
+      // Store only the validated model suggestion, never a draft or a scene.
+      // A fresh validation reconstructs SKU fields and product facts on reuse.
+      item.cache.save(suggestion);
+      return checked;
     } finally { active=false; }
   }
   return {preview,generate,clear:()=>pending.clear()};

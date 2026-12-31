@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { loadWorkflowDefinition } from '../registry.mjs';
+import { ecommerceOutputsForProduct } from '../../workflows/ecommerce-detail/outputs.mjs';
 import { resolveSkuDir, productFile } from '../../workflows/pdp-generator/paths.mjs';
 import { resolveThemeDir } from '../../workflows/pdp-generator/renderer.mjs';
 import { loadWorkbenchConfig, resolveProductsRoot } from '../config.mjs';
@@ -57,6 +58,7 @@ export function checkProduct(rootDir, body) {
   if (!body.workflowId || !result.ok) return result;
   if (!workflow.enabled || workflow.status !== 'active') throw new Error('当前出图工作流未启用。');
   const render = resolveRenderOptions(rootDir, workflow, qa.spec, body);
+  if (id === 'ecommerce-detail') ecommerceOutputsForProduct(render.ecommerceOutputs, qa.spec);
   const pack = loadWorkbenchConfig(rootDir).config.activePack || 'audio-hifi';
   if (!/^[\w-]+$/.test(pack)) throw new Error('规则包名无效');
   const themeDir = resolveThemeDir(rootDir, pack);

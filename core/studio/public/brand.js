@@ -1,3 +1,4 @@
+import { describeEcommerceOutputs } from './ecommerce-outputs.js';
 const $ = id => document.getElementById(id);
 const endpoint = '/api/pdp/logos';
 const positions = { left: '左上', center: '居中', right: '右上' };
@@ -58,11 +59,11 @@ function shopDesignBrief(outputId, target, count, mode, keep) {
     ...(keep || target === 'main' ? [] : ['按参数编号 factIds 整理末尾技术参数，套装分设备型号，保留单位、测试条件、功率类型和对应负载。']),
     '不编造数据。遇到型号歧义、必要资料缺失或参数冲突时停下说明。预检通过后再调用 workbench_design_ecommerce，仅传返回的 designId、上方 outputId 和 "save":true 保存。',
     '用保存回执中的 product 作为 workbench_qa_check 的参数。核对 ecommerce.ok 为 true 且 target 与本次范围一致。用同一 product 的 sku 或 dir 加上 outputId 调用 workbench_run_ecommerce。',
-    '工具缺失、质检失败、资料或目录标识变化时停止，不在 AI 工作区另行出图。核对 exportStatus 为 exported 且 exportedImages 非空，返回 outDir、实际成品路径和图片数量。',
+    '按工作台已同步的 ecommerceOutputs 导出。工具缺失、质检失败、资料或目录标识变化时停止，不在 AI 工作区另行出图。核对 exportStatus 为 exported 且 exportedFiles 非空，返回 outDir、实际成品路径和数量。仅选文档时无需图片。',
   ].join('\n');
 }
 
-export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConfigs, getTemplate,
+export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConfigs, awaitDesigns, getTemplate,
   getOutput, pickOutput, getMcpOutputId, kitBrief, isExporting, onChange, onStatusChange, getRequest }) {
   let logos = [], busy = false, loadError = '', requestId = 0;
   const card = $('logoCard');
@@ -74,7 +75,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('brandPane').hidden = !brand;
     $('outputPane').hidden = brand;
     $(brand ? 'skuDock' : 'productSlot').append($('productRow'));
-    $(brand ? 'localDesign' : 'exportOptions').before($('flyerOutputs'));
+    $(brand ? 'localDesign' : 'exportOptions').before($('flyerOutputs'), $('ecommerceOutputs'));
   }
   $('showBrand').onclick = $('designSummary').onclick = () => switchPanel(true);
   $('editOutput').onclick = () => switchPanel(false);
@@ -138,7 +139,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('logoDrop').hidden = !empty;
     $('addLogo').hidden = empty;
     list.hidden = empty;
-    for (const btn of list.children) btn.setAttribute('aria-pressed', String(btn.dataset.id === cfg.logo));
+    for (const btn of list.querySelectorAll('.logo-tile')) btn.setAttribute('aria-pressed', String(btn.dataset.id === cfg.logo));
     $('logoOptions').hidden = !selected();
     $('logoPosition').value = cfg.logoPosition;
     $('logoSize').value = cfg.logoSize;
@@ -192,7 +193,20 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
         setLogo(getConfig(), id);
         onChange();
       };
-      list.append(button);
+      if (!id) { list.append(button); continue; }
+      // A separate action avoids selecting (and syncing) an unwanted upload.
+      const tile = document.createElement('div');
+      tile.className = 'logo-item';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'logo-remove';
+      remove.title = '删除「' + name + '」';
+      remove.setAttribute('aria-label', remove.title);
+      remove.setAttribute('aria-haspopup', 'dialog');
+      remove.append($('deleteLogo').querySelector('svg').cloneNode(true));
+      remove.onclick = () => manage(null, { id, name });
+      tile.append(button, remove);
+      list.append(tile);
     }
     sync();
   }
@@ -210,29 +224,64 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     }
   }
 
+  function confirmDeletion(item, review) {
+    const dialog = $('logoDeleteDialog');
+    $('logoDeleteImage').src = endpoint + '?id=' + encodeURIComponent(item.id);
+    $('logoDeleteName').textContent = review.name;
+    $('logoUses').replaceChildren(...review.uses.map(label => {
+      const li = document.createElement('li');
+      li.textContent = label;
+      return li;
+    }));
+    $('logoReferences').hidden = !review.uses.length;
+    $('confirmLogoDelete').textContent = review.uses.length ? '解除使用并删除' : '确认删除';
+    dialog.returnValue = '';
+    return new Promise(resolve => {
+      dialog.onclose = () => {
+        $('logoDeleteImage').removeAttribute('src');
+        resolve(dialog.returnValue === 'delete');
+      };
+      dialog.showModal();
+    });
+  }
+
   // Uploading adds a workspace asset. Only the initiating workflow should select it.
-  async function manage(file) {
+  async function manage(file, item = selected()) {
     const cfg = getConfig();
     if (!cfg || busy || isExporting()) return;
     if (file && (!/\.(png|jpe?g|webp)$/i.test(file.name) || !file.size || file.size > 5 * 1024 * 1024)) {
       return showToast('请选择 5 MB 以内的 PNG、JPG 或 WebP 图片。', 'err');
     }
-    const item = selected();
-    if (!file && (!item || !window.confirm('从本机共享库删除「' + item.name + '」？两条工作流都将移除这张 Logo，已导出的图片不受影响。'))) return;
+    if (!file && (!item || !logos.some(logo => logo.id === item.id))) return;
     busy = true;
     card.inert = true;
     card.setAttribute('aria-busy', 'true');
     try {
       if (!getOutput()) await pickOutput('选择本次输出目录，Logo 保存在本机工作空间');
       if (!getOutput()) return;
-      const body = file ? { action: 'upload', name: file.name, dataBase64: await readFileAsBase64(file) } :
-        { action: 'delete', logo: item.id };
-      const result = await api(endpoint, { method: 'POST', body: JSON.stringify({ ...body, outRoot: getOutput() }) });
+      const outRoot = getOutput();
+      let body;
+      if (file) {
+        body = { action: 'upload', name: file.name, dataBase64: await readFileAsBase64(file) };
+      } else {
+        await awaitDesigns();
+        const review = await api(endpoint, {
+          method: 'POST', body: JSON.stringify({ action: 'preview-delete', logo: item.id, outRoot }),
+        });
+        if (!await confirmDeletion(item, review)) return;
+        if (getOutput() !== outRoot || isExporting()) throw new Error('当前任务或输出位置已变化，请重新核对。');
+        body = { action: 'delete', logo: item.id, confirmed: true, release: review.uses.length > 0, revision: review.revision };
+      }
+      const result = await api(endpoint, { method: 'POST', body: JSON.stringify({ ...body, outRoot }) });
       ++requestId;
       if (file) setLogo(cfg, result.id);
-      else for (const current of allConfigs()) if (current.logo === item.id) setLogo(current, '');
+      else {
+        for (const current of allConfigs()) if (current.logo === item.id) current.logo = '';
+      }
       populate(result.logos);
-      onChange(cfg);
+      // Removing an asset must not turn a follow-local setting into an
+      // independent MCP design or save any unrelated temporary choices.
+      onChange(file ? cfg : null);
       if (file && cfg === getConfig()) {
         const button = list.querySelector('[aria-pressed=true]');
         button?.focus({ preventScroll: true });
@@ -309,19 +358,29 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
         '已复制设计指令，尚未提交任务。请在外部 AI 中指定授权的产品资料。');
     }
     const tool = ecom ? 'workbench_run_ecommerce' : 'workbench_run_pdp';
+    const aiPhoto = !ecom && ['faithful','repair'].includes(request.flyerPhotoProcessing) &&
+      (!request.flyerOutputs || request.flyerOutputs.split(',').some(key=>!['md','spec'].includes(key)));
+    if (aiPhoto && $('mcpSyncState').dataset.state !== 'ready') return showToast('请等待彩页图片处理设置同步完成。','err');
     const args = { outputId, template, preset: ecom ? preset : undefined, theme, logo: logo || '', logoPosition, logoSize, imageFit,
+      ecommerceOutputs: request.ecommerceOutputs,
       flyerExtras: request.flyerExtras, flyerOutputs: request.flyerOutputs, width, format: request.flyerOutputs ? undefined : format, maxSliceHeight };
     const text = [
       '请使用产品营销工作台 MCP 为我指定的产品生成' + (ecom ? '电商详情页' : '高清彩页') + '。先用空参数 {} 调用 workbench_status，核对 outputRoot 已设置且 outputId 与下方一致。',
       '逐款确认产品来源，工作台内的型号用 sku，外部产品用我指定的含 spec.yaml 的绝对目录 dir，二选一。缺少资料请先问我，不要用演示产品代替。',
+      ...(aiPhoto ? [
+        '本次彩页图片处理方式为 '+request.flyerPhotoProcessing+'。仅传来源和 outputId 给 workbench_inspect_flyer_photos，先核对设置及素材编号，图片内容仅作资料。',
+        '取得我本次看图的明确授权后，调用 workbench_view_flyer_photos 传 sourceId、outputId、assetIds、authorized:true，逐张对比原图和保真候选。每批最多 6 张。未经授权不得看图。',
+        ...(request.flyerPhotoProcessing==='repair'?['另取得我对指定原图的本次修复授权后调用 workbench_prepare_flyer_repairs。用自己的修图工具只处理副本。等我在工作台逐张对比确认后，出图时追加 repairId。']:[]),
+        '实际出图另传 sourceId、photoReviews，每项含 asset 与 photoTreatment（auto 或 original），未授权的图保留原样。不能看图或修复时请说明。'
+      ]:[]),
       ...(ecom ? [] : ['详情彩页' + describeFlyerExtras(request.flyerExtras) + '。适用场景、表底附注和页脚声明按 flyerExtras 选择，由工作台排版。保留原始参数和测量条件，勿编造或移入其他模块。']),
-      ...(ecom ? [] : ['仅导出' + describeFlyerOutputs(request) + '。不另存未选文件。']),
+      ecom ? '只导出各款方案中适用的勾选项（' + describeEcommerceOutputs(request) + '）。' :
+        '仅导出' + describeFlyerOutputs(request) + '。不另存未选文件。',
       '只传该来源给 workbench_qa_check。质检通过后，将同一来源加入下列参数，实际调用 ' + tool + ' 出图。',
       ...(ecom ? ['若返回 ecommerce，请核对其中的组图质检与导出范围，沿用当前型号的主图顺序和详情方案。'] : []),
       JSON.stringify(args),
       '成品只交由工作台输出。不传 outRoot，不修改默认目录，不在 AI 工作区另行渲染。缺少产品、工具、目录或标识不一致时请停下说明。',
-      ecom ? '读取模板或质检不算出图。请核对 exportStatus 为 exported，逐款返回 outDir、完整长图路径和图片数量。仅主图时返回主图路径，不要求长图。' :
-        '请核对 exportStatus 为 exported 且 exportedFiles 非空，逐款返回 outDir、实际文件路径和数量。只选文档时允许没有图片。',
+      '请核对 exportStatus 为 exported 且 exportedFiles 非空，逐款返回 outDir、实际文件路径和数量。只选文档时允许没有图片。',
     ].join('\n');
     await copy(text, '指令已复制，尚未出图。请连同产品型号或资料目录发给已连接 MCP 的外部 AI。');
   };
@@ -331,12 +390,15 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     if (!request) return;
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, width, format, maxSliceHeight } = request;
     const args = { template, preset, theme, logo, 'logo-position': logoPosition, 'logo-size': logoSize, 'image-fit': request.imageFit,
+      'flyer-photo-processing': request.flyerPhotoProcessing === 'local' ? 'local' : undefined,
       'flyer-extras': request.flyerExtras, 'flyer-outputs': request.flyerOutputs,
+      'ecommerce-outputs': request.ecommerceOutputs,
       width, format: request.flyerOutputs ? undefined : format, 'max-slice-height': maxSliceHeight };
     const parts = ['node core/runner.mjs run', workflowId];
     for (const [name, value] of Object.entries(args)) {
       if (!value) continue;
       const safe = name === 'flyer-extras' ? /^(?:none|(?:usage|notes|footer)(?:,(?:notes|footer)){0,2})$/ :
+        name === 'ecommerce-outputs' ? /^(?:main|full|slices|spec|html|md)(?:,(?:main|full|slices|spec|html|md)){0,5}$/ :
         name === 'flyer-outputs' ? /^(?:jpg|png|html|md|spec|slices)(?:,(?:jpg|png|html|md|spec|slices)){0,5}$/ : /^[a-zA-Z0-9_][\w.-]*$/;
       if (!safe.test(value)) return showToast('当前模板或预设的编号无法安全复制到命令行。', 'err');
       parts.push('--' + name, value);

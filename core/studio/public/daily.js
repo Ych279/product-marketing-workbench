@@ -1,3 +1,5 @@
+import { initMaterial, localGallery, localURL } from './daily-material.js';
+
 // One editable copy per platform. Review tokens stay inside the open preview dialog.
 const platforms = {
   xiaohongshu: { label: '小红书', format: '图文笔记', extra: '话题与封面副文', hint: '#话题，可选' },
@@ -42,7 +44,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   let auditTimer, audit, queueMode = false, firstSync = true, draftCounter = 0;
   const chosen = () => state?.platforms.find(p => p.id === current);
   const hasOutput = () => state?.hasOutput && !!getConfig()?.paths?.outputRoot;
-  const canSubmit = () => current === 'zhihu' && state?.account?.ready && !draft().article.demo;
+  const canSubmit = () => current === 'zhihu' && state?.account?.ready && !draft().article.demo && !draft().article.local?.photos.length;
   const inputLimits = () => current === 'xiaohongshu' ? [40, 100] : [value('Channel') === 'zhihu-api' ? 100 : 200, 1000];
 
   root.innerHTML = `
@@ -71,6 +73,13 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
             </div>
           </div>
           <p class="dy-note" id="dailySourceHelp"></p>
+          <div class="dy-material dy-stack" id="dailyMaterials">
+            <div class="dy-line"><div class="dy-actions">
+              <button class="btn btn--outline btn--sm" id="dailyImport">导入本地资料与图片</button>
+              <button class="btn btn--primary btn--sm" id="dailyFill">AI 智能填写</button>
+            </div><small id="dailyLocalStatus"></small></div>
+            <div id="dailyGallery"></div>
+          </div>
           <div class="dy-line dy-drafts" id="dailyDraftBar">
             <div class="dy-actions">
               <button type="button" class="btn btn--outline btn--sm" id="dailySaveDraft" title="保存这篇草稿到本机 (Ctrl+S)">保存草稿</button>
@@ -195,6 +204,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   dialog.oncancel = e => { e.preventDefault(); if (!busy) close(); };
   const button = (id, label, primary = false, enabled = true) =>
     `<button class="btn btn--${primary ? 'primary' : 'outline'} btn--sm" id="daily${id}" ${allow(enabled)}>${h(label)}</button>`;
+  const material=initMaterial({$,all,h,open,close,button,note,flags,run,post,copy,notice,draft,drafts,state:()=>state,showDraft,queueSave});
   function notice(text, tone = 'error') {
     const out = dialog.open ? $('DialogStatus') : $('Status');
     out.hidden = !text;
@@ -263,14 +273,16 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   function cover() {
     const d = draft(), a = d.article;
     $('Cover').hidden = current !== 'xiaohongshu';
-    $('ImageName').textContent = a.demo ? '演示配图' : a.imageId ? d.imageName || '已选知识库图片' : '纯文字封面';
+    const pic=a.local?.photos[0];
+    $('ImageName').textContent = a.demo ? '演示配图' : a.imageId ? d.imageName || '已选知识库图片' : pic ? '使用第一张本地配图' : '纯文字封面';
     $('Image').hidden = a.demo;
     $('Image').disabled = !state?.hasLibrary;
     $('Image').title = state?.hasLibrary ? '' : '请先设置知识库并将配图授权为可公开。';
     $('ClearImage').hidden = !a.imageId;
-    $('Thumb').hidden = !a.imageId;
-    if (!a.imageId) $('Thumb').removeAttribute('src');
-    else if ($('Thumb').getAttribute('src') !== thumbnail(a.imageId)) $('Thumb').src = thumbnail(a.imageId);
+    $('Thumb').hidden = !a.imageId && !pic;
+    const url = a.imageId?thumbnail(a.imageId):pic?localURL(a.local.space,pic.id):'';
+    if (!url) $('Thumb').removeAttribute('src');
+    else if ($('Thumb').getAttribute('src') !== url) $('Thumb').src = url;
   }
   function nav() {
     for (const el of all('[data-daily-platform]')) {
@@ -283,17 +295,29 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     }
   }
   function controls() {
-    const d = draft(), a = d.article, hasRefs = !!a.sourceIds.length && !a.demo;
+    const d = draft(), a = d.article, refs=a.sourceIds.length+(a.local?.excerpts.length||0),hasRefs=!!refs && !a.demo;
     const xhs = current === 'xiaohongshu';
-    $('Source').textContent = a.demo ? '虚构示例 · 桌面音箱' : hasRefs ? '来自知识库 · ' + a.sourceIds.length + ' 条引文' : '自主写稿';
+    $('Source').textContent = a.demo ? '虚构示例 · 桌面音箱' : a.local?'图文写稿':hasRefs ? '来自知识库 · ' + a.sourceIds.length + ' 条引文' : '自主写稿';
     $('SourceHelp').textContent = a.demo ? '演示稿仅供预览与导出。点击「新建」开始写自己的稿件。' :
       hasRefs ? '请在对应事实旁保留 [1] 等编号。底部可查看引文。' :
-      '可直接填写，或先在知识库勾选可公开引文，再从「依据资料试写」带入。';
+      a.local?'请对照图片核实图题与描述。':'可直接写稿，或导入资料后用 AI 填写标题、正文、附文和图题。';
+    $('Materials').hidden=a.demo;
+    $('Import').disabled=!hasOutput();
+    $('Import').textContent=a.local?'管理本地资料':'导入本地资料与图片';
+    $('Fill').hidden=!a.local;
+    $('Fill').disabled=!hasOutput();
+    $('LocalStatus').textContent=!hasOutput()?'请选择默认输出目录':a.local?a.local.excerpts.length+' 条摘录 · '+a.local.photos.length+' 张配图':'支持多选文档、表格和图片';
+    const gallery=JSON.stringify(a.local?.photos || []);
+    if($('Gallery').dataset.photos!==gallery) {
+      $('Gallery').innerHTML=localGallery(a.local,h);
+      $('Gallery').dataset.photos=gallery;
+    }
     $('GeneratePanel').hidden = a.demo;
     $('Local').disabled = !hasRefs;
-    $('AI').disabled = !hasRefs || !state?.aiText;
+    $('AI').disabled = !a.local && (!hasRefs || !state?.aiText);
+    $('AI').textContent=a.local?'AI 智能填写':'用内置 AI 起草';
     $('Settings').hidden = !!state?.aiText;
-    $('GenerateHelp').textContent = !hasRefs ? '需从知识库带入可公开引文。' :
+    $('GenerateHelp').textContent = a.local?'可在此补充文风和写作要求。AI 填写前可预览发送内容。':!hasRefs ? '请导入本地资料或从知识库带入公开引文。' :
       state?.aiText ? '提纲在本机生成，调用内置文字模型前会逐次确认发送范围。' : '可先生成本地提纲。生成完整初稿需要配置文字模型。';
     $('ExtraLabel').textContent = platforms[current].extra;
     $('Extra').placeholder = platforms[current].hint;
@@ -311,7 +335,8 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     $('ApiOptions').hidden = !isApi(d);
     $('ChannelHelp').textContent = a.demo ? '演示不提供发布和结果登记。' : isApi(d)
       ? state.account.label + ' · 本机备注。仅支持纯文字，需逐篇确认。含特殊创作声明请改用网页。'
-      : current === 'zhihu' && !canSubmit() ? '未配置知乎发布权限。可导出后在网页提交。' :
+      : a.local?.photos.length?'配图及图题会一并导出，请在平台网页按顺序上传。':
+        current === 'zhihu' && !canSubmit() ? '未配置知乎发布权限。可导出后在网页提交。' :
         '审核后准备' + (xhs ? '封面和文案' : '稿件') + '，由你在平台完成提交。';
     $('When').hidden = !d.later;
     $('Gate').textContent = !hasOutput() ? '可以先预览。确认入队前请在顶部选择默认输出目录。' :
@@ -328,7 +353,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   const saved = platform => state?.drafts.find(item => item.platform === platform);
   function hasContent(d) {
     const a = d.article;
-    return !!(a.title || a.body || a.extra || a.imageId || a.sourceIds.length || d.voice || d.opinion);
+    return !!(a.title || a.body || a.extra || a.imageId || a.local || a.sourceIds.length || d.voice || d.opinion);
   }
   function draftBar() {
     const d = draft(), prev = saved(current);
@@ -483,7 +508,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       Topics: a.zhihu?.topics, Comment: a.zhihu?.comment || 'all' })) $(name).value = v || '';
     $('Disclosure').checked = a.aiDisclosure;
     $('Later').checked = d.later;
-    $('GeneratePanel').open = !!d.voice || (!!a.sourceIds.length && !a.body);
+    $('GeneratePanel').open = !!d.voice || (!!(a.sourceIds.length || a.local) && !a.body);
     $('Evidence').innerHTML = evidence(d.sources);
     $('Advisory').innerHTML = flags(d.warnings);
     controls();
@@ -513,6 +538,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     if (!a.demo && (!previous || (!previous.dirty && !previous.approved && !previous.article.demo &&
       !previous.revision && !previous.localPreferences.size && !previous.article.title && !previous.article.body))) {
       const target = blank(next, { sourceIds: [...a.sourceIds] });
+      if(a.local && a.local.space===state?.draftSpace) target.article.local=structuredClone(a.local);
       if (!d.localPreferences.has('direction')) target.article.direction = a.direction;
       if (!d.localPreferences.has('keywords')) target.article.keywords = [...a.keywords];
       if (!d.localPreferences.has('style')) target.voice = d.voice;
@@ -558,7 +584,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       $('Audit').innerHTML = flags(issues, 'error');
       return issues.join(' ');
     }
-    if (!a.title && !a.body && !a.extra && !a.sourceIds.length) {
+    if (!a.title && !a.body && !a.extra && !a.sourceIds.length && !a.local) {
       $('Audit').innerHTML = '<div class="dy-meter"><div class="dy-line"><b>限制词与别名</b><strong>0 <small>/ 2 次</small></strong></div><p>填写文稿后，自动核对限制词、参数和用语。</p></div>';
       return '请先填写标题和正文，再进行本机审稿。';
     }
@@ -622,7 +648,8 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
   };
   function generate(useAI) {
     const d = draft(), a = d.article;
-    if (!a.sourceIds.length) return;
+    if (a.local && useAI) return run(material.chooseMode);
+    if (!a.sourceIds.length && !a.local?.excerpts.length) return;
     if (useAI) {
       const ai = getConfig()?.ai?.text;
       let model = ai?.model || '已配置文字模型';
@@ -724,6 +751,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
         ${cover}
         <article><h2>${h(z?.title || a.title)}</h2><p>${h(body)}</p></article>
       </div>
+      ${localGallery(a.local,h)}
       <div class="dy-box">
         ${isApi(meta) ? `<p>知乎账号 <strong>${h(account)}</strong>（本机备注，请确认凭据归属）</p>
           <p>${h(comments[z?.comment || a.zhihu?.comment])} · ${z?.toc ? '生成目录' : '不生成目录'}</p>
@@ -751,12 +779,17 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
       button('Back', '返回修改') + button('Approve', '确认入队', true, false));
     $('Back').onclick = close;
     if (!hasOutput()) return;
-    const img = $('Proof');
+    const img = $('Proof'), pictures = all('#dailyDialogBody .dy-gallery img');
     const toggle = () => {
       $('Approve').disabled = !$('Reviewed').checked || !data.token ||
-        (mustShowCard && !(img?.complete && img.naturalWidth));
+        (mustShowCard && !(img?.complete && img.naturalWidth)) ||
+        pictures.some(pic=>!pic.complete || !pic.naturalWidth);
     };
     $('Reviewed').onchange = toggle;
+    for(const pic of pictures) {
+      pic.onload=toggle;
+      pic.onerror=()=>notice('配图无法读取，请返回稿件重新选择。');
+    }
     if (img) {
       img.onload = toggle;
       img.onerror = () => notice('无法加载封面，请重新预览。');
@@ -1040,7 +1073,7 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     const review = checking ? '正在本机复核' : audit ? '限制词 ' + audit.count + '/2 次 · 待修改 ' +
       audit.issues.length + ' 项 · 提醒 ' + audit.warnings.length + ' 项' : '待检查';
     return { scope: current, key: current + '-' + d.assistantId, title: platform + (a.demo ? ' · 演示稿' : ' · 写稿与审核'), queueMode,
-      summary: wordCount + ' 字 · 引文 ' + (a.demo ? 1 : a.sourceIds.length) + ' 条 · ' + review, suggestions };
+      summary: wordCount + ' 字 · 引文 ' + (a.demo ? 1 : a.sourceIds.length+(a.local?.excerpts.length||0)) + ' 条 · ' + review, suggestions };
   }
   function checkAssistantEditor() {
     if (busy || dialog.open || draft().saving) throw new Error('请先完成当前编辑或确认操作。');
@@ -1089,6 +1122,15 @@ export function initDaily({ root, api, showToast, escapeText: h, switchMainView,
     readInputs();
     return scheduleAudit(true);
   }
-  return { sync, canLeave, fromKnowledge, resume, openQueue: () => { viewQueue(true); sync(); },
+  async function fromCenter(ref) {
+    if (busy || dialog.open) return showToast('请先完成当前稿件操作。','err');
+    switchMainView('daily');
+    await sync();
+    if (busy || dialog.open || !root.closest('.view-pane')?.classList.contains('is-active')) return;
+    viewQueue(false);
+    if (draft().article.demo) return notice('请先退出示例或新建稿件，再带入产品资料。');
+    await material.fromCenter(ref);
+  }
+  return { sync, canLeave, fromKnowledge, fromCenter, resume, openQueue: () => { viewQueue(true); sync(); },
     assistantContext, applyAssistantPreference, assistantAction };
 }

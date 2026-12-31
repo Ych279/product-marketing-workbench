@@ -9,7 +9,7 @@ import { isAiConfigured } from '../ai.mjs';
 import { createListingBrowser } from './listing-browser.mjs';
 import { normalizeListingFields, sensitiveListingText } from '../listing-fields.mjs';
 import { loadWorkbenchConfig } from '../config.mjs';
-import { draftImage, inspect, issueTask, issues, listDrafts, makeDraft, platformName, readDraft, saveEdit, savedPlate, target } from '../listings.mjs';
+import { deleteDraft, draftImage, hasParentDraft, inspect, issueTask, issues, listDrafts, makeDraft, platformName, readDraft, saveEdit, savedPlate, target } from '../listings.mjs';
 
 function briefFor(rootDir,value='') {
   if (typeof value!=='string' || value.length>800 || sensitiveListingText(value,loadWorkbenchConfig(rootDir).config,true)) {
@@ -33,6 +33,7 @@ export function createListingApi(rootDir,{fetchImpl,browser=createListingBrowser
   const approvals = new Map();
   let handoff, working=false;
   const show = row=>({...row,...issues(rootDir,row),main:row.main.length,detail:row.detail.length,
+    ...(row.parentId && !hasParentDraft(rootDir,row) ? {parentId:undefined} : {}),
     ...(row.visual?{positions:{main:row.main.map(f=>f.position),detail:row.detail.map(f=>f.position)}}:{})});
   const current = body=>{
     if (!Number.isInteger(body.version)) throw new Error('请刷新草稿。');
@@ -93,6 +94,14 @@ export function createListingApi(rootDir,{fetchImpl,browser=createListingBrowser
       }
     }
     if (method!=='POST') throw new Error('不支持此操作。');
+    if (action==='delete') {
+      if (working) throw new Error('请等本次填表结束后再删除草稿。');
+      if (body.confirmed!==true) throw new Error('请先确认删除这份本机草稿。');
+      const row=current(body);
+      deleteDraft(rootDir,row);
+      if (handoff?.id===row.id) handoff=null;
+      return {deleted:row.id};
+    }
     if (action==='export') {
       const row=current(body);
       const root=target(rootDir,row.outputId);
@@ -168,7 +177,7 @@ export function createListingApi(rootDir,{fetchImpl,browser=createListingBrowser
     const params = {outputId,context,fingerprint,brief,platform,redesign:source.redesign};
     if (action==='preview') return ai.preview(params);
     if (body.confirmed!==true) throw new Error('请先确认本次发送内容。');
-    const choice = await ai.generate({...params,token:body.token,confirmed:true});
+    const choice = await ai.generate({...params,token:body.token,confirmed:true,reuseText:body.reuseText});
     if(visual) {
       await inspect(rootDir,source,mode);
       const preview=scenes.preview(source,choice);

@@ -32,7 +32,7 @@ export function requireReview(review) {
 
 // The public package never contains private references, local file names,
 // platform secrets, source excerpts, account aliases or the moderation notes.
-export function deliver({ rootDir, root, wf, article, card }) {
+export function deliver({ rootDir, root, wf, article, card, photos=[] }) {
   const output = requireOutputRoot({ rootDir, outRootOverride: root });
   const pattern = wf.output?.subDirPattern || '每日发文/{date}/{platform}';
   const dir = pattern.replaceAll('{date}', getTodayString()).replaceAll('{platform}', article.platform);
@@ -57,6 +57,15 @@ export function deliver({ rootDir, root, wf, article, card }) {
     write(prefix + '正文.txt', content);
   }
   if (card) write(prefix + '01-封面.png', card);
+  if (photos.length) {
+    const titles=[];
+    photos.forEach((photo,i)=>{
+      const name=String(i+(card?2:1)).padStart(2,'0')+'-配图.jpg';
+      write(name,photo.bytes);
+      if (article.local.photos[i].caption) titles.push(name+'  '+article.local.photos[i].caption);
+    });
+    if (titles.length) write('图片标题.txt',titles.join('\n'));
+  }
   return { outDir, files };
 }
 
@@ -89,7 +98,7 @@ export const STEP_HANDLERS = {
     const { article, sourceHash } = review;
     const card = article.platform === 'xiaohongshu' ? await renderCard(review) : null;
     if (requireReview(reviewArticle({ rootDir, article })).sourceHash !== sourceHash) no('来源已变化，请重新审核。');
-    Object.assign(state, deliver({ rootDir, root: state.root, wf: workflow, article, card }));
+    Object.assign(state, deliver({ rootDir, root: state.root, wf: workflow, article, card, photos: review.photos }));
     if (!options.quiet) console.log('仅导出到本机，尚未发布。', state.outDir);
   },
 };

@@ -131,6 +131,9 @@ try {
   const args = { sourceHash: inspected.sourceHash, groupBy: ['分类'] };
   const { tree } = await tool('apply_schema', args);
   assert.equal(tree.children.length, 2);
+  const page = await tool('apply_schema',{...args,limit:1,offset:1});
+  assert.deepEqual(page.tree.children,tree.children.slice(1));
+  await assert.rejects(tool('apply_schema',{...args,limit:301}),/300/);
   const selection = { ...args, rowIds: tree.children[0].rowIds, columns: ['型号'] };
   const mcp = await tool('export', selection);
   assert.ok(fs.existsSync(mcp.files[0]));

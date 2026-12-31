@@ -3,6 +3,7 @@ import { Worker, workerData, parentPort } from 'node:worker_threads';
 import { inflateRawSync } from 'node:zlib';
 import { imageSize } from 'image-size';
 import { readZipEntries } from '../pdp-generator/xlsx.mjs';
+import { indexWorkbook } from './indexed-workbook.mjs';
 
 const MiB = 1024 * 1024;
 const maxRows = 50_000;
@@ -269,6 +270,7 @@ function headerIndex(tab, override) {
 
 function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
   const columns = [], rows = [], headerRows = Object.create(null);
+  let expandedChars = 0;
   const byName = new Map(), labels = new Set();
   const multi = tabs.length > 1;
   if (multi) {
@@ -328,7 +330,12 @@ function toTable(tabs, chosen, headerRow, fillMerged, warnings) {
         for (const [c, [r0, c0]] of tab.merged.get(n)) {
           const id = ids.get(c);
           // Do not project a confidential column into its public neighbour.
-          if (id && c === c0 && r0 > header && !cells[id]) groupCells[id] = asText(tab.rows.get(r0)?.[c0 - 1]);
+          if (id && c === c0 && r0 > header && !cells[id]) {
+            const text = asText(tab.rows.get(r0)?.[c0 - 1]);
+            expandedChars += text.length;
+            limit(expandedChars <= 8_000_000,'合并单元格展开后内容过多，请关闭合并填充或拆分工作表。');
+            groupCells[id] = text;
+          }
         }
       }
       rows.push({ id: 's' + tab.index + 'r' + n, sheet: tab.name, rowNumber: n, cells, groupCells, meta, images });
@@ -355,15 +362,15 @@ function parseWorkbook(options) {
     const timeout = setTimeout(() => {
       reject(new Error('工作表解析超时，请将文件拆小后重试。'));
       worker.terminate();
-    }, 45_000);
+    }, options.localPath ? 120_000 : 45_000);
     worker.once('error', () => reject(new Error('工作表过大或内容异常，请分批导入。')));
     worker.once('exit', () => {
       clearTimeout(timeout);
       reject(new Error('工作表解析中断，请检查文件后重试。'));
     });
-    worker.once('message', ({ data, error }) => {
-      if (error) return reject(new Error(error));
-      for (const row of data.rows) {
+    worker.once('message', ({ data, error, available }) => {
+      if (error) return reject(Object.assign(new Error(error),{available}));
+      if (!options.localPath) for (const row of data.rows) {
         for (const image of Object.values(row.images)) image.bytes = Buffer.from(image.bytes);
       }
       resolve(data);
@@ -371,12 +378,26 @@ function parseWorkbook(options) {
   });
 }
 
-export async function parseTable({ name = '', bytes, text, sheet, sheets = sheet, headerRow, fillMerged = true }) {
+export async function parseTable({ name = '', bytes, text, sheet, sheets = sheet, headerRow, fillMerged = true,
+  localPath, digest, stamp }) {
   if (typeof sheets === 'string') sheets = sheets ? [sheets] : [];
   const pasted = typeof text === 'string';
   const ext = path.extname(name).toLowerCase();
   const warnings = new Set();
   const warn = message => warnings.add(message);
+  if (localPath) {
+    limit(!pasted && !bytes && ['.xlsx','.xlsm'].includes(ext),'大表读取只适用于 XLSX 和 XLSM。');
+    const options = { name,localPath,digest,stamp,sheets,headerRow,fillMerged };
+    if (!workerData?.tableWorkbook) return parseWorkbook(options);
+    const available = [];
+    try {
+      const {tabs,chosen,sourceDigest} = indexWorkbook(options,{sheetFilter,typed,cellAddress},warnings,available);
+      return {...toTable(tabs,chosen,headerRow,fillMerged,warnings),sourceDigest};
+    } catch (error) {
+      error.available = available;
+      throw error;
+    }
+  }
   limit(pasted || bytes instanceof Uint8Array || bytes instanceof ArrayBuffer, '请选择表格或粘贴内容。');
   const length = pasted ? Buffer.byteLength(text) : bytes.byteLength;
   limit(length > 0 && length <= 32 * MiB, '表格为空或超过 32 MiB，请分批导入。');
@@ -404,6 +425,6 @@ if (parentPort && workerData?.tableWorkbook) {
     parentPort.postMessage({ data: await parseTable(workerData.tableWorkbook) });
   } catch (error) {
     const message = /[\u4e00-\u9fff]/.test(error.message) ? error.message : 'Excel 文件损坏或格式不支持，请另存为 XLSX。';
-    parentPort.postMessage({ error: message });
+    parentPort.postMessage({ error: message, available:error.available });
   }
 }

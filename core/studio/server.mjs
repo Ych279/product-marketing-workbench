@@ -18,13 +18,15 @@ import { missingIgnoreRules } from '../release-check.mjs';
 import { normalizeEcommerceBrief, sharedBrief } from '../ecommerce-brief.mjs';
 import { listRepairs, readRepair, approveRepair } from '../mcp/photo-repair.mjs';
 import { isAiConfigured } from '../ai.mjs';
-import { addLogo, deleteLogo, listLogos, logoLimit, readLogo, resolveLogo } from '../brand-logos.mjs';
+import { addLogo, deleteLogo, listLogos, logoLimit, previewLogoDeletion, readLogo, resolveLogo } from '../brand-logos.mjs';
 import { createUpdater } from '../update.mjs';
 import { assertPersonalPath, programRoot } from '../desktop-workspace.mjs';
 import { installedMcp } from '../desktop-entries.mjs';
 import { createTableApi } from '../../workflows/product-table/service.mjs';
 import { createDailyApi } from '../../workflows/daily-content/service.mjs';
 import { createListingApi } from './listing.mjs';
+import { createBatchApi } from './batch.mjs';
+import { aiReuseStatus, aiReuseControl } from '../ai-reuse.mjs';
 import { createKnowledgeApi } from './kb.mjs';
 import { createAssistantApi } from './assistant.mjs';
 import { createSheetImport, sheetLimit } from './sheet-import.mjs';
@@ -51,7 +53,9 @@ import { posterForProduct } from '../../workflows/ecommerce-detail/poster.mjs';
 import { sceneFilePattern } from '../../workflows/ecommerce-detail/scene-plan.mjs';
 import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
 import { normalizeFlyerExtras } from '../../workflows/pdp-generator/flyer-extras.mjs';
+import { normalizeFlyerPhotoProcessing } from '../../workflows/pdp-generator/flyer-photos.mjs';
 import { normalizeFlyerOutputs } from '../../workflows/pdp-generator/flyer-outputs.mjs';
+import { normalizeEcommerceOutputs } from '../../workflows/ecommerce-detail/outputs.mjs';
 import {
   getSectionTableRef,
   loadTableFile,
@@ -734,6 +738,7 @@ export function createStudioServer({
   const sheetImport = createSheetImport({rootDir,fetchImpl,assertWritable:assertWritableSkuDir,
     createProduct: options => createProduct(options).dir});
   const table = createTableApi(rootDir, fetchImpl);
+  const batch = createBatchApi(rootDir);
   const daily = createDailyApi(rootDir, { fetchImpl });
   const listing = createListingApi(rootDir,{fetchImpl,products:()=>listProducts(rootDir)});
   let activeWrites = 0;
@@ -752,7 +757,9 @@ export function createStudioServer({
           req.headers['sec-fetch-site'] === 'cross-site') {
         return sendJson(res, 403, { error: '仅允许本机工作台页面访问' });
       }
-      if (req.method === 'POST' && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+      const tableChunk = req.method === 'POST' && /^\/api\/table\/chunk\?/.test(req.url) &&
+        req.headers['content-type'] === 'application/octet-stream';
+      if (req.method === 'POST' && !tableChunk && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
         return sendJson(res, 415, { error: '请使用 JSON 请求' });
       }
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -805,15 +812,36 @@ export function createStudioServer({
         activeWrites++;
       }
 
-      const moduleRoute = /^\/api\/(kb|table|daily|assistant|listing)\/(.+)$/.exec(pathname);
+      if (pathname === '/api/ai-reuse') {
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          if (req.method === 'GET') return sendJson(res, 200, aiReuseStatus(rootDir));
+          if (req.method === 'POST') return sendJson(res, 200, aiReuseControl(rootDir, await readJsonBody(req, 2048)));
+          return sendJson(res, 405, { error: '不支持此操作。' });
+        } catch (err) {
+          return sendJson(res, err.status || 400, { error: err.message });
+        }
+      }
+      const moduleRoute = /^\/api\/(kb|table|daily|assistant|listing|batch)\/(.+)$/.exec(pathname);
+      if (tableChunk) {
+        try {
+          return sendJson(res,200,await table.chunk(Object.fromEntries(url.searchParams),req));
+        } catch (err) { return sendJson(res,err.status || 400,{error:err.message}); }
+      }
       if (moduleRoute) {
         const [, feature, action] = moduleRoute;
-        const handler = { kb: knowledge, table, daily, assistant, listing }[feature];
-        if (feature === 'assistant' || feature === 'listing') res.setHeader('Cache-Control', 'no-store');
-        const limit = feature === 'table' ? 36 * 1024 * 1024 : feature === 'assistant' ? 24 * 1024 : feature==='listing'?256*1024:undefined;
+        const handler = { kb: knowledge, table, daily, assistant, listing, batch }[feature];
+        res.setHeader('Cache-Control', 'no-store');
+        const limit = feature === 'daily' && action === 'local-read' ? MAX_UPLOAD_JSON_BYTES :
+          feature === 'table' ? 36 * 1024 * 1024 : feature === 'assistant' ? 24 * 1024 : feature==='listing'?256*1024:undefined;
         const body = req.method === 'POST' ? await readJsonBody(req, limit) : Object.fromEntries(url.searchParams);
         try {
-          const result = await handler.handle(req.method, action, body);
+          let cancel;
+          if (feature === 'table' && action === 'catalog-save') {
+            cancel = new AbortController();
+            res.once('close', () => cancel.abort());
+          }
+          const result = await handler.handle(req.method, action, body, cancel?.signal);
           if (result.image) {
             res.writeHead(200, { 'Content-Type': result.mime, 'Cache-Control': 'no-store' });
             return res.end(result.image);
@@ -951,12 +979,15 @@ export function createStudioServer({
           let result;
           if (body.action === 'upload') {
             result = await addLogo(rootDir, body, decodeBase64Payload(body.dataBase64, logoLimit));
+          } else if (body.action === 'preview-delete') {
+            return sendJson(res, 200, previewLogoDeletion(rootDir, body));
           } else if (body.action === 'delete') {
             deleteLogo(rootDir, body);
           } else return sendJson(res, 400, { error: '请选择上传或删除 Logo。' });
           return sendJson(res, 200, { ...result, logos: listLogos(rootDir) });
         } catch (err) {
           const error = err.code === 'OUTPUT_PATH_REQUIRED' ? '请先选择输出目录，再管理本机 Logo。' :
+            err.code === 'EBUSY' ? '文件正在被其他程序占用，请关闭占用文件的程序后重试。' :
             err.code ? '请检查工作空间的 Logo 目录及读写权限。' : err.message;
           return sendJson(res, err.status || 400, { error, code: err.code });
         }
@@ -971,16 +1002,18 @@ export function createStudioServer({
             return sendJson(res,409,{code:'OUTPUT_TARGET_MISMATCH',error:'请刷新工作台，重新核对输出位置。'});
           }
           const {id,action,digests}=body;
+          if (body.workflowId!==undefined && body.workflowId!=='pdp-generator') throw new Error('修复工作流无效');
+          const scope=body.workflowId==='pdp-generator'?'flyer:'+body.outputId:undefined;
           const fields=action==='list'?[]:action==='preview'?['id']:['id','digests'];
-          if (Object.keys(body).some(k=>!['outputId','action',...fields].includes(k))) throw new Error('请求字段错误');
-          if (action==='list') return sendJson(res,200,{repairs:listRepairs(rootDir)});
+          if (Object.keys(body).some(k=>!['outputId','action','workflowId',...fields].includes(k))) throw new Error('请求字段错误');
+          if (action==='list') return sendJson(res,200,{repairs:listRepairs(rootDir,scope)});
           if (action==='preview') {
-            const {approved,jobs}=await readRepair(rootDir,id);
+            const {approved,jobs}=await readRepair(rootDir,id,undefined,scope);
             const data=(file,b)=>'data:'+MIME_TYPES[path.extname(file)]+';base64,'+b.toString('base64');
             return sendJson(res,200,{approved,jobs:jobs.map(j=>({asset:j.asset,sourceDigest:j.sourceDigest,digest:j.digest,
               originalUrl:data(j.original,j.originalBytes),repairedUrl:data('image.'+j.ext,j.bytes)}))});
           }
-          if (action==='approve') return sendJson(res,200,await approveRepair(rootDir,id,digests));
+          if (action==='approve') return sendJson(res,200,await approveRepair(rootDir,id,digests,scope));
           throw new Error('未知操作');
         } catch (err) {
           return sendJson(res,400,{code:err.code,error:err.code==='REPAIR_FILE_REQUIRED'?'修复副本尚未就绪，请待外部 AI 完成后刷新。':
@@ -1030,8 +1063,14 @@ export function createStudioServer({
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
         const settings = { template, preset, options: null };
+        if (workflowId === 'ecommerce-detail' && body.ecommerceOutputs !== undefined) {
+          settings.ecommerceOutputs = normalizeEcommerceOutputs(body.ecommerceOutputs);
+        }
         if (workflowId === 'pdp-generator') {
           settings.flyerExtras = normalizeFlyerExtras(body.flyerExtras);
+          if (body.flyerPhotoProcessing !== undefined) {
+            settings.flyerPhotoProcessing = normalizeFlyerPhotoProcessing(body.flyerPhotoProcessing,body.imageFit,forMcp);
+          }
           if (body.flyerOutputs !== undefined) settings.flyerOutputs = normalizeFlyerOutputs(body.flyerOutputs);
         }
         if (body.imageFit !== undefined) {
@@ -1181,6 +1220,7 @@ export function createStudioServer({
           template: templateId, theme, width, preset: url.searchParams.get('preset') || undefined,
           logo: url.searchParams.get('logo') ?? undefined,
           imageFit: url.searchParams.get('imageFit') ?? undefined,
+          flyerPhotoProcessing: url.searchParams.get('flyerPhotoProcessing') ?? undefined,
           flyerExtras: url.searchParams.get('flyerExtras') ?? undefined,
           logoPosition: url.searchParams.get('logoPosition') ?? undefined,
           logoSize: url.searchParams.get('logoSize') ?? undefined,
@@ -1197,6 +1237,7 @@ export function createStudioServer({
           templateObj: render.template,
           logo: render.logo,
           imageFit: render.imageFit,
+          flyerPhotoProcessing: render.flyerPhotoProcessing,
           flyerExtras: render.flyerExtras,
           themeOverride: render.theme,
           activePack: config.activePack || 'audio-hifi',
@@ -1238,7 +1279,7 @@ export function createStudioServer({
         } catch (err) {
           const error = err.code === 'OUTPUT_PATH_REQUIRED' ? '请先选择输出目录，再导入图片与参数表。' :
             err.code ? '无法处理表格或写入素材，请检查文件及产品目录权限。' : err.message;
-          return sendJson(res,err.status || 400,{error,code:err.code});
+          return sendJson(res,err.status >= 400 && err.status <= 599 ? err.status : 400,{error,code:err.code});
         }
       }
       if (req.method === 'GET' && pathname === '/api/pdp/product-data') {
@@ -1514,6 +1555,10 @@ export function createStudioServer({
             return sendJson(res, 409, { error: '素材、规则或导出设置已变化，或包含演示内容。请重新质检。' });
           }
         }
+        if (body.checkpoint !== undefined && body.batch !== true) {
+          return sendJson(res, 400, { error: '请通过批量质检与出图继续任务。' });
+        }
+        const checkpoint = body.checkpoint !== undefined ? batch.start(body) : null;
         try {
           const ctx = await runWorkflow({
             rootDir,
@@ -1523,8 +1568,10 @@ export function createStudioServer({
               dir: body.dir || undefined,
               template: body.template || undefined,
               imageFit: body.imageFit,
+              flyerPhotoProcessing: body.flyerPhotoProcessing,
               flyerExtras: body.flyerExtras,
               flyerOutputs: body.flyerOutputs,
+              ecommerceOutputs: body.ecommerceOutputs,
               logo: body.logo,
               logoPosition: body.logoPosition,
               logoSize: body.logoSize,
@@ -1542,12 +1589,14 @@ export function createStudioServer({
           });
 
           const delivery = renderDelivery(ctx);
+          checkpoint?.complete(delivery);
           if (delivery.outDir && (delivery.sliceReport.length || delivery.documents?.length)) {
             recentExports.add(delivery);
           }
           return sendJson(res, 200, { ...delivery, qa: ctx.state.qa });
         } catch (err) {
-          const status = ['OUTPUT_PATH_REQUIRED', 'INVALID_FLYER_EXTRAS', 'INVALID_FLYER_OUTPUTS'].includes(err.code) ? 400 : 500;
+          checkpoint?.fail();
+          const status = ['OUTPUT_PATH_REQUIRED', 'INVALID_FLYER_EXTRAS', 'INVALID_FLYER_OUTPUTS', 'INVALID_ECOMMERCE_OUTPUTS'].includes(err.code) ? 400 : 500;
           return sendJson(res, status, {
             ok: false,
             code: err.code || 'WORKFLOW_ERROR',
@@ -1559,7 +1608,7 @@ export function createStudioServer({
       if (req.method === 'GET' && pathname === '/api/output-file') {
         const base = path.resolve(url.searchParams.get('base') || '');
         const rel = url.searchParams.get('rel') || '';
-        const document = rel === 'preview.html' || rel === 'qa-report.md';
+        const document = ['preview.html', 'main-preview.html', 'qa-report.md'].includes(rel);
         const allowed = recentExports.load().some(entry =>
           entry.outDir === base && (document ? entry.documents : entry.sliceReport)?.some(item => item.file === rel));
         if (!allowed) return sendText(res, 403, 'Forbidden output file');
@@ -1722,6 +1771,7 @@ export function createStudioServer({
   });
 
   server.on('close', knowledge.clear);
+  server.on('close', table.clear);
   server.on('close', listing.close);
   server.on('close', () => assistant.clear?.());
   server.on('close', sheetImport.clear);

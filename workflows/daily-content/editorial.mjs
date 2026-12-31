@@ -9,6 +9,7 @@ import { hasIndex } from '../kb-manager/product-index.mjs';
 import { field, list, no, hash, withLibrary, sourcesFor, getDoc, verifiedBytes } from '../kb-manager/store.mjs';
 import { checkPowerRatings } from '../pdp-generator/power-check.mjs';
 import { loadRulesPack } from '../pdp-generator/steps.mjs';
+import { localPictures, normalizeLocal } from './local-material.mjs';
 
 const platforms = ['xiaohongshu', 'sohu', 'zhihu'];
 const comments = ['all', 'nobody', 'followee', 'censor', 'follower'];
@@ -55,7 +56,7 @@ function cleanArticle(input, unfinished = false) {
   const imageId = field(input.imageId, 80, '图片编号');
   const demo = input.demo === true;
   if (imageId && !xhs) no('仅小红书卡片支持配图。');
-  if (demo && (sourceIds.length || imageId)) no('演示稿不能混用知识库资料或图片。');
+  if (demo && (sourceIds.length || imageId || input.local)) no('演示稿不能混用其他资料或图片。');
   const article = {
     platform, demo, sourceIds, imageId, direction: field(input.direction, 300, '创作方向'),
     title: field(input.title, unfinished ? 1000 : xhs ? 40 : 200, '标题'),
@@ -63,6 +64,7 @@ function cleanArticle(input, unfinished = false) {
     extra: field(input.extra, unfinished ? 4000 : xhs ? 100 : 1000, '话题或摘要'),
     keywords: list(input.keywords ?? [], 12, 50, '限制词及别名'), aiDisclosure: input.aiDisclosure === true,
   };
+  if (input.local != null) article.local = normalizeLocal(input.local,sourceIds.length);
   if (!unfinished && platform === 'zhihu') {
     const { comment = 'all', topics = '', toc = false } = input.zhihu || {};
     if (!comments.includes(comment) || toc !== false) no('请核对知乎评论权限并关闭自动目录。');
@@ -75,8 +77,8 @@ function cleanArticle(input, unfinished = false) {
 // Loading a draft never grants an approval or bypasses publication limits.
 export function prepareDraft(rootDir, input) {
   const article = cleanArticle(input, true);
-  const { sources, sourceHash } = evidence(rootDir, article);
-  return { article, sources, sourceHash };
+  const { sources, sourceHash, photos } = evidence(rootDir, article);
+  return { article, sources, sourceHash, photos };
 }
 
 function approvedImage(db, id) {
@@ -116,31 +118,39 @@ function evidence(rootDir, article) {
       if (imageId) image = approvedImage(db, imageId);
     });
   }
+  const photos=localPictures(rootDir,article.local);
+  if (article.local) {
+    for (const item of article.local.excerpts) sources.push({name:'本地摘录',...item});
+    if (platform==='xiaohongshu' && !image) image=photos[0];
+    digests.push(hash(JSON.stringify(article.local)));
+  }
   const sourceHash = hash(JSON.stringify([library, demo, sourceIds, digests, sources, imageId, image && hash(image.bytes)]));
-  return { sources, sourceHash, image };
+  return { sources, sourceHash, image, photos };
 }
 
 const compact = str => str.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}]/gu, '');
-function keywordTotal({ title, body, extra, platform, keywords }) {
+function keywordTotal({ title, body, extra, platform, keywords, local }) {
   const terms = [...new Set(keywords.map(compact))].filter(Boolean).sort((a, b) => b.length - a.length);
   if (!terms.length) return 0;
   const pattern = new RegExp(terms.map(t => t.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('|'), 'gu');
   const hits = str => (compact(str).replace(/\[\d+\]/g, '').match(pattern) || []).length;
   // The cover repeats both strings exactly once, including hashtags.
-  return hits(body) + (platform === 'xiaohongshu' ? 2 : 1) * (hits(title) + hits(extra));
+  return hits(body) + (platform === 'xiaohongshu' ? 2 : 1) * (hits(title) + hits(extra)) +
+    (local?.photos.reduce((n,p)=>n+hits(p.caption),0) || 0);
 }
 
 export function reviewArticle({ rootDir, article: input }) {
   const article = cleanArticle(input);
-  const { sources, sourceHash, image } = evidence(rootDir, article);
+  const { sources, sourceHash, image, photos } = evidence(rootDir, article);
   const { title, body, extra, platform, demo } = article;
   const count = keywordTotal(article);
   const wordCount = [...body.replace(/\[\s*\d+\s*\]|\s/g, '')].length;
   const issues = [], warnings = [];
-  const text = [title, body, extra].join('\n').normalize('NFKC');
+  const captions=article.local?.photos.map(p=>p.caption).join('\n') || '';
+  const text = [title, body, extra, captions].join('\n').normalize('NFKC');
   // Check citations in the body before appending the caption. A caption
   // reference must never substitute for an uncited source-based article.
-  const result = auditDraft({ title, body: body + '\n' + extra, sources });
+  const result = auditDraft({ title, body: [body,extra,captions].join('\n'), sources });
   if (!title || !body) issues.push('请填写标题和正文。');
   if (sources.length && !/\[\s*[1-9]\d*\s*\]/.test(body.normalize('NFKC'))) issues.push('正文缺少可追溯的引用编号，如 [1]。');
   for (const issue of result.issues) {
@@ -161,11 +171,12 @@ export function reviewArticle({ rootDir, article: input }) {
   if (/核对摘录「|写清读者的使用场景|从原文提取一个能回答问题的事实|补充本人实际观察到的现象|结合已填写的作者观点|待补出处/.test(text)) {
     issues.push('稿件仍含提纲或待补内容，请补写并核对后再审核。');
   }
-  if (!sources.length) warnings.push('手写稿未关联引文，请逐项核实产品资料、数据和体验描述。');
-  if (image && !demo) warnings.push('请核对配图授权、图片内的文字和标识。程序仅统计排版文字。');
+  if (!sources.length) warnings.push((article.local?'图片稿':'手写稿')+'未关联引文，请逐项核实产品资料、数据和体验描述。');
+  if (image && !demo || photos.length) warnings.push('请核对配图授权、图片内的文字和标识。程序仅统计排版文字和图题。');
+  if (article.local?.excerpts.length) warnings.push('本地摘录为导入时的副本，请对照最新原件复核事实和公开授权。');
   if (demo) warnings.push('虚构演示稿仅供本机体验。');
   return { article, audit: { issues: [...new Set(issues)], warnings: [...new Set(warnings)], count, wordCount },
-    sourceHash, sources, image };
+    sourceHash, sources, image, photos };
 }
 
 export async function generateArticle({ rootDir, article: input, useAI, fetchImpl, voice, opinion }) {
@@ -174,7 +185,8 @@ export async function generateArticle({ rootDir, article: input, useAI, fetchImp
     if (useAI === true) no('演示稿不调用外部模型。');
     return { article: { ...article, ...examples[article.platform] }, mode: 'local', warnings: ['本机演示使用虚构资料。'] };
   }
-  if (!article.sourceIds.length) no('请从知识库勾选公开引文，或直接手写标题和正文。');
+  if (article.local && useAI) no('本地资料须预览发送内容并逐次确认后才能使用 AI。',403);
+  if (!article.sourceIds.length && !article.local?.excerpts.length) no('请导入本地摘录或从知识库勾选公开引文。');
   const { sources, sourceHash } = evidence(rootDir, article);
   const wf = loadWorkflowDefinition(rootDir, 'daily-content');
   const target = wf.platforms?.[article.platform];
@@ -187,7 +199,7 @@ export async function generateArticle({ rootDir, article: input, useAI, fetchImp
   // File labels are not needed for generation. No real paths, names,
   // platform account settings, prior text or image bytes go to the model.
   const draft = await writeDraft({
-    sources: sources.map(({ text }, i) => ({ text, name: '资料' + (i + 1), location: '' })),
+    sources: sources.map(({ text }, i) => ({ text:ai ? text : text.slice(0,1800), name: '资料' + (i + 1), location: '' })),
     ai, fetchImpl, direction, keywords: article.keywords, voice, opinion,
   });
   if (ai && evidence(rootDir, article).sourceHash !== sourceHash) no('生成期间来源已变化，请重新选择资料。', 409);

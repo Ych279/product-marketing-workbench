@@ -30,7 +30,8 @@ export const STEP_HANDLERS = {
     const key = r => levels.map(id => r.groupCells[id] || '未分类').join('\n');
     if (levels.length) rows.sort((a, b) => key(a).localeCompare(key(b), 'zh-CN', { numeric: true }));
     state.exportOptions = selection(t, { rowIds: rows.map(r => r.id), title: options.title, columns, levels, audience: 'internal',
-      formats: (options.format || 'xlsx').split(','), summary: !!levels.length, showLevels: !!levels.length });
+      formats: (options.format || 'xlsx').split(','), includeImages:options.includeImages,
+      summary: !!levels.length, showLevels: !!levels.length });
   },
   async export({ state, rootDir, workflow }) {
     if (!state.exportOptions) throw new Error('导出前请启用选表核对步骤。');
@@ -55,10 +56,11 @@ function tool(name, description, properties, required) {
 export const tableTools = [
   tool('inspect', '查看用户指定表格的列、工作表和来源摘要。只在明确授权 sampleColumns 时返回前 3 行非敏感样本。',
     { ...source, sampleColumns: ids }, ['file']),
-  tool('apply_schema', '按用户指定的非敏感列分组或校验分级 JSON，预览分类与行 ID。offset 从 0 开始，每页 300 行。',
-    { ...scheme, offset: { type: 'integer', minimum: 0 } }, ['file', 'sourceHash']),
+  tool('apply_schema', '按用户指定的非敏感列分组或校验分级 JSON，预览分类与行 ID。offset 从 0 开始，limit 可只取需要的行数，默认 300。',
+    { ...scheme, offset: { type: 'integer', minimum: 0 }, limit: { type:'integer',minimum:1,maximum:300 } }, ['file', 'sourceHash']),
   tool('export', '按已确认行和列导出本机 Excel。必须先 inspect，核对来源摘要和用户指定的输出目录。',
-    { ...scheme, rowIds: ids, columns: ids, title: { type: 'string' }, outRoot: { type: 'string' }, showLevels: { type: 'boolean' } },
+    { ...scheme, rowIds: ids, columns: ids, title: { type: 'string' }, outRoot: { type: 'string' }, showLevels: { type: 'boolean' },
+      includeImages: {type:'boolean',description:'仅需文字时传 false，跳过图片读取。'} },
     ['file', 'sourceHash', 'rowIds', 'columns']),
 ];
 
@@ -80,8 +82,10 @@ export async function tableTool(rootDir, name, args) {
   if (levels.length > 6) throw new Error('最多选择六级分类。');
   if (!exporting) {
     const offset = Number.isSafeInteger(args.offset) && args.offset > 0 ? args.offset : 0;
+    const limit = args.limit ?? 300;
+    if (!Number.isSafeInteger(limit) || limit<1 || limit>300) throw new Error('每页请选择 1 至 300 行。');
     const tree = { children: [], rowIds: [] };
-    for (const row of t.rows.slice(offset, offset + 300)) {
+    for (const row of t.rows.slice(offset, offset + limit)) {
       const path = schema ? schema.rowPaths[row.id] : levels.map(id => row.groupCells[id]?.trim() || '未分类');
       let node = tree;
       for (const name of path) {
@@ -94,6 +98,6 @@ export async function tableTool(rootDir, name, args) {
     return { tree, rowCount: t.rows.length, sourceHash: t.sourceHash, offset, warnings: schema?.warnings || [] };
   }
   const options = selection(t, { rowIds: args.rowIds, title: args.title, columns: allowed(args.columns).map(c => c.id),
-    audience: 'internal', levels, showLevels: !!args.showLevels }, schema);
+    audience: 'internal', levels, showLevels: !!args.showLevels, includeImages:args.includeImages }, schema);
   return exportTable({ rootDir, outRoot, ...options, subDirPattern: definition(rootDir).output?.subDirPattern });
 }

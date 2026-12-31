@@ -17,7 +17,7 @@ function kitInstruction(outputId, scenes) {
     '首屏每款优先用单件正面图，同型号正背面对照放在详情。标题不重复用途，长参数留在末尾技术表。自定义套装自动排版时，按资料填写各项 role，如主席单元、代表单元。已核对多件或多视角合图才传 photoMode="group"，确认单件单视角可传 "single"，不确定就省略。保留真实搭配数量 quantity。',
     ...scenes,
     '预检通过后再调用 workbench_design_ecommerce，仅传 designId、原 outputId 和 "save":true。将保存回执的 product 传给 workbench_qa_check，核对 ecommerce.ok 和 target。',
-    '质检通过后用同一 product 的 sku 或 dir 加原 outputId 调用 workbench_run_ecommerce。核对 exportStatus 为 exported 且 exportedImages 非空，返回 outDir、实际图片路径和数量。工具缺失、资料有歧义、质检失败或目录不符时停下说明，不改目录或在别处出图。',
+    '质检通过后用同一 product 的 sku 或 dir 加原 outputId 调用 workbench_run_ecommerce，沿用已同步的 ecommerceOutputs。核对 exportStatus 为 exported 且 exportedFiles 非空，返回 outDir、实际文件路径和数量。只选文档时无需图片。工具缺失、资料有歧义、质检失败或目录不符时停下说明，不改目录或在别处出图。',
   ].join('\n');
 }
 

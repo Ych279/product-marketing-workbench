@@ -14,9 +14,11 @@ export function renderDelivery({ state, workflow, stepLogs }, source = 'studio')
     skuDir: state.skuDir, outDir: state.outDir, htmlPath: state.htmlPath, reportPath: state.reportPath,
     template: { id: state.template?.id, name: state.template?.name },
     ...(workflow.id === 'pdp-generator' && {
-      flyerExtras: state.flyerExtras, flyerOutputs: state.flyerOutputs, documents: state.documents ?? [],
-      outputWarnings: state.outputWarnings ?? [],
+      flyerExtras: state.flyerExtras, flyerOutputs: state.flyerOutputs,
+      flyerPhotoProcessing: state.flyerPhotoProcessing,
     }),
+    ...(workflow.id === 'ecommerce-detail' && { ecommerceOutputs: state.ecommerceOutputs }),
+    documents: state.documents ?? [], outputWarnings: state.outputWarnings ?? [],
     ...(state.mainHtmlPath && { mainHtmlPath:state.mainHtmlPath }),
     logo: state.logo?.id, theme: state.theme, width: state.width, sliceReport: state.sliceReport, stepLogs,
   };
@@ -36,10 +38,12 @@ export function exportHistory(rootDir, kind) {
       item.files.every(f => typeof f === 'string' && inside(item.outDir, f));
     if (item.outputWarnings !== undefined && (!Array.isArray(item.outputWarnings) ||
         !item.outputWarnings.every(w => typeof w === 'string'))) return false;
-    if (item.documents !== undefined && (item.workflowId !== 'pdp-generator' ||
-        !Array.isArray(item.documents) || item.documents.length > 2 ||
-        !item.documents.every(d => ['preview.html', 'qa-report.md'].includes(d?.file) &&
-          Number.isFinite(Number(d.sizeKb))))) return false;
+    if (item.documents !== undefined) {
+      const names = new Set(['preview.html', 'qa-report.md']);
+      if (item.workflowId === 'ecommerce-detail') names.add('main-preview.html');
+      if (!Array.isArray(item.documents) || item.documents.length > names.size ||
+          !item.documents.every(d => names.delete(d?.file) && Number.isFinite(Number(d.sizeKb)))) return false;
+    }
     return ['ecommerce-detail', 'pdp-generator'].includes(item.workflowId) &&
       typeof item.template?.name === 'string' && Array.isArray(item.sliceReport) &&
       item.sliceReport.every(s => typeof s?.file === 'string' && /^(?:slices|full|main)[\\/][^\\/:]+\.(?:png|jpe?g)$/i.test(s.file)

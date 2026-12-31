@@ -7,6 +7,7 @@ import { assertPersonalPath } from '../desktop-workspace.mjs';
 import { productFile, resolveSkuDir } from '../../workflows/pdp-generator/paths.mjs';
 import { readMediaSheet } from '../../workflows/pdp-generator/sheet-media.mjs';
 import { sheetProducts, suggestForm } from '../../workflows/pdp-generator/sheet-products.mjs';
+import { selectedProduct, productSheet } from '../../workflows/product-table/catalog-item.mjs';
 import { createSheetCopy } from './sheet-copy.mjs';
 import { revision, checkVersion } from './review.mjs';
 
@@ -91,9 +92,14 @@ export function createSheetImport({rootDir,fetchImpl,assertWritable,createProduc
   }
   function inspect(body) {
     const existing = body.session && session(body.session);
-    let bytes, original, filename;
-    if (existing) {
+    let bytes, original, filename, product;
+    if (body.center) {
+      if (existing || body.file || body.bytes) stop('一次只能选择一个产品来源。');
+      product = selectedProduct(rootDir, body.center);
+      filename = '产品资料中心 · ' + product.sheet + ' · 第 ' + product.row + ' 行';
+    } else if (existing) {
       verify(existing);
+      if (existing.center) stop('请在产品资料中心选择其他行。');
       ({bytes,original,filename}=existing);
     }
     else if (body.file) {
@@ -106,25 +112,33 @@ export function createSheetImport({rootDir,fetchImpl,assertWritable,createProduc
           body.bytes.length > sheetLimit) stop('请选择不超过 48 MB 的 .xlsx 或 .xlsm 文件。');
       bytes = body.bytes;
     }
-    const headerRow = body.headerRow;
+    const headerRow = product ? product.row - 1 : body.headerRow;
     if (headerRow != null && (!Number.isInteger(headerRow) || headerRow < 1 || headerRow > 1048576)) stop('请填写有效的表头行号。');
-    const layout = body.layout || 'rows';
+    const layout = product ? 'rows' : body.layout || 'rows';
     if (!['rows','columns','auto'].includes(layout)) stop('请选择表格排版。');
-    const work = existing && existing.work.sheet === body.sheet ? existing.work : readMediaSheet(bytes,body.sheet || undefined);
+    const work = product ? productSheet(rootDir, product) :
+      existing && existing.work.sheet === body.sheet ? existing.work : readMediaSheet(bytes,body.sheet || undefined);
     const keywords = sensitive();
     const catalog = sheetProducts(work,{headerRow,layout,sensitiveKeywords:keywords});
+    if (product) {
+      if (catalog.products.length !== 1) stop('没有可导入的产品字段，请核对型号和字段内容。');
+      for (const field of catalog.products[0].fields) field.source = '第 ' + product.row + ' 行';
+    }
     const id = randomUUID();
-    const digest = revision(bytes);
+    const digest = revision(product ? JSON.stringify(product) : bytes);
     const catalogKey = revision(JSON.stringify([digest,work.sheet,headerRow,layout,keywords]));
     if (existing) drop(body.session);
     while (sessions.size >= 2) drop(sessions.keys().next().value);
     const timer = setTimeout(()=>drop(id),20*60*1000).unref();
-    sessions.set(id,{bytes,original,filename,work,catalog,catalogKey,digest,timer,keywords});
+    sessions.set(id,{bytes,original,filename,work,catalog,catalogKey,digest,timer,keywords,center:body.center});
     return {session:id,filename,sheets:work.sheets,sheet:work.sheet,layout:catalog.layout,headerRow:catalog.headerRow,
       warnings:[...work.warnings,...catalog.warnings],imageCount:work.images.length,
       products:catalog.products.map(({id,label,model,row,imageIds})=>({id,label,model,row,photos:imageIds.length}))};
   }
   function verify(entry) {
+    if (entry.center && revision(JSON.stringify(selectedProduct(rootDir,entry.center))) !== entry.digest) {
+      stop('产品资料已更改，请重新选择。',409);
+    }
     if (JSON.stringify(sensitive()) !== JSON.stringify(entry.keywords)) stop('敏感字段规则已变化，请重新识别。',409);
     if (entry.original && revision(sourceFile(rootDir,entry.original.dir,entry.original.file)) !== entry.digest) {
       stop('原表已修改，请重新选择并核对型号。',409);
@@ -142,6 +156,7 @@ export function createSheetImport({rootDir,fetchImpl,assertWritable,createProduc
       indexes(body.fields,new Set(fields.keys()),fields.length).map(i=>fields[i]);
     const form = suggestForm(chosen);
     if (action === 'select') {
+      if (entry.center) verify(entry);
       const photos = imageIds.map(id=>{
         const {row,column,width,height} = entry.work.images[id];
         return {id,row,column,width,height};
@@ -152,8 +167,8 @@ export function createSheetImport({rootDir,fetchImpl,assertWritable,createProduc
     if (action === 'preview' || action === 'ask') {
       const {workflowId} = body;
       const binding = revision(JSON.stringify([body.session,entry.catalogKey,product.id,workflowId,chosen]));
-      if (action === 'preview') return ai.preview({fields:chosen,workflowId,binding});
-      return ai.ask({ticket:body.ticket,confirmed:body.confirmed,binding});
+      if (action === 'preview') return ai.preview({fields:chosen,workflowId,binding,source:[entry.catalogKey,product.id]});
+      return ai.ask({ticket:body.ticket,confirmed:body.confirmed,binding,reuse:body.reuse,beforeStore:()=>verify(entry)});
     }
     if (action !== 'apply' || body.confirmed !== true) stop('请核对后确认导入。');
     const photos = indexes(body.images,new Set(imageIds),imageIds.length);

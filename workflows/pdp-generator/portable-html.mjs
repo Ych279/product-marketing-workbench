@@ -37,13 +37,18 @@ export function portableImageResolver(skuDir) {
   const cache = new Map();
   // Each occurrence is copied into the HTML. Leave room for markup and CSS.
   let remaining = constants.MAX_STRING_LENGTH - 1024 * 1024;
-  return filename => {
+  return (filename,photo) => {
     const { fullPath, size } = portableImageFile(skuDir, filename);
-    if (Math.ceil(size / 3) * 4 + 32 > remaining) {
+    // Reviewed copies are ephemeral. Charge each occurrence to the same
+    // document budget, and never reuse a copy for an interface diagram.
+    const candidate = photo?.reviewedBytes;
+    const key = candidate || fullPath;
+    remaining -= photo?.fit?.mask?.length || 0;
+    if (Math.ceil((candidate?.length ?? size) / 3) * 4 + 32 > remaining) {
       throw new Error('图片总量超出单个网页的容量，请压缩图片或减少重复用图。');
     }
-    if (!cache.has(fullPath)) {
-      const bytes = fs.readFileSync(fullPath);
+    if (!cache.has(key)) {
+      const bytes = candidate || fs.readFileSync(fullPath);
       const ext = path.extname(fullPath).slice(1).toLowerCase().replace(/^jpeg$/, 'jpg');
       let info;
       try { info = imageSize(bytes); } catch { /* Reject invalid images below. */ }
@@ -54,9 +59,9 @@ export function portableImageResolver(skuDir) {
           (ext === 'svg' && !hasSvgRoot(bytes))) {
         throw new Error('请检查产品图是否有效及其文件类型：' + path.basename(fullPath));
       }
-      cache.set(fullPath, 'data:' + mime[info.type] + ';base64,' + bytes.toString('base64'));
+      cache.set(key, 'data:' + mime[info.type] + ';base64,' + bytes.toString('base64'));
     }
-    const url = cache.get(fullPath);
+    const url = cache.get(key);
     remaining -= url.length;
     return url;
   };

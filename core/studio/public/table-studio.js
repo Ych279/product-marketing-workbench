@@ -1,6 +1,9 @@
+import { importLargeTable } from './table-import.js';
+import { reuseNote } from './ai-reuse.js';
+
 const formats = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF', png: 'PNG' };
 const permissions = { public: '公开', internal: '内部', secret: '敏感', unknown: '待确认' };
-const sourceTypes = { file: '本机文件', demo: '虚构演示', text: '粘贴数据', knowledge: '知识库' };
+const sourceTypes = { file: '本机文件', demo: '虚构演示', text: '粘贴数据', knowledge: '知识库', catalog: '产品资料中心' };
 const perPage = 80;
 const collator = new Intl.Collator('zh-CN', { numeric: true });
 const list = (items, fn) => items.map(fn).join('');
@@ -15,7 +18,7 @@ function readFile(file) {
   });
 }
 
-export function initTableStudio({ root, api, showToast, escapeText: h, openFolderPicker, getConfig, switchMainView }) {
+export function initTableStudio({ root, api, showToast, escapeText: h, openFolderPicker, getConfig, switchMainView, seeCatalog, pickDefaultOutput }) {
   const $ = id => root.querySelector('#' + id);
   const all = selector => [...root.querySelectorAll(selector)];
   const post = (action, body) => api('/api/table/' + action, { method: 'POST', body: JSON.stringify(body) });
@@ -37,6 +40,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     <header class="ts-line ts-header">
       <div><h2>智能选表中心</h2><p id="tableCaption">选择产品和参数，生成适合不同读者的表格。</p></div>
       <div class="ts-actions">
+        <button class="btn btn--primary btn--sm" id="tableSaveCenter" hidden>存入资料中心</button>
+        <button class="btn btn--outline btn--sm" id="tableCenter">产品资料中心</button>
         <button class="btn btn--outline btn--sm" id="tableReplace" hidden>更换数据</button>
         <button class="btn btn--outline btn--sm" id="tableHistory">导出历史</button>
       </div>
@@ -52,8 +57,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
           <circle cx="62" cy="46" r="13" fill="#15876e"/><path d="m56 46 4 4 8-9" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
         </svg>
         <h3>把表格拖到这里</h3>
-        <p>支持 XLSX、XLSM、XLS 和 CSV<br />一次最多 8 个文件，合计 24 MiB</p>
-        <input id="tableFile" type="file" accept=".xlsx,.xlsm,.xls,.csv" multiple hidden />
+        <p>支持 XLSX、XLSM 大表，按需读取图片<br />每批最多 8 个文件，合计 1 GiB<br />其中 XLS、CSV 和 TSV 合计不超过 24 MiB</p>
+        <input id="tableFile" type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv" multiple hidden />
         <button class="btn btn--primary" id="tableBrowse">选择本机表格</button>
       </div>
       <div class="ts-intro">
@@ -230,7 +235,10 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     if (!canLeave('重新载入数据')) return;
     await run(async () => {
       const input = typeof body === 'function' ? await body() : body;
-      const data = await post(action, input);
+      const replace = table?.token;
+      const data = input.largeFiles
+        ? await importLargeTable({root,files:input.largeFiles,api,post,replace})
+        : await post(action,action === 'load' || action === 'catalog-open' ? {...input,replace} : input);
       close();
       table = data;
       history = table.history;
@@ -240,9 +248,9 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       access = Object.fromEntries(data.columns.map(col => [col.id, col.access]));
       levels = [...data.levels];
       titleColumn = data.titleColumn;
-      schema = null;
+      schema = data.schema || null;
       lastTitle = '';
-      if (action === 'load') sourceDir = '';
+      if (action !== 'reparse') sourceDir = '';
       selection = new Set();
       columns = data.columns.filter(c => !c.sensitive && !['internal', 'secret'].includes(c.access)).map(c => c.id);
       dirty = false;
@@ -253,7 +261,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       $('tableReplace').hidden = false;
       $('tableReplace').textContent = '更换数据';
       $('tableDesk').hidden = false;
-      $('tableSheets').hidden = data.kind === 'knowledge';
+      $('tableSheets').hidden = ['knowledge','catalog'].includes(data.kind);
+      $('tableSaveCenter').hidden = !['file','text','demo'].includes(data.kind);
       $('tableWarnings').hidden = !data.warnings.length;
       $('tableWarnings').textContent = `${data.warnings.length} 条提示`;
       $('tableAudience').value = 'internal';
@@ -269,13 +278,68 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
 
   function importFiles(files) {
     if (!files.length) return;
-    if (files.length > 8 || files.reduce((n, f) => n + f.size, 0) > 24 * 1024 * 1024) {
-      return showToast('请选择不超过 8 个文件，合计不超过 24 MiB。', 'err');
+    const total = files.reduce((n, f) => n + f.size, 0);
+    if (files.length > 8 || total > 1024 ** 3) {
+      return showToast('请选择不超过 8 个文件，合计不超过 1 GiB。', 'err');
     }
-    if (files.some(f => !/\.(xlsx?|xlsm|csv)$/i.test(f.name))) return showToast('仅支持 XLSX、XLSM、XLS 和 CSV。', 'err');
+    if (files.some(f => !/\.(xlsx?|xlsm|csv|tsv)$/i.test(f.name))) return showToast('仅支持 XLSX、XLSM、XLS、CSV 和 TSV。', 'err');
+    if (files.reduce((n,f)=>n+(/\.(xlsx|xlsm)$/i.test(f.name)?0:f.size),0)>24*1024**2) {
+      return showToast('旧版 XLS、CSV 和 TSV 合计最多 24 MiB。大表请另存为 XLSX。','err');
+    }
+    if (total > 24*1024**2) return load({largeFiles:files});
     load(async () => ({ files: await Promise.all(files.map(readFile)) }));
   }
 
+  $('tableCenter').onclick = () => seeCatalog(table?.catalogId);
+  $('tableSaveCenter').onclick = async () => {
+    if (busy || !table || $('tableSaveCenter').hidden) return;
+    if (!getConfig()?.outputId && !await pickDefaultOutput()) return;
+    const outputId = getConfig()?.outputId;
+    if (!outputId) return;
+    open('存入产品资料中心', '<label>资料表名称<input class="input" id="tsCenterName" maxlength="60"></label>' +
+      note('将当前工作表的全部 ' + table.rows.length + ' 行、同行原图和当前分级保存在本机。只勾选部分行不会缩小保存范围。') +
+      note('资料按默认输出目录分开。内部及敏感列仅供选表，公开权限需另行确认。原表更新后请重新导入。') +
+      '<div class="ts-end"><button type="button" class="btn btn--primary" id="tsCenterConfirm">确认存入</button></div>');
+    $('tsCenterName').value = table.name.slice(0,60);
+    $('tsCenterConfirm').onclick = () => {
+      const name = val('tsCenterName');
+      if (!name) return status('请填写资料表名称。');
+      run(async () => {
+        const body = { outputId, name, token: table.token, levels, titleColumn, access, schemaId: schema?.schemaId, confirmed: true };
+        const cancel = new AbortController();
+        const progress = document.createElement('dialog');
+        progress.className = 'ts-dialog ts-transfer';
+        progress.innerHTML = '<h3>正在保存资料和原图</h3><progress aria-label="保存产品资料"></progress><button type="button" class="btn btn--outline">取消保存</button>';
+        progress.querySelector('button').onclick = () => cancel.abort();
+        progress.oncancel = event => { event.preventDefault(); cancel.abort(); };
+        document.body.append(progress);
+        progress.showModal();
+        let result;
+        try {
+          result = await api('/api/table/catalog-save', {method:'POST', body:JSON.stringify(body), signal:cancel.signal});
+        } catch (err) {
+          if (cancel.signal.aborted) throw new Error('已取消保存，请在资料中心核对最新列表。');
+          throw err;
+        } finally { progress.remove(); }
+        close();
+        table.catalogId = result.catalog.id;
+        showToast('已存入资料中心，保留当前选表。','ok');
+        seeCatalog(result.catalog.id);
+      }, '正在保存产品资料…');
+    };
+  };
+  function openCatalog(ref) {
+    if (busy || modal.open) return showToast('请先完成当前选表操作。','err');
+    switchMainView('table');
+    if (!ref) {
+      $('tableSources').hidden = false;
+      $('tableReplace').textContent = '收起导入';
+      root.scrollTop = 0;
+      $('tableBrowse').focus();
+      return;
+    }
+    return load(ref, 'catalog-open');
+  }
   $('tableBrowse').onclick = () => $('tableFile').click();
   $('tableFile').onchange = event => {
     importFiles([...event.target.files]);
@@ -925,6 +989,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     updateChanges();
     const grouping = schema ? 'AI 分级' : levels.map(label).join(' › ') || '未分级';
     $('tableCaption').textContent = `${sourceTypes[table.kind]} · ${table.name} · ${table.rows.length} 行 × ${table.columns.length} 列 · ${grouping}`;
+    if (table.indexed) $('tableCaption').textContent += ' · 图片按需读取';
     $('tableCaption').title = $('tableCaption').textContent;
     columns = unique(columns.filter(allowed));
     if (!canGroup()) $('tableShowLevels').checked = $('tableSort').checked = false;
@@ -1049,9 +1114,11 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
   }
 
   $('tableAI').onclick = () => {
-    const available = table.columns.filter(c => access[c.id] === 'public');
+    const available = table.columns.filter(c => !c.sensitive && access[c.id] === 'public');
     const model = getConfig()?.ai?.text?.model || '已配置的文字模型';
     open('AI 分级与选表', `
+      <div class="ts-line"><span class="ts-note">已有分类、系列等字段时，可直接在本机分组，不消耗 token。</span>
+        <button class="link-btn" id="tsLocalLevels">按列分级</button></div>
       <label class="field">想怎样分类，或需要哪张表？
         <textarea class="input" id="tsInstruction" rows="2" maxlength="1000" placeholder="例如，按产品系列和颜色分类，挑出两款不同颜色的产品，只保留型号、颜色和尺寸。"></textarea></label>
       <div class="ts-line"><h4>允许 AI 读取的公开列</h4><button class="link-btn" id="tsToAccess">检查列权限</button></div>
@@ -1060,17 +1127,22 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       <div class="ts-actions"><select class="input" id="tsAIScope" aria-label="AI 读取范围">
         <option value="all">全部产品</option><option value="matches">搜索结果</option><option value="selected">已选产品</option>
       </select><label>从第 <input class="input" id="tsAIStart" type="number" min="1" value="1" /> 行开始</label>
-        <label>每批 <input class="input" id="tsAISize" type="number" min="1" max="300" value="300" /> 行</label>
+        <label>每批 <input class="input" id="tsAISize" type="number" min="1" max="300" value="100" /> 行</label>
         <span id="tsAIExtent" class="ts-note"></span></div>
-      ${schema ? '<label><input type="checkbox" id="tsAIAppend" checked />追加到当前 AI 方案，分批补全分类</label>' : ''}
-      ${note('每批最多 300 行。发送的内容包含勾选列的文本、行列标识、来源摘要和你的要求。生成提示词与导入结果只在本机处理。')}
+      ${schema ? `<div class="ts-actions"><label><input type="checkbox" id="tsAIAppend" checked />追加到当前 AI 方案</label>
+        <label><input type="checkbox" id="tsAISkip" />只处理范围内未分类的行</label></div>` : ''}
+      <div class="ts-line"><span id="tsAIMeter" class="ts-note" role="status"></span>
+        <button class="link-btn" id="tsAIFit" hidden></button></div>
+      ${note('每批最多 300 行。仅包含勾选列的文字、行列标识、来源摘要和你的要求。提示词在本机计算，实际 token 用量取决于模型。')}
       <div class="ts-line">
         <div class="ts-actions">
           <button class="btn btn--outline btn--sm" id="tsMakePrompt">生成外部 AI 提示词</button>
+          <button class="btn btn--primary btn--sm" id="tsReuseAI" hidden>复用本机方案</button>
           <button class="btn btn--primary btn--sm" id="tsRunAI" ${enabled(table.aiText)}>发给内置文字模型</button>
         </div>
         ${table.aiText ? note('发送前将确认本次授权') : '<button class="link-btn" id="tsToSettings">配置内置文字模型</button>'}
       </div>
+      <p class="ts-note" id="tsReuseNote" hidden></p>
       <div id="tsAIManual" hidden>
         <label class="field">手动把提示词复制给外部 AI
           <textarea class="input" id="tsPrompt" rows="4" readonly></textarea></label>
@@ -1080,39 +1152,91 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
         <button class="btn btn--outline btn--sm" id="tsImportAI">核对返回结果</button>
       </div>
       <div id="tsProposal" hidden></div>`, true);
+    $('tsLocalLevels').onclick = () => { close(); $('tableLevels').click(); };
     $('tsToAccess').onclick = () => { close(); $('tableAccess').click(); };
     $('tsAIScope').value = selection.size ? 'selected' : val('tableSearch') ? 'matches' : 'all';
     if ($('tsToSettings')) $('tsToSettings').onclick = () => { close(); switchMainView('settings'); };
     const inResults = val('tableSearch') ? new Set(matching) : null;
+    const choices = { matches: matching, selected: [...selection], all: [...rowMap.keys()] };
+    const classified = path => path?.length && !(path.length === 1 && path[0] === '未分类');
     function batch() {
       const source = val('tsAIScope');
-      const ids = source === 'matches' ? matching : source === 'selected' ? [...selection] : [...rowMap.keys()];
+      const ids = $('tsAISkip')?.checked ? choices[source].filter(id => !classified(schema.rowPaths[id])) : choices[source];
       const start = Number(val('tsAIStart')) - 1;
       $('tsAIStart').max = Math.max(ids.length, 1);
       const size = Number(val('tsAISize'));
-      const rowIds = start >= 0 && size > 0 && size <= 300 ? ids.slice(start, start + size) : [];
+      const rowIds = Number.isInteger(start) && start >= 0 && Number.isInteger(size) && size > 0 && size <= 300
+        ? ids.slice(start, start + size) : [];
       const cols = all('[data-ts-send]:checked').map(el => el.dataset.tsSend);
       const hidden = inResults && source !== 'matches' ? rowIds.filter(id => !inResults.has(id)).length : 0;
       $('tsAIExtent').textContent = `本批 ${rowIds.length} / ${ids.length} 行 · ${cols.length} 列` +
         (hidden ? ` · 含 ${hidden} 行搜索外数据` : '');
-      $('tsRunAI').disabled = !table.aiText || !rowIds.length || !cols.length;
-      $('tsMakePrompt').disabled = !rowIds.length || !cols.length;
       return { rowIds, columns: cols };
     }
     const proposal = $('tsProposal');
+    const meter = $('tsAIMeter'), fit = $('tsAIFit');
+    let revision = 0, timer;
+    function estimate() {
+      const current = ++revision;
+      clearTimeout(timer);
+      const options = batch();
+      fit.hidden = true;
+      $('tsReuseAI').hidden = $('tsReuseNote').hidden = true;
+      $('tsRunAI').disabled = $('tsMakePrompt').disabled = true;
+      if (!options.rowIds.length || !options.columns.length) {
+        meter.textContent = options.rowIds.length ? '只勾选分级需要的公开列。' : '本批没有可用行，请调整范围或起始行。';
+        return;
+      }
+      meter.textContent = '正在本机核算提示词大小…';
+      const stale = () => current !== revision || !meter.isConnected;
+      timer = setTimeout(async () => {
+        if (stale()) return;
+        try {
+          const size = await post('ai', { token: table.token, action: 'estimate', instruction: val('tsInstruction'), access, ...options });
+          if (stale()) return;
+          meter.textContent = size.tooLarge ? '提示词超过 ' + size.maxPrompt / 1024 + ' KiB，请减少列数或每批行数。' :
+            '本批提示词约 ' + (size.bytes / 1024).toFixed(1) + ' KiB' +
+              (size.bytes > size.budget ? '，可减少列数或缩小批次。' : '');
+          if (size.suggestedRows && size.suggestedRows < options.rowIds.length) {
+            fit.textContent = '缩至 ' + size.suggestedRows + ' 行';
+            fit.hidden = false;
+            fit.onclick = () => {
+              $('tsAISize').value = size.suggestedRows;
+              $('tsAISize').dispatchEvent(new Event('input'));
+            };
+          }
+          $('tsRunAI').disabled = !table.aiText || size.tooLarge;
+          $('tsReuseAI').hidden = !size.reuse?.available || size.tooLarge;
+          $('tsReuseNote').textContent = reuseNote(size.reuse);
+          $('tsReuseNote').hidden = !size.reuse?.enabled;
+          $('tsRunAI').textContent = size.reuse?.available ? '重新发给文字模型' : '发给内置文字模型';
+          $('tsRunAI').className = 'btn btn--sm '+(size.reuse?.available ? 'btn--outline' : 'btn--primary');
+          $('tsMakePrompt').disabled = size.tooLarge;
+        } catch (err) {
+          if (!stale()) meter.textContent = err.message;
+        }
+      }, 180);
+    }
     function invalidate(event) {
       if (proposal.contains(event.target)) return;
       proposal.replaceChildren();
       proposal.hidden = true;
       status();
       if (event.target.id === 'tsResponse') return;
-      if (event.target.id === 'tsAIScope') $('tsAIStart').value = '1';
+      if (event.target.id === 'tsAIAppend') {
+        $('tsAISkip').disabled = !event.target.checked;
+        if (!event.target.checked && $('tsAISkip').checked) {
+          $('tsAISkip').checked = false;
+          $('tsAIStart').value = '1';
+        }
+      }
+      if (['tsAIScope', 'tsAISkip'].includes(event.target.id)) $('tsAIStart').value = '1';
       $('tsAIManual').hidden = true;
       $('tsPrompt').value = $('tsResponse').value = '';
-      batch();
+      estimate();
     }
     for (const el of all('#tsDialogBody input, #tsDialogBody select, #tsDialogBody textarea')) el.oninput = invalidate;
-    batch();
+    estimate();
     function suggest(action) {
       const options = batch();
       if (!$('tsAIStart').reportValidity() || !$('tsAISize').reportValidity()) return;
@@ -1120,7 +1244,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       const instruction = val('tsInstruction');
       if (action === 'model' && !window.confirm(
         '本次将向「' + model + '」发送你的要求、行列标识、来源摘要及以下列的文本。\n' + $('tsAIExtent').textContent + '\n' +
-        options.columns.map(label).join('、') + '\n请确认内容可外发。')) return;
+        options.columns.map(label).join('、') + '\n' + meter.textContent + '\n请确认内容可外发。')) return;
       if (action === 'import' && !val('tsResponse')) return status('请先粘贴返回的 JSON。');
       proposal.replaceChildren();
       proposal.hidden = true;
@@ -1129,6 +1253,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
           token: table.token, action, instruction, access, ...options,
           schemaId: $('tsAIAppend')?.checked ? schema.schemaId : undefined,
           useAI: action === 'model' || undefined,
+          confirmed: action === 'reuse' || undefined,
           response: action === 'import' ? val('tsResponse') : undefined,
         });
         if (action === 'prompt') {
@@ -1138,27 +1263,30 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
           $('tsPrompt').scrollIntoView({ block: 'nearest' });
           return;
         }
-        showProposal(data);
+        showProposal(data, options.rowIds);
+        if (action==='model') estimate();
       }, action === 'model' ? '正在等待文字模型返回结果…' : '正在本机处理…');
     }
     $('tsMakePrompt').onclick = () => suggest('prompt');
     $('tsRunAI').onclick = () => suggest('model');
+    $('tsReuseAI').onclick = () => suggest('reuse');
     $('tsImportAI').onclick = () => suggest('import');
     $('tsCopyPrompt').onclick = () => copyText($('tsPrompt').value);
 
-    function showProposal(data) {
-      const paths = Object.entries(data.rowPaths).filter(([id, path]) =>
-        rowMap.has(id) && path.length && !(path.length === 1 && path[0] === '未分类'));
+    function showProposal(data, rowIds) {
+      const paths = rowIds.filter(id => classified(data.rowPaths[id])).map(id => [id, data.rowPaths[id]]);
+      const count = Object.values(data.rowPaths).filter(classified).length;
       const suggestedRows = data.suggestedRows.filter(id => rowMap.has(id));
       const suggestedCols = data.suggestedColumns.filter(allowed);
       proposal.hidden = false;
       proposal.innerHTML = `<h4>核对 AI 方案</h4>
+        ${data.reused ? note('已复用本机方案，本次没有调用模型。') : ''}
         ${warn(data.warnings)}
         <div class="ts-list">
           ${list(paths.slice(0, 30), ([id, path]) => `<div class="ts-item"><strong>${h(titleOf(rowMap.get(id)))}</strong>${h(path.join(' › '))}</div>`)}
           ${list(data.columnGroups, g => `<div class="ts-item"><strong>${h(g.name)}</strong>${h(g.columns.map(label).join('、'))}</div>`)}
         </div>
-        ${note('已分类 ' + paths.length + ' / ' + rowMap.size + ' 行，未覆盖的产品放入“未分类”。' + (paths.length > 30 ? '仅预览前 30 条分类。' : ''))}
+        ${note('本批已分类 ' + paths.length + ' / ' + rowIds.length + ' 行，方案合计 ' + count + ' / ' + rowMap.size + ' 行。' + (paths.length > 30 ? '仅预览本批前 30 条分类。' : ''))}
         ${suggestedRows.length ? `<label><input type="checkbox" id="tsUseRows" />替换已选产品（${suggestedRows.length} 款）</label>
           ${note(suggestedRows.slice(0, 12).map(id => titleOf(rowMap.get(id))).join('、') + (suggestedRows.length > 12 ? '…' : ''))}` : ''}
         ${suggestedCols.length ? `<label><input type="checkbox" id="tsUseCols" />替换已选参数（${suggestedCols.length} 列）</label>
@@ -1360,6 +1488,12 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     const { width, height, compare } = preview;
     const wide = width > (compare ? 13 : 12);
     const blocked = { pdf: wide || height > 1000, png: wide || height > 100 };
+    const imageColumns = new Set(opts.columns);
+    let count = 0, bytes = 0;
+    for (const {row} of preview.rows) for (const id of row.images) {
+      if (imageColumns.has(id)) { count++; bytes += row.imageSizes?.[id] || 0; }
+    }
+    const over = count > 200 || bytes > 64*1024**2;
     open('导出表格', `<div class="ts-line"><h4>${opts.rowIds.length} 款产品 · ${height} 行 × ${width} 列</h4>
         ${flag(external() ? '对外提供' : '内部使用')}</div>
       <div id="tsExportNotes"></div>
@@ -1369,6 +1503,8 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       <div class="ts-options">${list(Object.entries(formats), ([key, label]) => `<label>
         <input type="checkbox" data-ts-format="${key}" ${enabled(!blocked[key])} ${checked(key === 'xlsx')} />${label}</label>`)}</div>
       ${note('CSV 仅保留文字。PDF 最多 1000 行，PNG 最多 100 行，均支持 12 列数据或 12 款产品对比。')}
+      ${count ? `<label><input type="checkbox" id="tsIncludeImages" checked />带上所选原图（${count} 张，${(bytes/1024**2).toFixed(1)} MiB）</label>
+        <p id="tsImageLimit" class="ts-alert" hidden>单次最多 200 张、合计 64 MiB。可分批选择，或取消勾选「带上所选原图」仅导出文字。</p>` : ''}
       <label><input type="checkbox" id="tsSummary" />Excel 附带分类汇总</label>
       ${!canGroup() ? note('汇总需要先设置可用的分级，对外提供时每一级均需公开。') : ''}
       <label><input type="checkbox" id="tsManifest" />同时保存选表清单（JSON，含行列编号）</label>
@@ -1379,12 +1515,18 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     }
     function validate() {
       const selected = chosen();
+      const pictures = count && selected.some(key=>key!=='csv');
+      const oversized = pictures && over && $('tsIncludeImages').checked;
+      if (count) {
+        $('tsIncludeImages').disabled = !pictures;
+        $('tsImageLimit').hidden = !oversized;
+      }
       $('tsSummary').disabled = !selected.includes('xlsx') || !canGroup();
       if ($('tsSummary').disabled) $('tsSummary').checked = false;
       const notes = safetyNotes($('tsSummary').checked);
       $('tsExportNotes').innerHTML = warn(notes);
       $('tsAcknowledgeRow').hidden = !notes.length;
-      $('tableExportGo').disabled = !selected.length || !val('tsExportTitle') || !active() ||
+      $('tableExportGo').disabled = oversized || !selected.length || !val('tsExportTitle') || !active() ||
         (notes.length > 0 && !$('tsAcknowledge').checked);
     }
     bindDestination(validate);
@@ -1396,6 +1538,7 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
       const title = val('tsExportTitle');
       const result = await post('export', {
         ...opts, title, formats: chosen(), summary: $('tsSummary').checked,
+        includeImages: !count || (!$('tsIncludeImages').disabled && $('tsIncludeImages').checked),
         manifest: $('tsManifest').checked, outRoot: active(),
       });
       dirty = false;
@@ -1530,5 +1673,17 @@ export function initTableStudio({ root, api, showToast, escapeText: h, openFolde
     throw new Error('不支持该选表操作。');
   }
 
-  return { sync, canLeave, openKnowledge, assistantContext, applyAssistantPreference, assistantAction };
+  function catalogRemoved(id, remove=false) {
+    if (table?.catalogId !== id) return false;
+    const active = table.kind === 'catalog';
+    if (!remove) return active;
+    if (!active) { delete table.catalogId; return; }
+    table = rowMap = colMap = schema = selection = groups = matching = branches = preview = lookup = null;
+    dirty = false;
+    undo.length = redo.length = 0;
+    $('tableSources').hidden = false;
+    $('tableReplace').hidden = $('tableDesk').hidden = $('tableSaveCenter').hidden = true;
+    $('tableCaption').textContent = '资料表已移除，请重新选择产品来源。';
+  }
+  return { sync, canLeave, openKnowledge, openCatalog, catalogRemoved, assistantContext, applyAssistantPreference, assistantAction };
 }

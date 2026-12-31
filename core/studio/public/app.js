@@ -1,6 +1,8 @@
 import { initAssistant } from './assistant.js';
 import { initSheetFill } from './sheet-fill.js';
+import { initProductCenter } from './product-center.js';
 import { initBrand, logoParams, describeFlyerExtras, flyerOutputKeys, describeFlyerOutputs, exportTotals } from './brand.js';
+import { bindEcommerceOutputs, syncEcommerceOutputs, ecommerceOutputKeys, describeEcommerceOutputs } from './ecommerce-outputs.js';
 import { initKitBrief } from './kit-brief.js';
 import { initKitRepair } from './kit-repair.js';
 import { initBatch } from './batch.js';
@@ -192,8 +194,8 @@ async function requestUpdate(action = 'status') {
 function hasTemporaryRenderSettings() {
   return pendingDesigns.size || $('tempOutRoot').value.trim() || Object.entries(appState.renderState).some(([id, cfg]) => {
     const preferred = preferredRender(id);
-    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight', 'logo', 'logoPosition', 'logoSize', 'imageFit', 'flyerExtras', 'flyerOutputs']
-      .some(key => cfg[key] !== preferred[key]);
+    return ['template', 'preset', 'theme', 'width', 'format', 'maxSliceHeight', 'logo', 'logoPosition', 'logoSize', 'imageFit', 'flyerExtras', 'flyerOutputs', 'ecommerceOutputs']
+      .some(key => cfg[key] !== preferred[key]) || cfg.flyerPhotoProcessing !== preferred.flyerPhotoProcessing;
   });
 }
 
@@ -278,6 +280,7 @@ function renderDefaults(id, templateId, presetName = '') {
     template: template?.id || '',
     logo: '', logoPosition: 'left', logoSize: 'medium',
     imageFit: wf.productImages?.mode || 'auto',
+    flyerPhotoProcessing: id === 'pdp-generator' ? 'off' : undefined,
     flyerExtras: id === 'pdp-generator' ? 'none' : undefined,
     preset: preset ? presetName : '',
     theme: preset?.theme || '',
@@ -291,6 +294,7 @@ function renderDefaults(id, templateId, presetName = '') {
 function setRenderDefaults(id, templateId, presetName) {
   const cfg = renderConfigs()[id];
   const design = { ...logoParams(cfg), imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras };
+  design.flyerPhotoProcessing = cfg.flyerPhotoProcessing;
   if (cfg.flyerOutputs) Object.assign(design, { flyerOutputs: cfg.flyerOutputs, format: cfg.format });
   Object.assign(cfg, renderDefaults(id, templateId, presetName), design);
   if (appState.externalMode) queueMcpDesign(id);
@@ -306,6 +310,9 @@ function preferredRender(id, external = false) {
   const preferred = renderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
   if (saved?.logo) Object.assign(preferred, logoParams(saved));
   if (['auto', 'contain', 'template'].includes(saved?.imageFit)) preferred.imageFit = saved.imageFit;
+  if (id === 'pdp-generator' && (external ? ['local','faithful','repair'] : ['local']).includes(saved?.flyerPhotoProcessing)) {
+    preferred.flyerPhotoProcessing = saved.flyerPhotoProcessing;
+  }
   if (id === 'pdp-generator' && typeof saved?.flyerExtras === 'string') preferred.flyerExtras = saved.flyerExtras;
   if (valid && saved.options) {
     const { width, maxSliceHeight, format, theme } = saved.options;
@@ -315,6 +322,7 @@ function preferredRender(id, external = false) {
     }
   }
   if (id === 'pdp-generator' && saved?.flyerOutputs) applyFlyerOutputs(preferred, saved.flyerOutputs.split(','));
+  if (id === 'ecommerce-detail' && typeof saved?.ecommerceOutputs === 'string') preferred.ecommerceOutputs = saved.ecommerceOutputs;
   return preferred;
 }
 
@@ -333,6 +341,8 @@ function renderConfigs() {
 
 function designSettings(cfg) {
   return {
+    ecommerceOutputs: cfg.ecommerceOutputs,
+    flyerPhotoProcessing: cfg.flyerPhotoProcessing,
     template: cfg.template, preset: cfg.preset || '', imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras, flyerOutputs: cfg.flyerOutputs,
     logo: cfg.logo || '', logoPosition: cfg.logoPosition, logoSize: cfg.logoSize,
     options: { theme: cfg.theme || '', width: Number(cfg.width), format: cfg.format, maxSliceHeight: Number(cfg.maxSliceHeight) },
@@ -342,15 +352,18 @@ function designSettings(cfg) {
 // A pending selection is scoped to the workflow that was edited. Navigating or
 // reloading unrelated settings must never publish another tab's preview.
 const pendingDesigns = new Map();
-const savingDesigns = new Set();
+const savingDesigns = new Map();
 function queueMcpDesign(id, followLocal = false) {
   pendingDesigns.set(id, { settings: followLocal ? { followLocal: true } : designSettings(appState.mcpState[id]) });
   flushMcpDesign(id);
 }
 
-async function flushMcpDesign(id) {
-  if (savingDesigns.has(id)) return;
-  savingDesigns.add(id);
+function flushMcpDesign(id) {
+  if (!savingDesigns.has(id)) savingDesigns.set(id, Promise.resolve().then(() => writeMcpDesign(id)));
+  return savingDesigns.get(id);
+}
+
+async function writeMcpDesign(id) {
   try {
     while (pendingDesigns.has(id) && savedOutputRoot()) {
       const edit = pendingDesigns.get(id);
@@ -442,6 +455,8 @@ function renderRequest() {
     return null;
   }
   return { workflowId: appState.activeRenderWorkflow, template: cfg.template, ...logoParams(cfg), imageFit: cfg.imageFit,
+    ecommerceOutputs: cfg.ecommerceOutputs,
+    flyerPhotoProcessing: cfg.flyerPhotoProcessing,
     flyerExtras: cfg.flyerExtras, flyerOutputs: cfg.flyerOutputs,
     preset: cfg.preset || undefined, theme: cfg.theme || undefined, width: Number(cfg.width),
     format: cfg.format, maxSliceHeight: Number($('maxSliceInput').value), outRoot: getEffectiveOutRoot() };
@@ -678,11 +693,16 @@ function updateRunButton() {
       ].filter(Boolean).join('');
       return;
     }
-    const format = cfg.format === 'both' ? 'PNG + JPG' : cfg.format.toUpperCase();
-    const detail = Number(cfg.width) * 2 + ' px · ' + format + ' · 分段 ' + (cfg.maxSliceHeight || '未填');
-    const main = '主图 ' + shopSize + ' × ' + shopSize + ' px';
-    $('outputSummary').textContent = localShop && shopTarget === 'main' ? main + ' · ' + format :
-      localShop && shopTarget === 'both' ? main + ' · 详情 ' + detail : detail;
+    const target = localShop && getProductSource() ? shopTarget || 'detail' : '';
+    const { active, hasLarge, hasSlices } = syncEcommerceOutputs(cfg, target, appState.exporting);
+    const scale = getWfDef('ecommerce-detail').presets?.[cfg.preset]?.scale || 2;
+    if (!appState.exporting && cfg.ecommerceOutputs) $('btnRunPdp').textContent = '本机导出所选内容';
+    if (!active.length) $('btnRunPdp').disabled = true;
+    $('outputSummary').textContent = !active.length ? '请调整勾选范围' : !hasLarge && !hasSlices ? '仅文档' : [
+      active.includes('main') && shopSize && '主图 ' + shopSize + ' px',
+      (active.includes('full') || hasSlices) && '详情 ' + Number(cfg.width) * scale + ' px',
+      hasSlices && '分段 ' + (cfg.maxSliceHeight || '未填'),
+    ].filter(Boolean).join(' · ');
   }
 }
 
@@ -812,6 +832,7 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   $('suiteSample').hidden = !isEcom || !appState.serverState.hasTemplateSample;
   $('flyerExtras').hidden = isEcom;
   $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
+  $('showEcommerceOutputs').hidden = $('ecommerceOutputs').hidden = !isEcom;
   $('openVisual').hidden=!isEcom;
   $('imageFormatField').hidden = !isEcom;
   const outputs = new Set(isEcom ? [] : flyerOutputKeys(cfg));
@@ -825,6 +846,20 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   $('edHeroDesc').placeholder = isEcom ? '简明介绍核心结构、功率与适用场景' : '简明介绍产品结构和主要特点';
   $('imageFit').options[0].textContent = '智能贴合 · ' + getWfDef(appState.activeRenderWorkflow).productImages.targetFill + '%';
   $('imageFit').value = cfg.imageFit;
+  $('flyerPhotoPanel').hidden = isEcom;
+  if (!isEcom) {
+    const mode = cfg.flyerPhotoProcessing || 'off';
+    const control = $('flyerPhotoProcessing');
+    for (const opt of control.options) opt.hidden = !appState.externalMode && ['faithful','repair'].includes(opt.value);
+    control.value = mode;
+    $('flyerReviewRepairs').hidden = !appState.externalMode || mode !== 'repair';
+    $('flyerPhotoHint').textContent = {
+      off: appState.externalMode ? '仅同步偏好，查看和修复图片均需单独授权。' : '可在本机去除白底，或切换到外部 AI 逐图处理。',
+      local: '本机识别主体并去除白底，边缘不确定时保留原图。不会上传或改写原件。',
+      faithful: '外部 AI 经授权对比缩略图，逐张选择保真去底或保留原图。出图时生效。',
+      repair: '单独授权外部 AI 修复指定副本，再逐张核对确认。仅用于本次彩页，不改原图。',
+    }[mode];
+  }
   updateRunButton();
 
   $('themeSelect').value = cfg.theme;
@@ -873,6 +908,7 @@ function hasPreviewSource() {
 function previewParams(templateId) {
   const params = new URLSearchParams({ workflow: appState.activeRenderWorkflow, template: templateId });
   params.set('imageFit', currentRenderCfg().imageFit);
+  if (currentRenderCfg().flyerPhotoProcessing === 'local') params.set('flyerPhotoProcessing', 'local');
   if (currentRenderCfg().flyerExtras) params.set('flyerExtras', currentRenderCfg().flyerExtras);
   if (!brand.missing()) {
     for (const [key, value] of Object.entries(logoParams(currentRenderCfg()))) params.set(key, value);
@@ -1842,7 +1878,8 @@ function renderExportAreaFromState() {
   $('exportCount').textContent = String(files);
   $('exportCount').title += ' · ' + summary;
   $('exportSummaryTitle').textContent = [result.skuLabel, summary, result.template.name,
-    result.theme, result.flyerExtras && describeFlyerExtras(result.flyerExtras)].filter(Boolean).join(' · ');
+    result.theme, result.flyerExtras && describeFlyerExtras(result.flyerExtras),
+    ({local:'本机保真去底',faithful:'AI 保真处理',repair:'AI 修复副本'})[result.flyerPhotoProcessing]].filter(Boolean).join(' · ');
   $('exportSummaryPath').textContent = result.outDir;
   const warnings = Array.isArray(result.outputWarnings) ? result.outputWarnings : [];
   $('exportWarnings').hidden = !warnings.length;
@@ -2052,7 +2089,7 @@ async function saveSettings(label, editor) {
 }
 
 let pendingView;
-function switchMainView(viewId) {
+function switchMainView(viewId, preferredCatalog) {
   if (!appState.serverState) { pendingView = viewId; return; }
   kb.resetConsent();
   document.querySelectorAll('.nav-item').forEach((b) => {
@@ -2081,6 +2118,7 @@ function switchMainView(viewId) {
   });
   updatePathBanner();
   if (viewId === 'kb') kb.sync();
+  if (viewId === 'center') center.sync(preferredCatalog);
   if (viewId === 'table') table.sync();
   if (viewId === 'daily') daily.sync();
   if (viewId === 'listing') listing.sync();
@@ -2111,6 +2149,7 @@ async function loadState(preservePreview = false) {
   updatePathBanner();
   if ($('view-kb').classList.contains('is-active')) kb.sync();
   if ($('view-table').classList.contains('is-active')) table.sync();
+  if ($('view-center').classList.contains('is-active')) center.sync();
   if ($('view-daily').classList.contains('is-active')) daily.sync();
   if ($('view-listing').classList.contains('is-active')) listing.sync();
   renderDoctor(appState.serverState.doctor);
@@ -2543,8 +2582,31 @@ function bindEvents() {
   for (const button of $('flyerOutputs').querySelectorAll('[data-outputs]')) {
     button.onclick = () => selectFlyerOutputs(button.dataset.outputs);
   }
+  $('flyerPhotoProcessing').onchange = () => {
+    if (appState.activeRenderWorkflow !== 'pdp-generator') return;
+    const value = $('flyerPhotoProcessing').value;
+    const cfg = currentRenderCfg();
+    if (appState.exporting || !appState.externalMode && !['off','local'].includes(value)) {
+      $('flyerPhotoProcessing').value = cfg.flyerPhotoProcessing;
+      return showToast('请等当前导出完成，AI 处理请切换到外部 AI。', 'err');
+    }
+    cfg.flyerPhotoProcessing = value;
+    if (value !== 'off' && cfg.imageFit !== 'auto') {
+      cfg.imageFit = 'auto';
+      showToast('智能处理已同时启用产品图智能贴合。');
+    }
+    $('designText').hidden = true;
+    if (appState.externalMode) queueMcpDesign('pdp-generator');
+    invalidateQuality();
+    syncControlsFromActiveRenderState();
+    refreshPreview();
+  };
   $('imageFit').onchange = () => {
     currentRenderCfg().imageFit = $('imageFit').value;
+    if (currentRenderCfg().imageFit !== 'auto' && currentRenderCfg().flyerPhotoProcessing && currentRenderCfg().flyerPhotoProcessing !== 'off') {
+      currentRenderCfg().flyerPhotoProcessing = 'off';
+      showToast('已按所选取景方式关闭智能处理。');
+    }
     if (appState.externalMode) queueMcpDesign(appState.activeRenderWorkflow);
     invalidateQuality();
     syncControlsFromActiveRenderState();
@@ -2580,10 +2642,15 @@ function bindEvents() {
     refreshPreview();
   });
 
-  $('formatSelect').addEventListener('change', (e) => {
-    if (appState.activeRenderWorkflow !== 'ecommerce-detail') return;
-    currentRenderCfg().format = e.target.value;
-    updateRunButton();
+  bindEcommerceOutputs({
+    getConfig: () => appState.activeRenderWorkflow === 'ecommerce-detail' && !appState.exporting && currentRenderCfg(),
+    notify: showToast,
+    changed() {
+      $('designText').hidden = true;
+      invalidateQuality();
+      if (appState.externalMode) queueMcpDesign('ecommerce-detail');
+      updateRunButton();
+    },
   });
 
   $('maxSliceInput').addEventListener('input', (e) => {
@@ -2891,7 +2958,11 @@ const kitBrief = initKitBrief({
 initKitRepair({api,getMcpOutputId,showToast});
 const brand = initBrand({
   api, readFileAsBase64, showToast, getConfig: currentRenderCfg,
-  allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState)],
+  allConfigs: () => [...Object.values(appState.renderState), ...Object.values(appState.mcpState),
+    ...Object.values(appState.serverState.config.renderDefaults || {}),
+    ...Object.values(appState.serverState.config.mcpDesigns || {}),
+    ...Array.from(pendingDesigns.values(), edit => edit.settings)].filter(Boolean),
+  awaitDesigns: () => Promise.all(savingDesigns.values()),
   getTemplate: () => getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === currentRenderCfg().template),
   getOutput: getEffectiveOutRoot, pickOutput: title => appState.externalMode ? pickDefaultOutput() : pickTempOutput(title),
   getMcpOutputId, kitBrief, isExporting: () => appState.exporting, onStatusChange: renderMcpStatus,
@@ -2922,7 +2993,23 @@ const kb = initKnowledgeBase({
 });
 const table = initTableStudio({
   root: $('tableRoot'), api, showToast, escapeText, openFolderPicker, switchMainView,
+  seeCatalog: id => switchMainView('center', id), pickDefaultOutput,
   getConfig: () => appState.serverState?.config,
+});
+const center = initProductCenter({
+  root: $('centerRoot'), api, showToast, escapeText, pickDefaultOutput,
+  output: () => appState.serverState?.config?.outputId,
+  openTable: ref => table.openCatalog(ref),
+  tableRemoval: table.catalogRemoved,
+  useProduct(target, ref) {
+    if (target === 'daily') return daily.fromCenter(ref);
+    switchMainView(target);
+    return enterLocalRender(() => sheetFill.open({center:ref}));
+  },
+  resume(task) {
+    switchMainView(task.workflowId === 'ecommerce-detail' ? 'ecom' : 'pdp');
+    return enterLocalRender(() => batch.open(task.id));
+  },
 });
 function rememberExport(result) {
   const history = appState.serverState.recentExports;
@@ -2950,11 +3037,13 @@ function batchContext() {
   const current = external || products.find(p => p.id === appState.selectedSku)?.dir;
   const title = getWfTemplates(request.workflowId).find(t => t.id === request.template)?.name;
   const flyer = request.workflowId === 'pdp-generator';
-  const hasSections = !flyer || flyerOutputKeys(request).some(key => key === 'spec' || key === 'slices');
+  const hasSections = (flyer ? flyerOutputKeys(request) : ecommerceOutputKeys(request)).some(key => key === 'spec' || key === 'slices');
+  const scale = getWfDef(request.workflowId).presets?.[request.preset]?.scale || 2;
   const description = [flyer ? '详情彩页' : '电商详情页', title,
-    $('themeSelect').selectedOptions[0]?.textContent, request.width * 2 + ' px',
-    flyer ? describeFlyerOutputs(request) : $('formatSelect').selectedOptions[0]?.textContent,
+    $('themeSelect').selectedOptions[0]?.textContent, request.width * scale + ' px',
+    flyer ? describeFlyerOutputs(request) : describeEcommerceOutputs(request),
     hasSections && '分段 ' + request.maxSliceHeight + ' px', $('imageFit').selectedOptions[0]?.textContent, brand.describe(),
+    request.flyerPhotoProcessing === 'local' && '本机保真去底',
     request.flyerExtras && describeFlyerExtras(request.flyerExtras)].filter(Boolean).join(' · ');
   return { request, description, products, current };
 }
@@ -2996,6 +3085,7 @@ const quick = initQuickFind({
     ['资料', '产品档案', '型号 已采信 知识库', () => openKbSection('products')],
     ['资料', '检索原文与引文', '知识库搜索', () => openKbSection('search')],
     ['资料', '知识库分类规划', '建库', () => openKbSection('plan')],
+    ['资料', '产品资料中心', '检索产品 大表 共用 AI 结果复用 断点续做', () => switchMainView('center')],
     ['选表', '从知识库选取参数', '已公开资料', () => table.openKnowledge()],
     ['作图', '制作详情彩页', '客户画册', () => switchMainView('pdp')],
     ['作图', '制作电商详情页', '京东淘宝抖音', () => switchMainView('ecom')],

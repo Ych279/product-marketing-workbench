@@ -6,6 +6,25 @@
 
 ---
 
+## v3.9.0 · 产品资料中心、AI 结果复用和批量续做
+
+- `workflows/product-table/catalog.mjs` 仅在用户确认后把当前选表及原图快照保存到工作空间内的 `data/product-catalog/`。当前默认输出目录、来源表、行列编号和权限须重验。敏感和内部列留在选表，跨流程通过 `catalog-item.mjs` 按单行取用，禁止复制相邻行或继承公开授权。不要向模型或发布包提供本地数据文件。
+- `core/ai-reuse.mjs` 限定当前目录、模型及请求内容，内置 AI 仅复用校验成功的建议。用户显式选择本机结果时不得回退到网络重试。重用时仍要核对当前权限与资料，禁止保留原始提示词、图片、密钥、价格库存或确认票据。生成新结果仍需本次授权。
+- `core/studio/batch.mjs` 在服务端逐款记录批量状态。恢复时检查输出目录、设置、型号和版本，重新质检。强退出图结果未明时先提示确认。不得自动补发模型请求、上传或发布。三类数据均不进入迁移包。
+- 运行 `npm.cmd run test:center`。仅用虚构资料，另可运行 `node scripts/test-center-ui.mjs --large --out-root "<隔离目录>"` 生成并清理超过 500 MiB 的模拟图册，重启后检查按行取图、文案核对、选表和任务跳转。
+
+## v3.9.0 · 智能选表大文件与 AI 分级
+
+- 按 `skills/product-table/SKILL.md` 执行。选表页面单批最多 8 个文件，合计 1 GiB，其中旧版 XLS、CSV、TSV 总计不超过 24 MiB。不要提高全局 JSON 限制。超过 24 MiB 的批次使用 `table-import.js` 和 `transfers.mjs` 的本机分块接口。只接受本机生成的临时标识和按序分块，原表只读，取消、替换和关闭时清理本次副本。其他工作流的导入规格独立。
+- 大表在独立线程通过 `file-zip.mjs` 和 `indexed-workbook.mjs` 读取选中工作表，用内部索引按行列取图。不要把原文件、位置记录、本机路径或未授权内容发给模型。超长内容应分批，避免放开解压、行列、像素和结果上限。AI 分级优先按列本机处理，估算请求不调用模型，模板建议与实际授权分开。
+- 运行 `npm.cmd run test:table`。超过 500 MiB 的实测仅用 `scripts/fixture-large-table.mjs` 生成的虚构图册，`node scripts/test-large-table-ui.mjs --file "<合成图册>" --out-root "<验收目录>"` 核对分块、原图、隐藏行列、切换工作表和导出。禁止提交大表和验收目录。
+
+## v3.9.0 · 彩页图片、电商导出和创作资料
+
+- 彩页使用独立的 `flyerPhotoProcessing`。本机 `off`、`local`，外部 AI 另有 `faithful`、`repair`。看图和修复分次授权，参考 `skills/audio-detail-page/SKILL.md`。修复结果仅在原来源、同一输出目录和本机审核通过后单次生效。无论预览或交付都不改写产品原图、接口坐标和商品档案。运行 `node scripts/test-flyer-photos.mjs`。
+- 电商 `ecommerceOutputs` 可选 `main,full,slices,spec,html,md`，与商品范围取交集，图片格式继续使用 `format`。切片不含单独的参数小图。只选网页或报告时仍需质检，核对 `exportedFiles`。无选择记录的旧版保持原有交付。上架中心独立生成所需图。运行 `node scripts/test-ecommerce-outputs.mjs` 和 `npm.cmd run test:brand`。
+- 创作与发布中心的本地摘录及配图仅供对应草稿和任务使用，不能作为知识库公开授权。工作台本机提取文档、可见表格和图片，未选原件、路径、私密信息不进入模型请求。文字建议、可选缩略图和单次确认由 `workflows/daily-content/local-copy.mjs` 管理。不得自动采纳已有字段、替用户审核入队或发布。图文稿使用网页辅助发布。运行 `npm.cmd run test:daily`，含 `scripts/test-daily-import.mjs`。
+
 ## v3.8.0 在线更新
 
 - `core/update-source.mjs` 校验 GitHub 正式版、资产元数据和重定向。桌面网络诊断须同时探测实际桌面包下载地址，成功后才可记住连接。保持桌面版与兼容 ZIP 的大小及摘要检查分离。
@@ -31,6 +50,8 @@
 - 单屏重做由工作台指定草稿版本、原始位置及可用张数。模型只回传一屏，不得返回修改后的商品字段。新草稿保留父稿的顺序、锁定、交易资料和未改图片字节。禁止修改原稿、真实商品资料或默认设置。运行 `npm.cmd run test:listing`，可用 `node scripts/test-visual.mjs --out-root "<隔离目录>"` 目检虚构样品，另可传 `--hero-plate` 和 `--detail-plate` 指定两张已检查的空背景。禁止提交验收输出。
 
 ## AI 智能商品上架中心
+
+- 「本机草稿」的删除仅限 Studio 用户本人确认，校验当前输出目录、草稿编号、版本和未登记状态。只删除这一条草稿记录，保留成品、产品、其他版本及登记记录。原稿已删除时不显示对比入口。MCP 不提供删除工具。
 
 - 京东与拼多多采用本机草稿、授权填表、用户本人在官方后台确认发布。外部 AI 接入步骤见 `skills/audio-detail-page/SKILL.md`。内置 AI 只在预览后单次发送产品文字与图片编号。禁止模型代填价格、库存、运费、售后或自行提交。外部 MCP 没有商家窗口和发布工具。
 - `core/listings.mjs` 负责默认目录、SQLite 草稿和图片核验，`core/listing-media.mjs` 复用电商组图和出图工作流。`core/studio/listing*.mjs` 负责内置模型、草稿操作和隔离浏览器辅助。新应用读取旧工作空间时补充 `pdd-mobile` 预设。草稿与手动登记不能视为发布成功。
@@ -61,7 +82,7 @@
 ## v3.6.0 彩页导出与离线网页
 
 - 详情彩页在本机制作、批量和外部 AI 中使用同一 `flyerOutputs`，与决定版面文字的 `flyerExtras` 独立。英文逗号组合 `jpg,png,html,md,spec,slices` 分别对应两种长图、离线网页、质检报告、参数小图和其他分段图。至少选一项，未设置时沿用原格式与附属文件。CLI 用 `--flyer-outputs`。新选择参与质检版本核对和个人资料迁移。
-- 外部模式等同步后读取 `renderSelections['pdp-generator'].flyerOutputs`。调用 `workbench_run_pdp` 时默认省略覆盖项。不要另存未选文件。无论是否选报告都执行质检。仅导出文档时图片数组可为空。缺项检查 `outputWarnings`。电商维持原导出流程。
+- 外部模式等同步后读取 `renderSelections['pdp-generator'].flyerOutputs`。调用 `workbench_run_pdp` 时默认省略覆盖项。不要另存未选文件。无论是否选报告都执行质检。仅导出文档时图片数组可为空。缺项检查 `outputWarnings`。电商单独读取 `renderSelections['ecommerce-detail'].ecommerceOutputs`。
 - `workflows/pdp-generator/portable-html.mjs` 为导出的彩页与电商网页内嵌本地产品图，禁止网络回退和越界读取。内嵌原图可能包含元数据，未经授权不得外发。Studio 实时预览保留本机资源路由，历史中的 HTML 和 MD 仅允许按成品清单下载。运行 `npm.cmd run test:flyer-outputs`，仅用虚构资料。
 
 ## v3.6.0 外部 AI 自主设计
@@ -116,7 +137,7 @@
 
 - 详情彩页和电商详情页进入时显示模板与 Logo。新建型号、外部目录、Excel 智能填入和导出参数在「本机制作」的「产品与导出」。`core/studio/public/brand.js` 与 `brand.css` 管理切换和图库，`app.js` 将模板、Logo、位置、大小和图片适配传给缩略图、预览、质检与单张或批量生成。
 - 本机制作点「设为本机默认」才保存至本机配置 `renderDefaults[workflowId]`。在「外部 AI（MCP）」选择模板、Logo、位置、大小、贴合或平台预设后自动同步到 `mcpDesigns[workflowId]`。Studio 经 `POST /api/pdp/mcp-design` 同步，服务端用 `requireOutputRoot()` 和 `outputId` 核对默认目录，禁止用同步请求改写路径。显示「已同步」后即可由同一工作空间的 MCP 工具读取。两类工作流独立保存，外部选择不得改写本机制作的默认设置。点「跟随本机默认」清除当前工作流的独立选择。无独立选择时继承已保存的本机默认，均未设置时沿用工作流规则。
-- `core/brand-logos.mjs` 仅在工作空间 `data/brand-logos/` 管理用户上传的 PNG、JPG、WebP。本机检查、解码并转存为 PNG。写入或删除前执行 `requireOutputRoot()`。禁止将图片放入内置模板、产品示例、Git、模型请求或 MCP 返回值。删除前确认，不得删除任一工作流在本机默认或外部模式中使用的 Logo。渲染按内容编号核对，写入成品 HTML，未选时保留品牌文字。
+- `core/brand-logos.mjs` 仅在工作空间 `data/brand-logos/` 管理用户上传的 PNG、JPG、WebP。本机检查、解码并转存为 PNG。写入或删除前执行 `requireOutputRoot()`。禁止将图片放入内置模板、产品示例、Git、模型请求或 MCP 返回值。删除前通过 `preview-delete` 列出两条工作流的本机默认和外部 AI 引用。仅在用户确认后解除已核对的引用，再次核验无占用才能删除，删除失败时恢复原有选择。渲染按内容编号核对，写入成品 HTML，未选时保留品牌文字。
 - 命令行用 `node core/runner.mjs logos` 查询本机编号，或由用户在「本机制作」点「复制命令行」。命令行不自动套用 Studio 或 MCP 的 Logo 偏好。MCP 出图默认读取当前选择。仅需浏览整个图库时才为 `workbench_list_templates` 显式传 `includeLogos: true` 以列出名称和编号，禁止返回图片内容。
 - 两条工作流的 `workflow.yaml -> productImages` 使用 `mode: auto`、`targetFill: 90`、`maxZoom: 4`。旧工作空间未配置时沿用这些默认值。`workflows/pdp-generator/image-fit.mjs` 在本机检测白底和透明底的主体外接范围，`renderer.mjs -> renderWorkflowPage()` 在 HTML 中等比取景。适用首屏、卖点、图文故事和图文表。边界不确定时完整显示，接口坐标图和 Logo 不参与。禁止改写原图，不应先用外部工具强制裁成固定画幅。
 - 运行 `npm.cmd run test:brand` 或完整 `npm.cmd run verify`。用 `node scripts/test-brand.mjs --out-root "<指定验收目录>"` 导出虚构样品的同图对比、工作台截图及两类实图，检查首屏、Logo、阴影、接口标注和切片。
@@ -178,7 +199,7 @@
 3. **电商详情页工作流 `ecommerce-detail`（✅ 已完整落地，面向淘宝/天猫/京东/抖音上架）**：
    * 独立可编辑 `workflows/ecommerce-detail/workflow.yaml`，内置 **4 组电商平台预设**（淘宝移动 / 抖音快节奏 / 京东移动 / 京东 PC 990 PNG）与 **5 套电商模板**（`ecom-flagship` / `ecom-conversion` / `ecom-clean-light` / `ecom-warm-story` / `ecom-stage-orange`），支持广告法合规体检与 DOM 边界防截断切片。
 4. **创作与发布中心 `daily-content`（✅ v2.6.0）**
-   * 知识库引文或自主写稿 → 小红书、搜狐号或知乎定稿 → 规则检查和人工复核 → 本机队列。标题、正文、附文和封面排版文字中的限制词与别名合计最多两次。排期到点只提醒。
+   * 本地资料和图片、知识库引文或自主写稿 → 小红书、搜狐号或知乎定稿 → 规则检查和人工复核 → 本机队列。标题、正文、附文、图片标题和封面排版文字中的限制词与别名合计最多两次。排期到点只提醒。
    * 支持三个平台的网页辅助发布和知乎已授权账号的逐篇纯文字投稿。真实投稿必须单篇预览和二次确认。禁止代用户确认、提取 Cookie 或在结果不明时重投。测试使用模拟接口。回归运行 `npm.cmd run test:daily`。
 5. **个人知识库 `kb-manager`（✅ v2.4.0）**：
    * 独立的 Studio 页面支持按用途先规划分类、预览调整、确认入库、检索原文、按引文试写和保存本地稿件。文字规划和视觉识别需逐次启用。也可手动复制提示词并校验网页 AI 返回的方案。
@@ -341,7 +362,7 @@ npm.cmd run test:daily
 1. **优先完善 `workflows/kb-manager/`**
    * 跟进实际资料的分类效果、识别质量、引用核对与文风反馈。真实资料、外发模型和对外发布须遵照用户授权范围。
 2. **后续方向 `workflows/daily-content/`**
-   * 小红书当前支持一张封面，可扩展为多张图文卡片。新增其他平台接口前先核实官方接入条件和用户授权，禁止用账号登录状态推定投稿权限。
+   * 小红书当前支持一张排版封面及本地配图，后续可扩展为多张排版图文卡片。新增其他平台接口前先核实官方接入条件和用户授权，禁止用账号登录状态推定投稿权限。
 
 ---
 

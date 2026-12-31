@@ -1,0 +1,59 @@
+#centerRoot { container-type:inline-size }
+.pc-page { max-width:1200px; margin:auto; color:var(--text-primary); font-size:14px; }
+.pc-page h2 { font-size:23px; }
+.pc-page h3 { font-size:16px; }
+.pc-page h2,.pc-page h3 { color:var(--text-strong); overflow-wrap:anywhere; margin:0; }
+.pc-page p { margin:5px 0; color:#536579; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.pc-flex,.pc-tools,.pc-strip { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.pc-flex { justify-content:space-between; }
+.pc-panel,.pc-strip details { background:white; border-radius:12px; border:1px solid var(--border); min-width:0; }
+.pc-strip { margin:18px 0; align-items:start; }
+.pc-strip details { flex:1 1 300px; padding:13px 16px; }
+.pc-strip summary { cursor:pointer; font-weight:600; color:var(--text-strong); }
+.pc-strip summary b { float:right; font-size:12px; font-weight:500; color:#206f70; }
+.pc-strip details > div { border-top:1px solid var(--border); margin-top:12px; padding-top:7px; }
+.pc-strip .pc-task { margin-top:10px; font-size:13px; }
+.pc-panel { overflow:hidden; }
+.pc-filters { margin:18px 0 12px; }
+.pc-filters .input { width:0; min-width:200px; flex:1; }
+#pcQuery { flex:1.25; }
+#pcRemove, .pc-page .pc-warn, #pcNotice { color:#ae382e; }
+#pcRemove:disabled { color:var(--text-muted); cursor:default; }
+.pc-empty { padding:48px 20px; text-align:center; }
+.pc-empty h3 { margin-bottom:14px; }
+.pc-empty .btn { margin-top:12px; }
+.pc-grid { display:grid; grid-template-columns:minmax(300px, .88fr) minmax(370px,1.35fr); gap:16px; height:clamp(470px,calc(100dvh - 320px),850px); }
+.pc-grid > section { display:flex; flex-direction:column; }
+.pc-count,.pc-caption,#pcDetails footer { padding:15px 18px; border-bottom:1px solid var(--border); }
+#pcRows,.pc-scroll { overflow:auto; flex:1; }
+#pcPage { font-size:12px; color:#536579; }
+.pc-record { width:100%; display:grid; align-items:center; grid-template-columns:62px minmax(0,1fr); text-align:left; padding:13px 18px; border:none; border-bottom:1px solid #e7edf4; gap:13px; background:white; font:inherit; cursor:pointer; color:#263449; }
+.pc-record:hover { background:#f7faff; }
+.pc-record[aria-pressed=true] { background:#eef4ff; box-shadow:inset 3px 0 #295dcc; }
+.pc-record img,.pc-num { height:56px; width:62px; object-fit:contain; background:white; border-radius:6px; }
+.pc-num { display:grid; place-items:center; font-size:12px; color:#5c7090; background:#eef2f7; }
+.pc-record span > * { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.pc-record span span,.pc-record small { color:#566980; margin-top:4px; font-size:12px; }
+.pc-photos { display:flex; overflow-x:auto; padding:14px 0; gap:10px; }
+.pc-photos label { text-align:center; color:#526178; padding:8px; font-size:12px; border-radius:8px; border:1px solid var(--border); min-width:130px; overflow-wrap:anywhere; }
+.pc-photos img { display:block; width:100%; height:104px; object-fit:contain; margin:0 0 6px; }
+.pc-scroll { padding:0 18px 12px; }
+.pc-scroll label { cursor:pointer; line-height:1.55; }
+.pc-all,.pc-field { display:grid; grid-template-columns:18px 1fr; padding:10px 4px; font-size:13px; gap:9px; align-items:start; }
+.pc-all { font-weight:600; }
+.pc-field { grid-template-columns:18px minmax(78px,1fr) minmax(0,2.1fr); border-top:1px solid #edf0f4; overflow-wrap:anywhere; color:#536579; }
+.pc-field strong { color:#263449; font-weight:500; white-space:pre-wrap; }
+.pc-scroll input { margin:3px 4px 0 0; accent-color:#2352bf; }
+#pcDetails footer { border-top:1px solid var(--border); border-bottom:0; }
+#pcChosen { margin:0 0 9px; }
+.pc-dialog { margin:auto; width:min(425px,92vw); padding:24px; border:none; border-radius:14px; }
+.pc-dialog::backdrop { background:#101c3380; }
+.pc-dialog p { margin:14px 0 22px; }
+.pc-dialog .pc-tools { justify-content:flex-end; }
+#pcYes { background:#b23635; border-color:#b23635; }
+@container (max-width:740px) {
+  .pc-grid { display:flex; flex-direction:column; height:auto; }
+  #pcRows { max-height:230px; }
+  .pc-scroll { max-height:400px; }
+  .pc-strip { margin:12px 0; }
+}

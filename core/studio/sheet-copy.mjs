@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isAiConfigured, requestModel } from '../ai.mjs';
+import { reuseFor } from '../ai-reuse.mjs';
 import { loadWorkbenchConfig } from '../config.mjs';
 import { privateText } from './assistant.mjs';
 import { field, hash, no } from '../../workflows/kb-manager/store.mjs';
@@ -133,7 +134,7 @@ export function createSheetCopy(rootDir, fetchImpl, now = Date.now) {
     clearTimeout(pending.get(ticket)?.timer);
     pending.delete(ticket);
   }
-  function preview({ fields, workflowId, binding } = {}) {
+  function preview({ fields, workflowId, binding, source } = {}) {
     if (typeof workflowId !== 'string' || !Object.hasOwn(directions,workflowId)) no('请选择详情彩页或电商详情页。');
     if (typeof binding !== 'string' || !binding.trim() || binding.length > 256) no('表格来源已失效，请重新选择。',409);
     const { config, fingerprint, model, endpoint } = settings(rootDir);
@@ -144,10 +145,11 @@ export function createSheetCopy(rootDir, fetchImpl, now = Date.now) {
     const timer = setTimeout(() => pending.delete(ticket),300000);
     timer.unref();
     if (pending.size >= 16) discard(pending.keys().next().value);
-    pending.set(ticket,{ timer, expires:now()+300000, binding, fingerprint, instructions, prompt, list });
-    return { ticket, model, endpoint, instructions, prompt };
+    const cache = reuseFor(rootDir,'sheet',[source || binding,workflowId,instructions,prompt]);
+    pending.set(ticket,{ timer, expires:now()+300000, binding, fingerprint, instructions, prompt, list, cache });
+    return { ticket, model, endpoint, instructions, prompt, reuse:cache.notice };
   }
-  async function ask({ticket,confirmed,binding} = {}) {
+  async function ask({ticket,confirmed,binding,reuse,beforeStore} = {}) {
     const item = pending.get(ticket);
     if (!item || now() >= item.expires) no('预览已失效，请重新核对。',409);
     if (confirmed !== true) no('请先核对预览并确认本次发送。');
@@ -157,10 +159,17 @@ export function createSheetCopy(rootDir, fetchImpl, now = Date.now) {
     const {config,fingerprint} = settings(rootDir);
     if (fingerprint !== item.fingerprint) no('文字模型或工作空间已变更，请重新预览。',409);
     selected(item.list,config);
+    if (reuse===true) {
+      return {...item.cache.read(answer=>decode(answer,item.list,rootDir,config)),reused:true};
+    }
     active = true;
     try {
       const answer = await requestModel({config:config.ai.text, prompt:item.prompt, instructions:item.instructions, fetchImpl});
-      return decode(answer,item.list,rootDir,config);
+      if (settings(rootDir).fingerprint !== fingerprint) no('文字模型或工作空间已变更，请重新预览。',409);
+      beforeStore?.();
+      const result=decode(answer,item.list,rootDir,config);
+      item.cache.save(result.hero);
+      return result;
     } finally { active = false; }
   }
   return { preview, ask, clear:() => { for (const ticket of pending.keys()) discard(ticket); } };

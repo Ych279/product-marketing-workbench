@@ -165,6 +165,19 @@ try {
   assert.equal(images,2);
   assert.notEqual(keep.main[0].sha256,original.main[0].sha256);
   assert.deepEqual(keep.detail.map(x=>x.sha256),original.detail.map(x=>x.sha256));
+  const openDraft=row=>api.handle('GET','draft',{outputId:req.outputId,id:row.id});
+  assert.equal((await openDraft(second)).parentId,original.id);
+  await post('delete',{id:original.id,version:original.version,confirmed:true});
+  assert.throws(()=>read(first),{status:409});
+  assert.ok(fs.existsSync(original.main[0].path));
+  for (const child of [second,whiteEdit,keep]) {
+    assert.deepEqual(read(child),child);
+    assert.equal((await openDraft(child)).parentId,undefined);
+    assert.ok(draftImage(rootDir,child,'main',0).length);
+  }
+  await post('delete',{id:second.id,version:second.version,confirmed:true});
+  assert.throws(()=>read(second),{status:409});
+  assert.deepEqual(read(keep),keep);
   assert.equal(fs.readFileSync(path.join(dir,'spec.yaml'),'utf8'),spec);
   await api.close();
   console.log('✓ 双入口视觉策划、空场景确认、原图与白底、单屏重做、锁定、参数归属和未改画面字节。');

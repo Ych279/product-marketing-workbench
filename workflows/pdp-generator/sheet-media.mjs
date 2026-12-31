@@ -202,13 +202,15 @@ export function readMediaSheet(bytes, sheetName, options) {
   return openMediaWorkbook(bytes).readSheet(sheetName, options);
 }
 
-function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
+// The table workflow supplies its own typed cell reader and keeps image
+// references only. Other callers still get the original bounded byte arrays.
+export function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings,indexedCell) {
   const warn = message => warnings.add(message);
   const xml = book.getText(selected.target);
   if (!xml) throw new Error('无法读取 Excel 工作表内容。');
 
   const hidden = hiddenColumns(xml);
-  const display = numbers(book,warn);
+  const display = indexedCell ? null : numbers(book,warn);
   const hiddenRows = new Set();
   const images = [];
   const pictures = new Map();
@@ -220,7 +222,16 @@ function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
     if (!name) { warn('有图片缺少内嵌数据或使用了外链，请手动补图。'); return; }
     if (!pictures.has(name)) pictures.set(name, book.picture(name));
     const photo = pictures.get(name);
-    if (!photo) { warn('部分图片无法读取。请使用 10 MiB 和 3200 万像素以内的 PNG、JPG、WebP 或 GIF。'); return; }
+    if (!photo) {
+      warn(indexedCell ? '部分图片未能索引。大表请使用 10 MiB 和 2400 万像素以内的 PNG 或 JPEG。'
+        : '部分图片无法读取。请使用 10 MiB 和 3200 万像素以内的 PNG、JPG、WebP 或 GIF。');
+      return;
+    }
+    if (indexedCell) {
+      if (images.length >= 50000) throw new Error('所选工作表超过 5 万个图片位置，请分表读取。');
+      images.push({row,column,photo});
+      return;
+    }
     total += photo.bytes.length;
     if (images.length >= 200 || total > 48 * MiB) throw new Error('图片过多，请拆分到每张表 200 张、合计 48 MiB 以内。');
     images.push({ row,column,...photo });
@@ -228,6 +239,7 @@ function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
   let wps, rich;
   const rows = parseWorksheetRows(xml,strings,{
     positioned:true,
+    preserveSpace:!!indexedCell,
     skipRow(row,attrs) {
       if (!Number.isInteger(row) || row <= last || row > maxRow) throw new Error('Excel 行号重复或无效，请重新保存表格。');
       last = row;
@@ -240,7 +252,7 @@ function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
       return false;
     },
     cell({ value,type,body,attrs,ref,row,column }) {
-      if (++count > 500000 || value.length > 32767 || (characters += value.length) > 12000000) {
+      if (++count > 500000 || value.length > 32767 || (characters += value.length) > (indexedCell ? 24000000 : 12000000)) {
         throw new Error('工作表内容过大，请拆分后导入。');
       }
       if (column <= previous || ref && (!/^[a-z]{1,3}\d{1,7}$/i.test(ref) || Number(ref.match(/\d+$/)[0]) !== row)) {
@@ -250,7 +262,7 @@ function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
       previous = column;
       if (!visible(row,column)) { warn('已跳过隐藏的行或列。'); return; }
       const formula = decodeXmlEntities(/<f\b[^>]*>([^<]*)<\/f>/.exec(body)?.[1] || '').trim();
-      const expr = formula || value;
+      const expr = formula || value.trim();
       if (/^=?(?:_xlfn\.)?DISPIMG\s*\(/i.test(expr)) {
         const id = /^=?(?:_xlfn\.)?DISPIMG\s*\(\s*"([^"]+)"/i.exec(expr)?.[1];
         wps ??= wpsImages(book);
@@ -267,12 +279,14 @@ function readSheetRows(book,selected,sheets,strings,skipFormulas,warnings) {
         if (skipFormulas) { warn('已忽略公式及其缓存结果。'); return; }
         warn('公式仅使用已保存的计算结果，请核对原表。');
       }
+      if (indexedCell) return indexedCell(value,type,attrs,formula,body);
       if (type === 'e') { warn('已跳过错误值，请核对原表。'); return; }
       return value && (!type || type === 'n') ? display(value,attrs) : value;
     },
   });
   drawings(book,selected.target,xml,add,warn);
   images.sort((a,b)=>a.row-b.row || a.column-b.column);
+  if (indexedCell) return {rows,images};
   if (rows.length > 50000) throw new Error('工作表超过 5 万行，请拆分后导入。');
   for (const row of rows) {
     row.cells = Array.from(row.cells,cell => cell ?? '');

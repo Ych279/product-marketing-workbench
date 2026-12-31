@@ -112,7 +112,7 @@ function printHelp() {
   node core/runner.mjs run <workflow-id> [参数...]
   node core/runner.mjs run daily-content --demo --platform xiaohongshu --out-root "<输出目录>"
   发文命令仅在本机导出演示或 --file 指定的 JSON 稿件，不提交平台。
-  node core/runner.mjs run product-table --file "<本机表格>" --group-by "分类,系列" [--columns "型号,颜色"] [--sheet "工作表"] [--title "产品选表"] --out-root "<输出目录>"
+  node core/runner.mjs run product-table --file "<本机表格>" --group-by "分类,系列" [--columns "型号,颜色"] [--sheet "工作表"] [--no-images] [--title "产品选表"] --out-root "<输出目录>"
   node core/runner.mjs run kb-manager --dir "<资料目录>" --kb-dir "<知识库目录>" --out-root "<输出目录>" [--goal "<用途>"] [--confirm-import]
   知识库命令默认只作本地预览。--confirm-import 按预览规则入库，均为内部资料。
 
@@ -124,8 +124,10 @@ function printHelp() {
   --logo-position <位置>   left | center | right（默认 left）
   --logo-size <尺寸>       small | medium | large（默认 medium）
   --image-fit <适配模式>    auto 智能贴合 | contain 完整原图 | template 沿用模板
+  --flyer-photo-processing <模式>  详情彩页 off 沿用原图 | local 本机保真去底（需智能贴合）
   --flyer-extras <内容>     彩页默认 none 全部隐藏，可用英文逗号组合 usage 适用场景、notes 表底附注、footer 页脚声明
   --flyer-outputs <内容>    彩页仅交付所选文件，英文逗号组合 jpg,png,html,md,spec（参数小图）,slices（其他分段图）
+  --ecommerce-outputs <内容> 电商按商品方案范围导出，英文逗号组合 main（主图）,full（长图）,slices（其他切片）,spec（参数小图）,html,md
   --preset <预设名>         电商详情页专用（ecommerce-detail，如 taobao-mobile | jd-pc-png）
   --out-dir <子目录>        自选输出根目录之内的相对路径，同名自动保留新版本
   --qa-only                仅检查，不写文件
@@ -200,6 +202,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       sheet: flags.sheet,
       title: flags.title,
       groupBy: flags['group-by'],
+      includeImages: flags['no-images'] ? false : undefined,
       columns: flags.columns,
       kbDir: flags['kb-dir'],
       goal: flags.goal,
@@ -209,8 +212,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       logoPosition: flags['logo-position'],
       logoSize: flags['logo-size'],
       imageFit: flags['image-fit'],
+      flyerPhotoProcessing: flags['flyer-photo-processing'],
       flyerExtras: flags['flyer-extras'],
       flyerOutputs: flags['flyer-outputs'],
+      ecommerceOutputs: flags['ecommerce-outputs'],
       preset: flags.preset,
       theme: flags.theme,
       width: flags.width ? Number(flags.width) : undefined,

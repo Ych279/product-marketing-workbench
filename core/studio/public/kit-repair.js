@@ -58,9 +58,9 @@ export function initKitRepair({api,getMcpOutputId,showToast}) {
   const $=id=>dialog.querySelector('#'+id);
   const task=$('krTask'), asset=$('krAsset'), consent=$('krConsent'), approve=$('krApprove');
   const panes=[...dialog.querySelectorAll('.kr-image')];
-  let request=0, outputId, tasks=[], review, saving=false;
+  let request=0, outputId, tasks=[], review, saving=false, flyer=false;
   const post=(action,params={})=>api('/api/pdp/photo-repairs',{
-    method:'POST',body:JSON.stringify({outputId,action,...params}),
+    method:'POST',body:JSON.stringify({outputId,action,...(flyer?{workflowId:'pdp-generator'}:{}),...params}),
   });
   function message(text,error=false) {
     $('krStatus').textContent=text;
@@ -202,19 +202,25 @@ export function initKitRepair({api,getMcpOutputId,showToast}) {
       dialog.inert=false;
     }
   };
-  button.onclick=async()=>{
-    button.disabled=true;
+  async function openReview(trigger,isFlyer) {
+    if (dialog.open || saving) return;
+    trigger.disabled=true;
     try {
       outputId=await getMcpOutputId();
       if (!outputId) return;
+      flyer=isFlyer;
+      $('krTitle').textContent=flyer?'审核彩页 AI 修复副本':'审核 AI 修复副本';
       dialog.showModal();
       await list();
     } catch (err) {
       showToast(err.message,'err');
     } finally {
-      button.disabled=false;
+      trigger.disabled=false;
     }
-  };
+  }
+  button.onclick=()=>openReview(button,false);
+  const flyerButton=document.getElementById('flyerReviewRepairs');
+  if (flyerButton) flyerButton.onclick=()=>openReview(flyerButton,true);
   $('krRefresh').onclick=list;
   $('krClose').onclick=()=>dialog.close();
   dialog.oncancel=e=>{ if (saving) e.preventDefault(); };

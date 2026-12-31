@@ -5,6 +5,7 @@ import { loadWorkflowDefinition } from '../../core/registry.mjs';
 import { hash, no, stale, verifiedBytes, withLibrary } from '../kb-manager/store.mjs';
 import { hasIndex } from '../kb-manager/product-index.mjs';
 import { parseTable } from './parser.mjs';
+import { maxTableBytes } from './transfers.mjs';
 
 export function definition(rootDir) {
   const wf = loadWorkflowDefinition(rootDir, 'product-table');
@@ -84,7 +85,11 @@ export function recheck(rootDir, table) {
 export function readLocal(file) {
   if (typeof file !== 'string' || !/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(file) || /^[\\/]{2}/.test(file)) no('请指定本机表格文件。');
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.size > 32 * 1024 ** 2) no('请选择不超过 32 MiB 的普通文件。');
+  if (!stat.isFile() || stat.size > maxTableBytes) no('请选择不超过 1 GiB 的本机普通文件。');
+  if (stat.size > 24 * 1024 ** 2 && /\.(xlsx|xlsm)$/i.test(file)) {
+    return {kind:'file',files:[{name:path.basename(file),localPath:path.resolve(file),size:stat.size}]};
+  }
+  if (stat.size > 32 * 1024 ** 2) no('XLS、CSV 和 TSV 最多 32 MiB。图片较多的表格请另存为 XLSX。');
   return { kind: 'file', files: [{ name: path.basename(file), bytes: fs.readFileSync(file) }] };
 }
 
@@ -105,6 +110,21 @@ export function upload(body) {
   return { kind: 'file', files };
 }
 
+async function parseFile(file,options) {
+  let result;
+  try {
+    result = await parseTable({...file,...options,digest:file.stamp ? file.digest : undefined});
+  } catch (err) {
+    if (file.localPath && err.available?.length > 1) err.workbook = file;
+    throw err;
+  }
+  if (file.localPath) {
+    file.digest = result.sourceDigest;
+    delete result.sourceDigest;
+  }
+  return result;
+}
+
 // Align columns by literal header and occurrence. Never merge rows by a guessed SKU.
 async function combine(files, options) {
   const sheets = [], sheetNames = [], headerRows = {}, rows = [], warnings = new Set();
@@ -117,7 +137,7 @@ async function combine(files, options) {
       sheets.push(...file.tabs);
       continue;
     }
-    const table = await parseTable({ ...file, ...options, sheets: selected });
+    const table = await parseFile(file,{ ...options, sheets: selected });
     file.tabs = table.sheets.map(s => prefix + s);
     sheets.push(...file.tabs);
     sheetNames.push(...table.sheetNames.map(s => prefix + s));
@@ -163,8 +183,8 @@ export async function openSource(rootDir, input, body = {}) {
   const { kind, files } = input;
   const options = { sheets: body.sheets, headerRow: body.headerRow || undefined, fillMerged: body.fillMerged !== false };
   const parsed = kind === 'knowledge' ? fromKnowledge(rootDir, true) : files.length > 1 ? await combine(files, options)
-    : await parseTable({ ...files[0], ...options });
-  const sourceHash = parsed.sourceHash || hash(JSON.stringify([files.map(f => [f.name, hash(f.bytes ?? f.text)]),
+    : await parseFile(files[0],options);
+  const sourceHash = parsed.sourceHash || hash(JSON.stringify([files.map(f => [f.name, f.digest || hash(f.bytes ?? f.text)]),
     parsed.sheetNames, parsed.headerRows, options.fillMerged]));
   const impliedPublic = ['knowledge', 'demo'].includes(kind);
   const columns = parsed.columns.map(({ id, name, virtual }) => {
@@ -186,5 +206,6 @@ export async function openSource(rootDir, input, body = {}) {
     if (!key || counts.get(key) > 1) r.issues = [key ? '标题重复，请核对来源' : '标题为空'];
   }
   const name = kind === 'knowledge' ? '知识库产品' : files.length === 1 ? files[0].name : files.length + ' 个文件';
-  return { ...parsed, name, sourceHash, token: randomUUID(), kind, columns, titleColumn, levels };
+  return { ...parsed, name, sourceHash, token: randomUUID(), kind, columns, titleColumn, levels,
+    ...(files?.some(f=>f.localPath) && {indexed:true}) };
 }

@@ -14,14 +14,14 @@
 }
 .design-switch button:hover { color: var(--text-strong); }
 .design-switch button[aria-pressed=true] { color: var(--accent); border-bottom-color: currentColor; }
-#showFlyerOutputs {
+#showFlyerOutputs, #showEcommerceOutputs {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; white-space: nowrap;
   border: 1px solid var(--border); border-radius: 8px; background: white;
   font: inherit; font-size: 12px; color: var(--text-strong); cursor: pointer;
 }
-#showFlyerOutputs:hover { background: #f4f8ff; }
-#showFlyerOutputs span:last-child { margin-left: auto; color: var(--accent); font-weight: 600; }
-#flyerOutputBrief { min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#showFlyerOutputs:hover, #showEcommerceOutputs:hover { background: #f4f8ff; }
+:is(#showFlyerOutputs, #showEcommerceOutputs) span:last-child { margin-left: auto; color: var(--accent); font-weight: 600; }
+#flyerOutputBrief, #ecommerceOutputBrief { min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design-scroll {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--inset);
   display: flex; flex-direction: column; gap: 12px;
@@ -45,6 +45,10 @@
 .fit-control label { font-weight: 650; }
 #fitSummary { color: var(--text-muted); }
 #imageFit { width: auto; height: 30px; margin-left: auto; font-size: 12px; padding: 0 4px 0 8px; }
+#flyerPhotoPanel .fit-control {flex-wrap: wrap}
+#flyerPhotoProcessing {width:auto;max-width:100%;height:30px;margin-left:auto;font-size:12px;padding:0 4px 0 8px}
+#flyerPhotoHint {margin-top:6px;line-height:1.55}
+#flyerReviewRepairs {margin-top:8px}
 #flyerExtras { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .flyer-extras-head, .flyer-extra-options { display: flex; gap: 7px; flex-wrap: wrap; }
 .flyer-extras-head { align-items: center; justify-content: space-between; font-size: 13px; margin-bottom: 9px; }
@@ -56,13 +60,17 @@
   border-color: var(--accent); background: #eff5ff; color: #1644b8;
 }
 .flyer-extra-options input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
-#flyerOutputs .card__head { flex-wrap: wrap; gap: 6px; }
+:is(#flyerOutputs, #ecommerceOutputs) .card__head { flex-wrap: wrap; gap: 6px; }
 .flyer-shortcuts { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; }
 .flyer-shortcuts .link-btn { padding: 2px 0; font-size: 12px; }
-#flyerOutputs .flyer-extra-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#flyerOutputs .flyer-extra-options label { justify-content: flex-start; padding-left: 10px; }
-#flyerOutputs input { flex: none; margin: 0; }
-#flyerOutputsHint { line-height: 1.6; margin-top: 9px; }
+:is(#flyerOutputs, #ecommerceOutputs) .flyer-extra-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(#flyerOutputs, #ecommerceOutputs) .flyer-extra-options label { justify-content: flex-start; padding-left: 10px; }
+:is(#flyerOutputs, #ecommerceOutputs) input { flex: none; margin: 0; }
+#flyerOutputsHint, #ecommerceOutputsHint { line-height: 1.6; margin-top: 9px; }
+#ecommerceOutputs #imageFormatField { display: flex; align-items: center; flex-direction: row; gap: 10px; margin-top: 12px; }
+#ecommerceOutputs #imageFormatField span { flex: none; }
+#ecommerceOutputs #formatSelect { flex: 1; min-width: 0; }
+#ecommerceOutputsHint[data-empty=true] { color: #a74608; font-weight: 600; }
 #exportDocuments > div {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px;
   border: 1px solid var(--border); border-radius: 9px; background: white; padding: 12px 14px;
@@ -91,6 +99,29 @@
   color: var(--text-primary); border-radius: 8px; border: 1px solid var(--border); cursor: pointer;
 }
 .logo-tile:hover { border-color: #93b2ff; }
+.logo-item { position: relative; min-width: 0; }
+.logo-item .logo-tile { width: 100%; }
+.logo-remove {
+  position: absolute; top: 3px; right: 3px; padding: 4px; border: 1px solid var(--border);
+  border-radius: 6px; background: #fff; color: var(--err-text); cursor: pointer;
+}
+.logo-remove svg { display: block; height: 15px; width: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.logo-remove:hover { background: #fff1f2; }
+.logo-tile[aria-pressed=true] + .logo-remove { display: none; }
+@media (hover: hover) {
+  .logo-item:not(:hover):not(:focus-within) .logo-remove { opacity: 0; pointer-events: none; }
+}
+#logoDeleteDialog { width: min(420px, calc(100vw - 28px)); padding: 0; margin: auto; overflow-y: auto; }
+#logoDeleteDialog form { padding: 22px; display: grid; gap: 16px; }
+#logoDeleteDialog h3 { margin: 0; font-size: 17px; }
+#logoDeleteDialog p, #logoUses { font-size: 13px; line-height: 1.65; margin: 0; }
+#logoDeleteHelp { color: var(--text-muted); }
+#logoUses { padding-left: 20px; margin-top: 6px; font-weight: 600; }
+.logo-review { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.logo-review .logo-image { margin: 0; flex: 0 0 84px; min-width: 0; grid-template-columns: 100%; }
+.logo-delete-actions { display: flex; justify-content: flex-end; gap: 10px; }
+#confirmLogoDelete { color: white; background: #bc3032; border: 1px solid #bc3032; }
+#confirmLogoDelete:hover { background: #9b2025; }
 .logo-tile:focus-visible { outline-offset: -3px; }
 .logo-tile span { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .logo-image {

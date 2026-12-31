@@ -18,11 +18,15 @@ export const reviewField={
 export async function comparePhotos(source,ids,session) {
   if (!session.kit || !Array.isArray(ids) || !ids.length || ids.length>6 || new Set(ids).size!==ids.length)
     invalid('一次只可对比当前套装内 1 至 6 张不同的已授权图片。');
+  return compareProductPhotos(source,ids,session);
+}
+
+export async function compareProductPhotos(source,ids,session) {
   const {createCanvas,loadImage}=await import('@napi-rs/canvas');
   const images=[],comparisons=[];
   for (const id of ids) {
     const a=source.assets.find(a=>a.id===id);
-    if (!a) invalid('素材编号与当前组合不符。');
+    if (!a) invalid('素材编号与当前产品不符。');
     const bytes=assetBytes(source,a);
     const info=await kitPhotoInfo(bytes);
     const bitmap=await loadImage(bytes);

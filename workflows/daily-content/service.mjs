@@ -4,6 +4,8 @@ import { loadWorkbenchConfig, requireOutputRoot } from '../../core/config.mjs';
 import { hash, no, field } from '../kb-manager/store.mjs';
 import { reviewArticle, generateArticle, prepareDraft } from './editorial.mjs';
 import { renderCard } from './cards.mjs';
+import { checkSpace, draftSpace, localPictures, persistPictures, readLocal, retainPictures } from './local-material.mjs';
+import { createLocalCopy } from './local-copy.mjs';
 import { zhihuPreview, zhihuAccount, submitZhihu } from './zhihu.mjs';
 import { publicationSettings, deliver, requireReview } from './steps.mjs';
 import { withLedger, listJobs, getJob, publicJob, conflicts, insert, save, writeReceipt, listDrafts, editDraft } from './ledger.mjs';
@@ -37,6 +39,8 @@ function schedule(value, now) {
 
 export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Date.now } = {}) {
   const previews = new Map();
+  const localCopy = createLocalCopy({rootDir,fetchImpl,now,
+    platformFor:id=>publicationSettings(rootDir,id).platforms.find(p=>p.id===id)});
   const currentRoot = () => requireOutputRoot({ rootDir });
   const account = () => zhihuAccount(env);
   const publicAccount = () => {
@@ -84,9 +88,6 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
       cardUrl: card ? '/api/daily/card?token=' + token : '',
       zhihuPreview: job.channel === 'zhihu-api' ? zhihuPreview(article) : undefined };
   }
-  function draftSpace(root, config) {
-    return hash(JSON.stringify([root, config.paths?.kbDir?.trim() || '']));
-  }
   function state() {
     const { config } = loadWorkbenchConfig(rootDir);
     const hasOutput = !!config.paths?.outputRoot?.trim();
@@ -97,7 +98,7 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
         drafts: listDrafts(db, space).filter(row => platforms.some(p => p.id === row.platform)) };
     }) : { jobs: [], draftSpace: '', drafts: [] };
     return { platforms, account: publicAccount(), ...local, aiText: isAiConfigured(config.ai?.text),
-      hasOutput, hasLibrary: !!config.paths?.kbDir?.trim() };
+      aiVision:isAiConfigured(config.ai?.vision),hasOutput, hasLibrary: !!config.paths?.kbDir?.trim() };
   }
   function draftAction(action, body) {
     const root = currentRoot();
@@ -106,8 +107,10 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
     const { platform, revision } = body;
     if (typeof platform !== 'string') no('请选择草稿平台。');
     publicationSettings(rootDir, platform);
-    const change = content => withLedger(rootDir, action !== 'load-draft',
-      db => editDraft(db, space, platform, revision, action, content, now()), root);
+    const change = (content,photos) => withLedger(rootDir, action !== 'load-draft',db => {
+      if(content) persistPictures(db,content.article,photos);
+      return editDraft(db, space, platform, revision, action, content, now());
+    }, root);
     if (action === 'delete-draft') {
       if (body.confirmed !== true) no('请确认删除本机草稿。', 403);
       return change();
@@ -116,13 +119,16 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
     // must be public and unchanged. Never deserialize a publishing permission.
     const data = action === 'load-draft' ? change() : body;
     if (data.article?.platform !== platform || data.article.demo) no('仅可保存或继续当前平台的非演示稿件。');
-    const { article, sources, sourceHash } = prepareDraft(rootDir, data.article);
+    const { article, sources, sourceHash, photos } = prepareDraft(rootDir, data.article);
     if (action === 'load-draft' && sourceHash !== data.sourceHash) no('草稿依据或配图有变化，请先核对知识库。', 409);
     const voice = field(data.voice, 2000, '语言习惯'), opinion = field(data.opinion, 2000, '个人观点');
     if (!article.title && !article.body && !article.extra && !article.imageId && !article.sourceIds.length &&
-      !voice && !opinion) no('请先填写稿件或选择资料。');
-    if (action === 'load-draft') return { article, voice, opinion, sources };
-    return change({ article, voice, opinion, sourceHash });
+      !article.local && !voice && !opinion) no('请先填写稿件或选择资料。');
+    if (action === 'load-draft') {
+      retainPictures(rootDir,article.local,photos);
+      return { article, voice, opinion, sources };
+    }
+    return change({ article, voice, opinion, sourceHash },photos);
   }
   async function preview(body) {
     const { config } = loadWorkbenchConfig(rootDir);
@@ -135,6 +141,7 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
     const auth = account();
     if (channel === 'zhihu-api') {
       if (article.demo || article.platform !== 'zhihu') no('接口投稿限已授权的知乎正式文章。', 403);
+      if (article.local?.photos.length) no('知乎授权接口仅支持纯文字。含本地图片请使用网页辅助发布。');
       if (!auth.ready) no(auth.reason, 403);
       if (typeof body.article.aiDisclosure !== 'boolean') no('请确认 AI 创作声明。');
       zhihuPreview(article);
@@ -158,14 +165,17 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
   function approve(body) {
     currentRoot();
     const { job, root, article, card } = consume(body, 'approve');
-    validated(job, article, card);
+    const checked=validated(job, article, card);
     const time = now();
     const date = new Date(time).toISOString();
     const scheduled = Date.parse(job.scheduledAt) > time;
     Object.assign(job, { id: randomUUID(), title: article.title, platform: article.platform, demo: article.demo,
       direction: article.direction, createdAt: date, updatedAt: date, state: scheduled ? 'scheduled' : 'ready',
       message: scheduled ? '到点提醒，仍需逐篇确认。' : '已审核，尚未发布。' });
-    withLedger(rootDir, true, (db, folder) => insert(db, folder, job, article, card), root);
+    withLedger(rootDir, true, (db, folder) => {
+      persistPictures(db,article,checked.photos);
+      insert(db, folder, job, article, card);
+    }, root);
     return { job: publicJob(job, time) };
   }
 
@@ -180,6 +190,8 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
   function inspect(id) {
     const root = currentRoot();
     const data = withLedger(rootDir, false, (db, folder) => getJob(db, folder, id, now()), root);
+    // A temporarily different library does not revoke a local draft.
+    if(data.article.local) checkSpace(rootDir,data.article.local.space);
     let checked;
     try { checked = validated(data.job, data.article, data.card); }
     catch (err) {
@@ -234,6 +246,7 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
     const claimed = withLedger(rootDir, true, (db, folder) => {
       const entry = getJob(db, folder, body.id, now());
       const { job, article, card } = entry;
+      if(article.local) checkSpace(rootDir,article.local.space);
       if (job.channel !== 'zhihu-api' || job.demo || job.state !== 'ready' || job.seal !== previewed.seal) {
         no('这篇稿件不在待发布状态，请刷新队列。', 409);
       }
@@ -259,6 +272,10 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
   async function handle(method, action, body = {}) {
     clearExpired();
     if (method === 'GET' && action === 'state') return state();
+    if (method === 'GET' && action === 'local-image') {
+      const [photo]=localPictures(rootDir,{space:body.space,photos:[{id:body.id}]});
+      return {image:photo.bytes,mime:photo.mimeType};
+    }
     if (method === 'GET' && action === 'card') {
       const item = previews.get(body.token);
       if (!item?.card) no('封面预览已失效，请重新打开。', 404);
@@ -266,6 +283,15 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
       return { image: item.card, mime: 'image/png' };
     }
     if (method !== 'POST' || !body || typeof body !== 'object' || Array.isArray(body)) no('发文请求无效。');
+    if (action==='local-read') return readLocal(rootDir,body);
+    if (action==='local-bind') {
+      currentRoot();
+      if(body.confirmed!==true) no('请确认所选资料的公开使用范围。',403);
+      const {article,photos}=prepareDraft(rootDir,body.article);
+      retainPictures(rootDir,article.local,photos);
+      return {ok:true};
+    }
+    if (action==='local-preview'||action==='local-fill') return localCopy(action,body);
     if (['save-draft', 'load-draft', 'delete-draft'].includes(action)) return draftAction(action, body);
     if (action === 'generate') {
       publicationSettings(rootDir, body.article?.platform);
@@ -286,13 +312,13 @@ export function createDailyApi(rootDir, { fetchImpl, env = process.env, now = Da
       return { job: save(db, job, { state: 'cancelled', message: '已取消，未提交。' }, now()) };
     });
     if (action === 'export') {
-      const { job, root, article, card } = inspect(body.id);
+      const { job, root, article, card, checked } = inspect(body.id);
       if (!actionable.has(job.state)) no('只能为待发布或已排期的任务导出素材。', 409);
       const { wf } = publicationSettings(rootDir, job.platform);
       return withLedger(rootDir, true, (db, folder) => {
         const fresh = getJob(db, folder, job.id, now()).job;
         if (!actionable.has(fresh.state)) no('已取消或已有结果，不能继续导出。', 409);
-        const output = deliver({ rootDir, root, wf, article, card });
+        const output = deliver({ rootDir, root, wf, article, card, photos:checked.photos });
         return { ...output, job: save(db, fresh, { outDir: output.outDir }, now()) };
       }, root);
     }

@@ -55,14 +55,27 @@ export function editDraft(db, space, platform, revision, action, content, now) {
     no('本机草稿已变化，当前输入仍保留。请刷新草稿信息并核对后再操作。', 409);
   }
   if (action === 'load-draft') return { ...JSON.parse(previous.content), sourceHash: previous.sourceHash };
+  // Release a removed draft's private photo only if no other draft or approved
+  // job refers to it. A cancelled job can still be reopened for revision.
+  const prune=()=>{
+    if(!previous) return;
+    const ids=JSON.parse(previous.content).article?.local?.photos;
+    if (!ids?.length) return;
+    const remove=db.prepare('DELETE FROM daily_photos WHERE space=? AND id=? ' +
+      'AND NOT EXISTS(SELECT 1 FROM drafts WHERE space=? AND instr(content,?)) '+
+      'AND NOT EXISTS(SELECT 1 FROM jobs WHERE instr(article,?) AND instr(article,?))');
+    for(const {id} of ids) remove.run(space,id,space,id,space,id);
+  };
   if (action === 'delete-draft') {
     db.prepare('DELETE FROM drafts WHERE space=? AND platform=?').run(space, platform);
+    prune();
     return {};
   }
   const { sourceHash, ...data } = content;
   const meta = { platform, revision: randomUUID(), updatedAt: new Date(now).toISOString() };
   db.prepare('INSERT OR REPLACE INTO drafts(space,platform,revision,updatedAt,sourceHash,content) VALUES(?,?,?,?,?,?)')
     .run(space, platform, meta.revision, meta.updatedAt, sourceHash, JSON.stringify(data));
+  prune();
   return { draft: meta };
 }
 

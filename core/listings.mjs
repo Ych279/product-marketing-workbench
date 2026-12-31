@@ -58,14 +58,28 @@ function load(rootDir, scope, id, kind) {
 export function listDrafts(rootDir,scope) {
   return ledger(rootDir,scope,false,db=>db.prepare("SELECT body FROM entries WHERE scope=? AND kind='draft' ORDER BY updated DESC").all(scope)
     .map(({body})=>{
-      const {id,sku,platform,mode,updated,fields,status,visual,redesigned} = JSON.parse(body);
-      return {id,sku,platform,mode,updated,title:fields.title,status,visual,redesigned};
+      const {id,version,sku,platform,mode,updated,fields,status,visual,redesigned,parentId} = JSON.parse(body);
+      return {id,version,sku,platform,mode,updated,title:fields.title,status,visual,redesigned,parentId};
     })) || [];
 }
 export function readDraft(rootDir,{id,outputId:scope,version}) {
   const row = load(rootDir,scope,id,'draft');
   if (version !== undefined && row.version!==Number(version)) throw stale();
   return row;
+}
+export function hasParentDraft(rootDir,row) {
+  return !!row.parentId && !!ledger(rootDir,row.outputId,false,db=>db.prepare(
+    "SELECT 1 FROM entries WHERE scope=? AND kind='draft' AND id=?"
+  ).get(row.outputId,row.parentId));
+}
+// Remove only the exact revision seen by the author. Assets and later
+// redesigns stand on their own and must not be removed or rewritten.
+export function deleteDraft(rootDir,row) {
+  if (row.status!=='draft') throw new Error('已登记的商品只能查看。');
+  const removed = ledger(rootDir,row.outputId,true,db=>db.prepare(
+    "DELETE FROM entries WHERE scope=? AND kind='draft' AND id=? AND ver=? AND body=?"
+  ).run(row.outputId,row.id,row.version,JSON.stringify(row)));
+  if (removed.changes!==1) throw stale();
 }
 export function saveEdit(rootDir,row,changes) {
   const next = {...row,...changes,version:row.version+1,updated:Date.now()};

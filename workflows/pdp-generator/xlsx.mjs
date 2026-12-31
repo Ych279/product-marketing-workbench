@@ -175,6 +175,8 @@ function colLettersToIndex(ref) {
 }
 
 function extractInlineText(innerXml) {
+  // East Asian phonetic guides are annotations, not part of the SKU or label.
+  innerXml = innerXml.replace(/<rPh\b[^>]*?(?:\/>|>[\s\S]*?<\/rPh>)/g,'');
   let out = '';
   const tRe = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g;
   let tm;
@@ -228,7 +230,7 @@ function parseWorksheetRows(sheetXml, sharedStrings, options = {}) {
         }
       }
 
-      const value = String(val).trim();
+      const value = options.preserveSpace ? String(val) : String(val).trim();
       if (!options.cell) cells[targetIdx] = value;
       else {
         const text = options.cell({ value, type, attrs, body, ref, row: number, column: targetIdx + 1 });

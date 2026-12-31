@@ -7,6 +7,9 @@ import { createCanvas } from '@napi-rs/canvas';
 import { imageSize } from 'image-size';
 import { parseTable } from '../workflows/product-table/parser.mjs';
 import { exportTable, toTsv } from '../workflows/product-table/exporter.mjs';
+import { tableTransfers } from '../workflows/product-table/transfers.mjs';
+import { pictureBytes } from '../workflows/product-table/table-pictures.mjs';
+import { Readable } from 'node:stream';
 
 function sampleImage() {
   const canvas = createCanvas(164, 96);
@@ -142,6 +145,42 @@ async function checkWorkbook() {
   return data;
 }
 
+async function checkTransfer(reference) {
+  const uploads = tableTransfers(), bytes = Buffer.from(await excelFixture());
+  const name = '合成产品表.xlsm', files = [{name,size:bytes.length}];
+  const stream = data => Object.assign(Readable.from([data]),{headers:{'content-length':String(data.length)}});
+  try {
+    assert.throws(()=>uploads.begin([{name:'../invalid.xlsx',size:2}]),/文件名/);
+    assert.throws(()=>uploads.begin([{name,size:1024**3+1}]),/1 GiB/);
+    assert.throws(()=>uploads.begin([{name:'legacy.xls',size:25*1024**2}]),/24 MiB/);
+    const cancelled = uploads.begin([{name,size:1024**3}]);
+    const first = {ticket:cancelled.ticket,index:'0',offset:'0'};
+    await uploads.chunk(first,stream(Buffer.alloc(cancelled.chunkBytes)));
+    await assert.rejects(uploads.chunk(first,stream(Buffer.alloc(cancelled.chunkBytes))),/顺序/);
+    uploads.cancel(cancelled.ticket);
+    assert.throws(()=>uploads.take(cancelled.ticket),/结束/);
+    const {ticket} = uploads.begin(files);
+    const request = {ticket,index:'0',offset:'0'};
+    await assert.rejects(uploads.chunk(request,stream(bytes.subarray(2))),/长度/);
+    assert.throws(()=>uploads.take(ticket),/完整/);
+    await uploads.chunk(request,stream(bytes));
+    const input = uploads.take(ticket);
+    assert.throws(()=>uploads.take(ticket),/结束/);
+    const file = input.files[0];
+    const parsed = await parseTable(file);
+    assert.equal(parsed.sourceDigest,file.digest);
+    assert.deepEqual(parsed.rows.map(r=>r.cells),reference.rows.map(r=>r.cells));
+    assert.deepEqual(parsed.rows.map(r=>r.groupCells),reference.rows.map(r=>r.groupCells));
+    const photo = parsed.rows[0].images.s1c5;
+    assert.ok(!photo.bytes);
+    assert.deepEqual(pictureBytes(photo),reference.rows[0].images.s1c5.bytes);
+    fs.appendFileSync(file.localPath,Buffer.from('changed'));
+    assert.throws(()=>pictureBytes(photo),/变化/);
+    input.release();
+    assert.ok(!fs.existsSync(path.dirname(file.localPath)));
+  } finally { uploads.clear(); }
+}
+
 async function checkExports(rootDir, data) {
   const columns = data.columns.filter(c => c.id !== 'sourceSheet');
   const rows = data.rows.map(r => ({ ...r, path: [r.groupCells.s1c1] }));
@@ -230,6 +269,7 @@ async function checkRender(rootDir, outRoot) {
 
 await checkText();
 const data = await checkWorkbook();
+await checkTransfer(data);
 const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-table-'));
 try {
   await checkExports(rootDir, data);

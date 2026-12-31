@@ -116,6 +116,17 @@
 #batchList .batch-row span { min-width: 0; }
 #batchList label > span { flex: 1; }
 #batchAdded:empty { display: none; }
+.batch-resume {
+  padding: 10px 12px; margin-top: 12px; font-size: 13px; border: 1px solid #ccddfa;
+  background: #f1f6ff; border-radius: 9px;
+}
+.batch-resume > div { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.batch-resume strong { color: #244788; }
+#batchHistory { width: auto; flex: 1 1 210px; min-width: 0; height: 31px; font-size: 12px; }
+#batchForget { color: var(--err-text); }
+.batch-note:not(:empty) { margin: 0 0 10px; }
+.batch-retry:not(:empty) { display: block; margin-bottom: 4px; }
+@media (max-height: 650px) { #batchDialog { overflow: auto; } }
 @media (max-width:520px) {
   #batchTools #batchFilter { flex-basis: 100%; }
   #batchDialog .batch-head, #batchDialog .batch-bottom { padding: 12px; }

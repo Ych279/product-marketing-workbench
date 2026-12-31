@@ -1,7 +1,10 @@
+import { reuseNote } from './ai-reuse.js';
+
 const platformName = id=>id==='jd'?'京东':'拼多多';
 const btn = (action,text,style='outline',extras='')=>`<button type="button" data-action="${action}" class="btn btn--${style}" ${extras}>${text}</button>`;
 const svg = body=>`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const refresh = svg('<path d="M21 11a9 9 0 1 0-2 7M21 5v6h-6"/>');
+const trash = svg('<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>');
 const plus = svg('<path d="M12 5v14M5 12h14"/>');
 const folder = svg('<path d="M3 19h18V7H10L8 5H3z"/>');
 const chevron = svg('<path d="m9 6 6 6-6 6"/>');
@@ -64,9 +67,13 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
   function history() {
     return `<aside class="ls-panel ls-history">
       <div class="ls-bar"><h3>本机草稿 <small>${state.drafts.length}</small></h3>${btn('reload',refresh+'刷新','ghost')}</div>
-      ${state.drafts.length ? '<div class="ls-list">'+state.drafts.map(d=>`<button type="button" data-action="resume" data-id="${esc(d.id)}">
-        <span><b>${platformName(d.platform)}</b> · ${d.status==='recorded'?'已登记':d.mode==='mcp'?'外部 AI':'本机'} · ${new Date(d.updated).toLocaleDateString()}</span>
-        <strong>${esc(d.title||d.sku)}</strong><small>${esc(d.sku)}${d.redesigned?' · 单屏新稿':d.visual?' · 视觉策划':''}</small></button>`).join('')+'</div>' :
+      ${state.drafts.length ? '<div class="ls-list">'+state.drafts.map(d=>`<div class="ls-entry">
+        <button type="button" data-action="resume" data-id="${esc(d.id)}">
+          <span><b>${platformName(d.platform)}</b> · ${d.status==='recorded'?'已登记':d.mode==='mcp'?'外部 AI':'本机'} · ${new Date(d.updated).toLocaleString('zh-CN')}</span>
+          <strong>${esc(d.title||d.sku)}</strong><small>${esc(d.sku)}${d.redesigned?' · 单屏新稿':d.visual?' · 视觉策划':''}</small>
+        </button>
+        ${d.status==='draft'?`<button type="button" data-action="delete" data-id="${esc(d.id)}" aria-label="删除${platformName(d.platform)}草稿 ${esc(d.title||d.sku)}">${trash}删除</button>`:''}
+      </div>`).join('')+'</div>' :
       `<div class="ls-empty">${folder}<strong>还没有上架草稿</strong><p>生成后会保存在这里，可随时回来补充价格、库存或调整图片。</p></div>`}
     </aside>`;
   }
@@ -178,7 +185,7 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
   function proof() {
     return `<div class="ls-bar ls-proof"><div><strong>${draft.visual?'AI 商品视觉策划':'组图预览'}</strong>
       <p>${draft.visual?'重做后另存新稿，保留其余画面和商品信息。首图、白底图、参数表位置固定。':'按上架顺序检查手机阅读效果。'}</p></div>
-      <div class="ls-row">${draft.parentId?btn('compare','对比原稿'):''}${btn('phone','手机预览','primary')}</div></div>
+      <div class="ls-row">${draft.parentId?btn('compare','对比原稿'):draft.redesigned?'<small>原稿已删除</small>':''}${btn('phone','手机预览','primary')}</div></div>
       ${draft.visual&&draft.warnings.length?`<details class="ls-qc"><summary>成图检查 · ${draft.warnings.length} 项待核对</summary>${list(draft.warnings.map(esc))}</details>`:''}`;
   }
   function editor() {
@@ -196,20 +203,46 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
       <div class="ls-message" role="status" hidden></div>
       <div class="ls-content">${!scope?`<div class="ls-panel"><h3>先选择默认输出目录</h3><p>主图和详情页会保存到此目录。切换目录后，草稿列表也会随之切换。</p>${btn('directory','选择目录','primary')}</div>`:draft?editor():createForm()}</div></div>`;
   }
-  function popup(title,html,ok,requireCheck=false,accept) {
+  function popup(title,html,ok,requireCheck=false,accept,canReuse=false) {
     return new Promise(resolve=>{
       const d=document.createElement('dialog');
       d.className='ls-dialog';
       d.innerHTML=`<h3>${title}</h3>${html}<form method="dialog" class="ls-row">
         <button class="btn btn--outline" value="cancel">${ok?'取消':'关闭'}</button>
-        ${ok?`<button class="btn btn--primary" value="yes" ${requireCheck?'disabled':''}>${ok}</button>`:''}</form>`;
+        ${canReuse?'<button class="btn btn--primary" value="reuse">复用本机方案并制作组图</button>':''}
+        ${ok?`<button class="btn btn--${canReuse?'outline':'primary'}" value="yes" ${requireCheck?'disabled':''}>${ok}</button>`:''}</form>`;
       root.append(d);
       if (requireCheck) d.querySelector('input').onchange=e=>d.querySelector('button[value=yes]').disabled=!e.target.checked;
-      d.onclose=()=>{ const yes=d.returnValue==='yes';if(yes) accept?.(d);d.remove();resolve(yes); };
+      d.onclose=()=>{ const yes=d.returnValue==='yes';if(yes) accept?.(d);d.remove();resolve(canReuse&&d.returnValue==='reuse'?'reuse':yes); };
       d.showModal();
     });
   }
   const taskParams=()=>({platform,mode,sku,brief:mode==='local'?'':brief,visual:mode!=='local' && visual,sceneBudget:sceneCount()});
+  async function removeDraft(id) {
+    const d=state.drafts.find(item=>item.id===id),outputId=scope;
+    if (draft || d?.status!=='draft') return;
+    generation++;
+    const hasCopies=state.drafts.some(item=>item.parentId===id);
+    const ok=await popup('删除这份本机草稿？',
+      `<h4 class="ls-delete-title">${esc(d.title||d.sku)}</h4>
+      <p>${platformName(d.platform)} · ${esc(d.sku)} · ${new Date(d.updated).toLocaleString('zh-CN')}</p>
+      <p>删除后无法恢复。产品资料、已导出的图片和平台商品都会保留。</p>
+      ${hasCopies?'<p>单屏新稿会保留，但无法再和这份原稿对比。</p>':''}`,'确认删除');
+    if (!ok) return;
+    if (draft || scope!==outputId || getConfig()?.outputId!==outputId) throw new Error('请刷新列表后重新确认。');
+    const scroll=$('.ls-list').scrollTop;
+    try {
+      await post('delete',{id,version:d.version,confirmed:true});
+    } catch (err) {
+      if (err.httpStatus===409) await reload();
+      throw err;
+    }
+    if (scope!==outputId || draft) return;
+    state.drafts=state.drafts.filter(item=>item.id!==id);
+    render();
+    if ($('.ls-list')) $('.ls-list').scrollTop=scroll;
+    showToast('已删除本机草稿。','ok');
+  }
   async function prepare(request=taskParams()) {
     let row;
     if (request.mode==='local') {
@@ -218,9 +251,10 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
     } else {
       const external=request.mode==='mcp';
       const p=await post('preview',request);
-      const accepted=await popup(external?'核对外部 AI 可读取的资料':'核对本次发送内容',
-        `<p>${esc(p.model)}　${esc(p.endpoint||'')}</p><pre>${esc(p.instructions)}\n\n${esc(p.prompt)}</pre>`,
-        external?'生成任务指令':'确认发送一次并制作组图');
+      const accepted=await popup(external?'核对外部 AI 可读取的资料':p.reuse?.available?'复用文字策划或重新生成':'核对本次发送内容',
+        `<p>${esc(p.model)}　${esc(p.endpoint||'')}</p><pre>${esc(p.instructions)}\n\n${esc(p.prompt)}</pre>
+        ${p.reuse?.enabled?`<p>${esc(reuseNote(p.reuse))} 仅复用文字策划，生图仍需单独确认。</p>`:''}`,
+        external?'生成任务指令':p.reuse?.available?'重新发送一次':'确认发送一次并制作组图',false,null,!!p.reuse?.available);
       if (!accepted) return;
       if (external) {
         const task=await post('task',{...request,token:p.token,confirmed:true});
@@ -230,8 +264,9 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
         $('.ls-note').scrollIntoView({block:'nearest'});
         return;
       }
-      status('正在请求文字模型并生成主图和详情切片，请稍候…');
-      row=await post('generate',{...request,token:p.token,confirmed:true});
+      const reuseText=accepted==='reuse';
+      status(reuseText?'正在本机核对并复用文字方案…':'正在请求文字模型并生成主图和详情切片，请稍候…');
+      row=await post('generate',{...request,token:p.token,confirmed:true,reuseText});
       if (row.status==='awaiting_scenes') {
         const n=row.jobs.length;
         const yes=await popup('核对 '+n+' 张 AI 空场景',
@@ -325,6 +360,7 @@ export function initListing({root,api,showToast,escapeText:esc,switchMainView,ge
         `<p>请确认没有额外商品、文字和标识，并检查台面与产品摆放是否吻合。</p><img alt="AI 空场景" src="${url('plate',{...reference(),kind:key,index:position(key,Number(index))})}">`);
       case 'copy': await navigator.clipboard.writeText(instruction); showToast('上架任务指令已复制。','ok'); return;
       case 'reload': await reload();showToast('本机草稿已刷新。','ok');return;
+      case 'delete': return removeDraft(id);
       case 'resume': setDraft(await api(url('draft',{id})));view='form';root.scrollTop=0;break;
       case 'back':
         if (!canLeave('返回列表')) return;

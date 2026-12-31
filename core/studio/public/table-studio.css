@@ -264,6 +264,10 @@
 #tableRoot .ts-dialog.ts-wide { width: min(900px, calc(100vw - 26px)); }
 #tableRoot .ts-dialog::backdrop { background: #0b1c3659; }
 #tableRoot .ts-dialog[open] { display: flex; flex-direction: column; }
+#tableRoot .ts-dialog.ts-transfer { padding: 24px; gap: 14px; }
+#tableRoot .ts-transfer progress { width: 100%; accent-color: var(--accent); }
+#tableRoot .ts-transfer p { overflow-wrap: anywhere; }
+#tableRoot .ts-transfer small { color: var(--text-muted); line-height: 1.6; }
 #tableRoot .ts-titlebar { padding: 15px 20px; border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
 #tableRoot .ts-titlebar button { flex: none; }
 #tableRoot #tsDialogStatus { flex: none; margin: 12px 20px 0; }

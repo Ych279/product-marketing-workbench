@@ -21,12 +21,15 @@ import { variantGroups } from '../ecommerce-detail/variants.mjs';
 import { posterOptionNames } from '../ecommerce-detail/poster.mjs';
 import { imageFitSettings } from './image-fit.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
+import { normalizeFlyerPhotoProcessing } from './flyer-photos.mjs';
 import { normalizeFlyerOutputs } from './flyer-outputs.mjs';
+import { ecommerceOutputsForProduct, invalidEcommerceOutputs, normalizeEcommerceOutputs } from '../ecommerce-detail/outputs.mjs';
 
 // An in-process-only composition for a listing. JSON bodies, MCP arguments
 // and command line flags cannot supply a symbol key.
 export const listingComposition = Symbol('listing composition');
 export const listingScreens = Symbol('listing visual screens');
+export const flyerPhotoReview = Symbol('one-time reviewed flyer photos');
 
 const DEFAULT_RULES = {
   riskyAdWords: [
@@ -271,7 +274,7 @@ export function runFullQa(skuDir, rootDir, rulesFileRel, inputs, workflowId = 'p
 
 export function formatQaMarkdown(skuName, qa, sliceReport = [], meta = {}) {
   const lines = [
-    `# ${meta.spec?.ecommerce?.enabled ? '电商组图' : '详情彩页'}质检报告 — ${skuName}`,
+    `# ${meta.spec?.ecommerce?.enabled ? '电商组图' : meta.ecommerceOutputs ? '电商详情页' : '详情彩页'}质检报告 — ${skuName}`,
     '',
     `- 生成时间：${new Date().toLocaleString('zh-CN')}`,
   ];
@@ -380,10 +383,12 @@ export function resolveRenderOptions(rootDir, workflow, spec, options = {}) {
   if (!['both', 'jpg', 'png'].includes(format)) throw new Error('图片格式仅支持 both、jpg 或 png');
   return {
     template, theme, presetName, preset, format,
+    ...(workflow.id === 'ecommerce-detail' && { ecommerceOutputs: normalizeEcommerceOutputs(options.ecommerceOutputs) }),
     logo: resolveLogo(rootDir, options),
     imageFit: imageFitSettings(workflow, options.imageFit),
     ...(flyer ? {
       flyerExtras: normalizeFlyerExtras(options.flyerExtras),
+      flyerPhotoProcessing: normalizeFlyerPhotoProcessing(options.flyerPhotoProcessing,options.imageFit ?? workflow.productImages?.mode),
       flyerOutputs: flyerOutputs ?? normalizeFlyerOutputs(undefined, format),
     } : {}),
     width: readNumber('width', 750, 320, 4096),
@@ -398,31 +403,41 @@ function ensureOutputDir(state) {
   return state.outDir;
 }
 
-const imageOutputs = ['jpg', 'png', 'spec', 'slices'];
-const wantsImages = outputs => imageOutputs.some(item => outputs.has(item));
+const detailImages = ['jpg', 'png', 'spec', 'slices', 'full'];
+const wantsDetailImages = outputs => detailImages.some(item => outputs.has(item));
+const wantsImages = outputs => outputs.has('main') || wantsDetailImages(outputs);
 
 function selectOutputs({ workflow, state, options }) {
-  if (workflow.id !== 'pdp-generator') {
-    const formats = state.format === 'both' ? ['jpg', 'png'] : [state.format];
-    return new Set([...formats, 'slices', 'html', 'md']);
+  const flyer = workflow.id === 'pdp-generator';
+  const field = flyer ? 'flyerOutputs' : 'ecommerceOutputs';
+  if (!flyer) {
+    const requested = new Set(state.ecommerceOutputs.split(','));
+    state.ecommerceOutputs = ecommerceOutputsForProduct(state.ecommerceOutputs, state.spec);
+    if (wantsImages(requested) && !wantsImages(new Set(state.ecommerceOutputs.split(',')))) {
+      const message = '勾选的图片不在当前组图方案范围内，仅导出所选文档。';
+      state.outputWarnings.push(message);
+      state.qa.warnings.push(message);
+      if (!options.quiet) console.log('  ⚠️ ' + message);
+    }
   }
-  const selected = new Set(state.flyerOutputs.split(','));
+  const selected = new Set(state[field].split(','));
   const steps = workflow.steps.filter(step => step.enabled !== false).map(step => step.id);
   const render = steps.indexOf('render-html');
   const images = steps.indexOf('export-images');
   const report = steps.indexOf('write-report');
   // Legacy workflows may turn off individual steps in YAML. An explicit
   // selection must never silently omit a file due to a disabled step.
-  if (options.flyerOutputs === undefined) {
-    if (images < 0) imageOutputs.forEach(item => selected.delete(item));
+  if (options[field] === undefined) {
+    if (images < 0) [...detailImages, 'main'].forEach(item => selected.delete(item));
     if (render < 0) selected.delete('html');
     if (report < 0) selected.delete('md');
-    state.flyerOutputs = [...selected].join(',');
+    state[field] = [...selected].join(',');
   }
   const needsImages = wantsImages(selected);
   const needsPage = selected.has('html') || needsImages;
   const qa = Math.max(steps.indexOf('qa-assets'), steps.indexOf('qa-compliance'));
   const invalid = message => {
+    if (!flyer) throw invalidEcommerceOutputs('请检查电商 workflow.yaml，' + message);
     throw Object.assign(new Error('请检查彩页 workflow.yaml，' + message), { status: 400, code: 'INVALID_FLYER_OUTPUTS' });
   };
   if (new Set(steps).size !== steps.length) invalid('同一步骤只能启用一次。');
@@ -459,6 +474,9 @@ export async function prepareContext(ctx) {
   if (workflow.id === 'pdp-generator' && workflow.steps?.find(step => step.enabled !== false)?.id !== 'load-spec') {
     throw new Error('请在彩页 workflow.yaml 中启用 load-spec 并排在第一步。');
   }
+  if (workflow.id === 'ecommerce-detail' && workflow.steps?.find(step => step.enabled !== false)?.id !== 'load-spec') {
+    throw invalidEcommerceOutputs('请在电商 workflow.yaml 中启用 load-spec 并排在第一步。');
+  }
 
   const productsRoot = resolveProductsRoot(rootDir);
   const skuDir = resolveSkuDir({
@@ -476,7 +494,7 @@ export async function prepareContext(ctx) {
     activePack: workbenchConfig.activePack || 'audio-hifi',
     qa: { errors: [], warnings: [], passed: [] },
     sliceReport: [],
-    ...(workflow.id === 'pdp-generator' && { documents: [], outputWarnings: [] }),
+    documents: [], outputWarnings: [],
   };
 }
 
@@ -534,13 +552,13 @@ async function loadOutputPage(page, htmlPath, html) {
   });
 }
 
-async function exportMainImages(browser, state) {
+async function exportMainImages(browser, state, html) {
   // A main image size is expressed in physical pixels. Detail-page width,
   // deviceScaleFactor and platform slice limits do not apply to this gallery.
   const { size, main } = state.spec.ecommerce;
   const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
   try {
-    await loadOutputPage(page, state.mainHtmlPath);
+    await loadOutputPage(page, state.mainHtmlPath, html);
     // Capture in document coordinates without scrolling. Otherwise Chromium's
     // compositor may include a stale frame at the bottom of later images.
     const boxes = await page.locator('.pdp-canvas > .shop-card').evaluateAll(cards =>
@@ -549,6 +567,7 @@ async function exportMainImages(browser, state) {
         return { x: x + scrollX, y: y + scrollY, width, height };
       }));
     if (boxes.length !== main.length) throw new Error('主图数量与组图方案不符，请核对模板。');
+    fs.mkdirSync(path.join(ensureOutputDir(state), 'main'));
     for (const [i, clip] of boxes.entries()) {
       if (clip.width !== size || clip.height !== size) throw new Error('主图不是指定尺寸的正方形，请检查模板样式。');
       for (const ext of state.format === 'both' ? ['jpg', 'png'] : [state.format]) {
@@ -674,29 +693,32 @@ export const STEP_HANDLERS = {
       templateObj: state.template,
       logo: state.logo,
       imageFit: state.imageFit,
+      flyerPhotoProcessing: state.flyerPhotoProcessing,
+      flyerPhotoReview: options[flyerPhotoReview],
       flyerExtras: state.flyerExtras,
       themeOverride: state.theme,
       activePack: state.activePack,
       defaultFooter: state.rules?.defaultFooter,
       width: state.width,
     };
-    async function renderPage(file, options, label) {
-      const { html, adjusted, total } = await renderWorkflowPage(options);
-      if (state.imageFit.mode === 'auto') {
+    async function renderPage(file, options, label, slot = 'previewHtml') {
+      const { html, adjusted, total, repaired } = await renderWorkflowPage(options);
+      if (state.flyerPhotoProcessing && state.flyerPhotoProcessing !== 'off') {
+        state.qa.passed.push(`彩页智能处理：${total} 张中保真取景 ${adjusted} 张，已审核修复副本 ${repaired} 张。原文件未改动。`);
+      } else if (state.imageFit.mode === 'auto') {
         state.qa.passed.push(`${label}产品图智能贴合：${total} 张中调整 ${adjusted} 张，目标占比 ${state.imageFit.targetFill}%，其余完整显示。`);
       }
-      if (outputs.has('html')) return writeDocument(state, file, '离线网页', html);
+      if (outputs.has('html')) return writeDocument(state, file, (plan ? label : '') + '离线网页', html);
       // Keep the portable page only until Chromium has loaded it. Image-only
       // exports do not require a temporary HTML file or a delivery directory.
-      ctx.previewHtml = html;
+      ctx[slot] = html;
     }
-    if (plan && plan.target !== 'detail') {
+    if (plan && plan.target !== 'detail' && (outputs.has('main') || outputs.has('html'))) {
       state.mainHtmlPath = await renderPage(plan.target === 'both' ? 'main-preview.html' : 'preview.html',
-        { ...renderOptions, compositionPreview: 'main', width: plan.size }, '轮播主图 · ');
+        { ...renderOptions, compositionPreview: 'main', width: plan.size }, '轮播主图 · ', 'mainPreviewHtml');
       if (plan.target === 'main') state.htmlPath = state.mainHtmlPath;
-      fs.mkdirSync(path.join(state.outDir, 'main'), { recursive: true });
     }
-    if (plan?.target !== 'main') {
+    if (plan?.target !== 'main' && (outputs.has('html') || wantsDetailImages(outputs))) {
       const htmlPath = await renderPage('preview.html', renderOptions, plan ? '详情页 · ' : '');
       if (htmlPath) state.htmlPath = htmlPath;
     }
@@ -716,8 +738,11 @@ export const STEP_HANDLERS = {
     const sliverTolerance = Number(step.sliverTolerance ?? 180);
 
     try {
-      if (state.mainHtmlPath) await exportMainImages(browser, state);
-      if (state.spec.ecommerce?.target === 'main') return;
+      if (outputs.has('main')) {
+        await exportMainImages(browser, state, ctx.mainPreviewHtml);
+        delete ctx.mainPreviewHtml;
+      }
+      if (!wantsDetailImages(outputs)) return;
       const context = await browser.newContext({
         viewport: { width: state.width, height: 1 },
         deviceScaleFactor: state.scale,
@@ -734,16 +759,16 @@ export const STEP_HANDLERS = {
         return { width: Math.round(rect.width), height: document.documentElement.scrollHeight };
       });
 
-      if (outputs.has('png')) {
+      if (outputs.has('png') || (outputs.has('full') && state.format !== 'jpg')) {
         await captureImage(page, state, fullBounds, state.skuLabel + '-full', 'png', '完整长图 (PNG无损)');
       }
-      if (outputs.has('jpg')) {
+      if (outputs.has('jpg') || (outputs.has('full') && state.format !== 'png')) {
         await captureImage(page, state, fullBounds, state.skuLabel + '-full', 'jpg', '完整长图 (JPG高清)');
       }
       if (!outputs.has('spec') && !outputs.has('slices')) return;
 
       const flyer = ctx.workflow.id === 'pdp-generator';
-      const custom = flyer && options.flyerOutputs !== undefined;
+      const custom = (flyer ? options.flyerOutputs : options.ecommerceOutputs) !== undefined;
       const sectionMeta = await page.evaluate(custom => {
         const sections = Array.from(document.querySelectorAll('[data-slice]'))
           .filter(el => !custom || (el.offsetWidth && el.offsetHeight));
@@ -783,7 +808,7 @@ export const STEP_HANDLERS = {
       for (const sec of sectionMeta) {
         // Determine the boundaries from all modules, including unselected
         // ones. Filtering the DOM first would leak adjacent content.
-        const isSpec = flyer && sec.specSheet !== null;
+        const isSpec = sec.specSheet !== null;
         const item = isSpec ? 'spec' : 'slices';
         if (!outputs.has(item) || (custom && isSpec && sec.specSheet === 'empty')) continue;
         const safeName = sec.name.replace(/[^a-zA-Z0-9_-]+/g, '-');
@@ -819,17 +844,18 @@ export const STEP_HANDLERS = {
             height: h,
           };
 
-          const kind = flyer ? (isSpec ? '参数小图' : '其他分段图') : '电商切片';
+          const kind = flyer ? (isSpec ? '参数小图' : '其他分段图') : (custom && isSpec ? '参数小图' : '电商切片');
           await captureImage(page, state, clip, baseName, ext, kind + ' (' + ext.toUpperCase() + ')', true);
           exported.add(item);
           sliceSeq++;
         }
       }
-      if (flyer) {
+      if (flyer || custom) {
         const missing = state.outputWarnings;
         if (outputs.has('spec') && !exported.has('spec')) missing.push('没有可见的规格参数，未生成参数小图。');
         if (outputs.has('slices') && !exported.has('slices')) missing.push('没有可见的其他模块，未生成其他分段图。');
         if (!state.sliceReport.length && !outputs.has('md') && !outputs.has('html')) {
+          if (!flyer) throw invalidEcommerceOutputs(missing.join('') + '请补充内容或调整导出选择。');
           throw Object.assign(new Error(missing.join('') + '请补充内容或调整导出选择。'),
             { status: 400, code: 'INVALID_FLYER_OUTPUTS' });
         }

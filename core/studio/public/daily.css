@@ -141,6 +141,36 @@
 #dailyRoot .dy-proof h2 { font-size: 18px; line-height: 1.55; }
 .dy-box { line-height: 1.9; }
 
+/* Local excerpts, photo selection, and the review-only AI suggestion step. */
+.dy-material { border: 1px solid #d8e2ff; border-radius: 10px; background: #f5f8ff; padding: 10px 12px; }
+.dy-material-ack { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+#dailyActions .dy-material-ack small { margin: 0; color: var(--accent); }
+.dy-material-ack .dy-check { font-weight: 600; }
+#dailyGallery:empty, #dailySheets:empty, #dailyReadWarnings:empty, #dailySelections:empty { display: none; }
+.dy-drop {
+  display: grid; justify-items: center; text-align: center; position: relative;
+  padding: 20px 8px; gap: 6px; border: 1px dashed #8ca7ed; background: #f5f8ff; border-radius: 10px;
+}
+.dy-drop:focus-within, .dy-drop:hover { outline: 2px solid var(--accent); }
+.dy-drop b { color: var(--accent); font-size: 15px; }
+.dy-drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#dailyFilterText { flex: 1; min-width: 152px; }
+.dy-excerpts { max-height: 34vh; overflow: auto; padding: 2px 6px 2px 2px; }
+.dy-clip + .dy-clip { margin-top: 12px; }
+.dy-clip > label { margin-bottom: 6px; }
+.dy-gallery { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.dy-gallery figure { min-width: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.dy-gallery img { display: block; width: 100%; height: 100px; object-fit: contain; background: white; border: 1px solid var(--border); border-radius: 8px; }
+.dy-gallery figcaption { font-size: 12px; padding: 0 2px; color: var(--text-primary); }
+.dy-pick { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.dy-pick label { cursor: pointer; }
+.dy-pick .dy-check { margin-top: 6px; }
+.dy-sheet { display: block; width: 100%; height: 235px; object-fit: contain; }
+.dy-choice { display: grid; gap: 6px; cursor: pointer; }
+.dy-answer { white-space: pre-wrap; max-height: 36vh; overflow: auto; }
+.dy-choice:has(input:checked) { border-color: var(--accent) !important; }
+#dailyDialog .dy-check { overflow-wrap: anywhere; }
+
 @container (max-width: 850px) {
   .dy-platforms button { padding: 12px; }
   .dy-platforms button > span:not(.dy-dot) { display: none; }

@@ -5,6 +5,7 @@ import { resolveAssetFile, toRelativeMediaUrl } from './paths.mjs';
 import { portableImageFile, portableImageResolver } from './portable-html.mjs';
 import { loadWorkflowTemplate } from '../../core/registry.mjs';
 import { fitProductImages } from './image-fit.mjs';
+import { prepareFlyerPhotos } from './flyer-photos.mjs';
 import { normalizeFlyerExtras } from './flyer-extras.mjs';
 import { prepareComposition } from '../ecommerce-detail/composition.mjs';
 import { renderShopCard, shopCss } from '../ecommerce-detail/card-render.mjs';
@@ -691,12 +692,36 @@ function resolvePage(options) {
   return { ...options, spec, template, sections, composition, main };
 }
 
-// Analyze exactly the visible product photos. Interface diagrams have pin
-// coordinates in the original image and must never pass through this path.
+// Both MCP review and rendering use exactly the visible product photos.
+// Interface diagrams have coordinates and must never pass through this path.
+function productPhotos({skuDir,sections,imageFit}) {
+  const tables = new Map(), files = new Set();
+  if (imageFit?.mode === 'auto') {
+    for (const sec of sections) {
+      if (sec.image_fit === 'template') continue;
+      if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
+      if (sec.type === 'highlights' || (sec.type === 'shop_card' && !sec.card.kitLayout && ['grid','poster'].includes(sec.card.type))) {
+        for (const item of sec.items || []) if (item.image) files.add(item.image);
+      }
+      if (sec.type === 'image_table') {
+        const table = resolveTableRows(sec, skuDir);
+        tables.set(sec, table);
+        const col = sec.image_col || '产品图';
+        for (const row of table.rows) if (row[col]) files.add(row[col]);
+      }
+    }
+  }
+  return {tables,files};
+}
+
+export function flyerPhotoFiles(options) {
+  return productPhotos(resolvePage({...options,workflowId:'pdp-generator'})).files;
+}
+
 export async function renderWorkflowPage(options) {
   const page = resolvePage(options);
   const { skuDir, sections, imageFit } = page;
-  const tables = new Map(), files = new Set();
+  const { tables,files } = productPhotos(page);
   const kitPhotos = new Map();
   const toMeasure = new Set();
   const kitFiles = new Set();
@@ -713,29 +738,21 @@ export async function renderWorkflowPage(options) {
     const info=size<=10*1024*1024 ? await kitPhotoInfo(fs.readFileSync(fullPath),{measure:toMeasure.has(image)}) : {isolated:false};
     kitPhotos.set(image,{...info,enabled:imageFit?.mode==='auto'});
   }
-  if (imageFit?.mode === 'auto') {
-    for (const sec of sections) {
-      if (sec.image_fit === 'template') continue;
-      if (['hero', 'gallery_story'].includes(sec.type) && sec.image) files.add(sec.image);
-      if (sec.type === 'highlights' || (sec.type === 'shop_card' && !sec.card.kitLayout && ['grid','poster'].includes(sec.card.type))) {
-        for (const item of sec.items || []) if (item.image) files.add(item.image);
-      }
-      if (sec.type === 'image_table') {
-        const table = resolveTableRows(sec, skuDir);
-        tables.set(sec, table);
-        const col = sec.image_col || '产品图';
-        for (const row of table.rows) if (row[col]) files.add(row[col]);
-      }
-    }
-  }
   if (page.portable) for (const file of files) portableImageFile(skuDir, file);
-  const fits = await fitProductImages(skuDir, files, imageFit);
-  const html = renderDocument({ ...page, fits, tables, kitPhotos });
+  const processing = (!page.workflowId || page.workflowId === 'pdp-generator') && page.flyerPhotoProcessing && page.flyerPhotoProcessing !== 'off';
+  const flyerPhotos = processing ? await prepareFlyerPhotos(skuDir,files,page.flyerPhotoProcessing,page.flyerPhotoReview,imageFit) : new Map();
+  const fits = processing ? new Map() : await fitProductImages(skuDir, files, imageFit);
+  const html = renderDocument({ ...page, fits, tables, kitPhotos, flyerPhotos });
   const isolated = [...kitPhotos.values()].filter(p=>p.isolated).length;
-  return { html, adjusted: fits.size + isolated, total: files.size + kitPhotos.size };
+  const handled = [...flyerPhotos.values()];
+  return { html, adjusted: fits.size + isolated + handled.filter(p=>p.fit).length, total: files.size + kitPhotos.size,
+    repaired:handled.filter(p=>p.repaired).length };
 }
 
 const fitCss = `
+  @supports (object-view-box:inset(1%)) {
+    .pdp-canvas img[data-flyer-mask] { mask:var(--flyer-mask) center/contain no-repeat; }
+  }
   .pdp-canvas img[data-product-fit] { object-fit:contain; object-position:center; padding:0; }
   .pdp-canvas .hero-stage img[data-product-fit] {
     height:auto; aspect-ratio:var(--photo-ratio, auto); min-height:calc(var(--page-width) * .36);
@@ -813,6 +830,7 @@ function renderDocument({
   logo,
   imageFit,
   fits,
+  flyerPhotos,
   kitPhotos,
   tables,
   themeOverride,
@@ -854,17 +872,20 @@ function renderDocument({
     throw new Error('导出网页需要已核对的本机公司 Logo。');
   }
   const resolveUrl = portable ? portableImageResolver(skuDir) : imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
-  const imageSources = portable ? 'data:' : "'self' file:" + (logo || kitPhotos?.size ? ' data:' : '');
+  const imageSources = portable ? 'data:' : "'self' file:" + (logo || kitPhotos?.size || flyerPhotos?.size ? ' data:' : '');
   const imgUrl = (filename) => esc(resolveUrl(filename));
 
   const photoFor = sec => filename => {
-    const src = `src="${imgUrl(filename)}"`;
+    const photo = sec.image_fit !== 'template' && flyerPhotos?.get(filename);
+    const src = `src="${portable ? esc(resolveUrl(filename,photo)) : imgUrl(filename)}"` + (photo?.repaired ? ' data-flyer-repair' : '');
     if (!imageFit || imageFit.mode === 'template' || sec.image_fit === 'template') return src;
-    const fit = fits?.get(filename);
+    const fit = photo?.fit || fits?.get(filename);
     if (!fit) return src + ' data-product-fit="contain"';
     const style = `object-view-box:inset(${fit.inset});--photo-ratio:${fit.ratio};` +
-      (fit.transparent ? '' : 'background-color:white;');
-    return src + ` data-product-fit="auto" style="${esc(style)}"`;
+      (fit.transparent ? '' : 'background-color:white;') +
+      (fit.scale ? 'scale:' + fit.scale + ';' : '') +
+      (fit.mask ? '--flyer-mask:url(' + fit.mask + ');' : '');
+    return src + (fit.mask ? ' data-flyer-mask' : '') + ` data-product-fit="auto" style="${esc(style)}"`;
   };
   const logoIndex = logo ? sections.findIndex(sec =>
     !(sec.type === 'shop_card' && sec.card?.scene === 'white')) : -1;

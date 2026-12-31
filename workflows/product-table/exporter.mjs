@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { imageSize } from 'image-size';
+import { pictureBytes } from './table-pictures.mjs';
 import { getTodayString, requireOutputRoot } from '../../core/config.mjs';
 import { outputParts, reserveOutputDir } from '../../core/output.mjs';
 import { requireLocalBrowser } from '../../core/browser.mjs';
@@ -25,15 +26,15 @@ function makeGrid({ columns, rows, compare, titleColumn, includeImages = true })
     const cell = { text, meta: row.meta?.[id] };
     const source = includeImages && row.images?.[id];
     if (source) {
-      const bytes = source.bytes;
-      check(bytes instanceof Uint8Array && bytes.byteLength <= 4 * 1024 * 1024, '仅支持嵌入单张不超过 4 MiB 的本地 PNG 或 JPEG 图片。');
+      const bytes = pictureBytes(source);
+      check(bytes instanceof Uint8Array && bytes.byteLength <= 10 * 1024 * 1024, '仅支持嵌入单张不超过 10 MiB 的本地 PNG 或 JPEG 图片。');
       let size;
       try { size = imageSize(bytes); } catch {}
       check(size && ['png', 'jpg'].includes(size.type) && size.width > 0 && size.height > 0 &&
         size.width * size.height <= 24_000_000, '仅支持有效的 PNG 或 JPEG 图片，请压缩过大的图片。');
       pixels += size.width * size.height;
       imageBytes += bytes.byteLength;
-      check(++pictures <= 200 && imageBytes <= 24 * 1024 * 1024, '单次最多导出 200 张图片，合计不得超过 24 MiB。');
+      check(++pictures <= 200 && imageBytes <= 64 * 1024 * 1024, '每次导出原图最多 200 张、合计 64 MiB。请分批选择，或取消勾选图片列。');
       cell.image = { bytes, extension: size.type === 'jpg' ? 'jpeg' : 'png', width: size.width, height: size.height };
     }
     return cell;
@@ -246,14 +247,17 @@ export async function exportTable({ rootDir = process.cwd(), outRoot, title = '�
   const relative = subDirPattern.replace(/\{(date|title)\}/g, (_, key) => key === 'date' ? getTodayString() : title);
   outputParts(relative);
   const options = { title, columns, rows, compare, titleColumn, summary, formats, manifest, includeImages };
-  const data = makeGrid(options);
+  const csvOnly = formats.length === 1 && formats[0] === 'csv';
+  const data = makeGrid(csvOnly ? {...options,includeImages:false} : options);
   const outputs = new Map(), warnings = [];
   if (formats.includes('png') || formats.includes('pdf')) await render(data, options, outputs);
   if (formats.includes('xlsx')) outputs.set('xlsx', await workbook(data, options));
   else if (summary) warnings.push('分类汇总仅适用于 Excel 工作簿。');
   if (formats.includes('csv')) {
     outputs.set('csv', '\uFEFF' + delimited(data.grid, ',') + '\r\n');
-    if (data.pictures) warnings.push('CSV 仅包含文字，图片请查看 Excel、PDF 或长图。');
+    if (data.pictures || (csvOnly && includeImages && rows.some(r=>columns.some(c=>r.images?.[c.id])))) {
+      warnings.push('CSV 仅包含文字，图片请查看 Excel、PDF 或长图。');
+    }
   }
   // Rendering may take time. The caller can recheck source permissions and
   // revisions here, before even the first delivery directory is created.
