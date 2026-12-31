@@ -1,8 +1,8 @@
 id: ecom-stage-orange
 name: 炽橙舞台 · 六图套版
 layout: stage-orange
-tagline: 品牌首图、卖点特写、场景、技术、白底和细节组合
-description: 在主图组合与详情搭配中套用六图，配套五屏详情和末尾参数。可逐屏换图、换背景和编辑文字。
+tagline: 炽橙展台 · 单品六图或系列选型
+description: 单品套版含首图、特写、场景、技术、白底和细节组合，支持逐屏编辑。同系列按实际款数展示各款原图和参数对比。
 defaults:
   theme: dark-gold
   width: 750

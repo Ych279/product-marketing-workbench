@@ -1,8 +1,8 @@
 id: ecom-conversion
 layout: ecom-conversion
 name: "抖音/爆款快节奏转化版"
-tagline: "超大首屏卖点 + 2×2 转化大卡 · 适配手机快速滑屏下单"
-description: "专为抖音商城/淘宝爆款打造：放大标题与 2×2 卖点数字卡，收紧屏间距离，前 3 屏直接建立下单理由。"
+tagline: "醒目红白 · 大标题和短卖点"
+description: "适合在手机上快速浏览。单品以红白对比区分标题、卖点和实物，同系列突出分款型号并用参数对比辅助选型。"
 defaults:
   theme: dark-gold
   width: 750

@@ -256,6 +256,7 @@ const TOOLS = [
           enum: workflowIds,
           description: '工作流 ID，默认 ' + defaultWorkflow,
         },
+        ...(canShop && { productMode:{type:'string',enum:['single','series','kit'],description:'电商模板可按单品、同系列、多产品搭配筛选。'} }),
         includeLogos: { type: 'boolean', description: '用户需要选择公司 Logo 时才开启，仅列出本机编号和名称。' },
       },
       additionalProperties: false,
@@ -344,7 +345,7 @@ const TOOLS = [
         },
         template: {
           type: 'string',
-          description: '电商主图和详情模板 ID（ecom-flagship / ecom-conversion / ecom-clean-light / ecom-warm-story / ecom-stage-orange）',
+          description: '优先沿用已同步的电商模板。需换版时通过 workbench_list_templates 按 productMode 查模板 ID，套装可选 ecom-kit-studio、ecom-kit-light、ecom-kit-focus。',
         },
         ...designFields,
         theme: { type: 'string', enum: ['dark-gold', 'studio-silver', 'warm-tube'], description: '可选覆盖配色主题' },
@@ -432,17 +433,21 @@ async function handleToolCall(name, args = {}) {
 
     case 'workbench_list_templates': {
       if (scope && args.workflowId !== undefined && !workflowIds.includes(args.workflowId)) denyScope();
-      const wfId = args.workflowId || defaultWorkflow;
+      const wfId = args.workflowId || (canShop && args.productMode ? 'ecommerce-detail' : defaultWorkflow);
+      if (args.productMode !== undefined && (wfId!=='ecommerce-detail' || !['single','series','kit'].includes(args.productMode))) {
+        throw new Error('仅电商工作流支持按 single、series 或 kit 查询模板。');
+      }
       if (!Object.hasOwn(renderTools, wfId)) throw new Error('请选择详情彩页或电商详情页工作流。');
       const { config } = loadWorkbenchConfig(rootDir);
       const wf = loadWorkflowDefinition(rootDir, wfId);
       const templates = listWorkflowTemplates(rootDir, wfId).map((t) => ({
+        ...(wfId==='ecommerce-detail' && {productModes: t.layout.startsWith('kit-') ? ['kit'] : ['single','series']}),
         id: t.id,
         name: t.name,
         isDefault: t.isDefault,
         tagline: t.tagline,
         defaults: t.defaults,
-      }));
+      })).filter(t=>!args.productMode || t.productModes.includes(args.productMode));
       return {
         workflowId: wfId,
         ...readOnlyTarget(wfId, config),

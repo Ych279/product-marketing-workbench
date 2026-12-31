@@ -7,6 +7,9 @@ const styles = {
   'ecom-clean-light':{ colors:['#eef2f7','#ffffff','#f5f7fa'], gutter:5 },
   'ecom-warm-story': { colors:['#251b15','#17120f','#312317'], gutter:6 },
   'ecom-stage-orange': { colors:['#30252a','#41271d','#122144'], gutter:5 },
+  'kit-studio': { colors:['#18181c','#292527','#1b1d22'], gutter:5.5 },
+  'kit-light': { colors:['#f4f6fb','#e5edf5','#f6f7fa'], gutter:5.5 },
+  'kit-focus': { colors:['#101d3a','#102854','#081a34'], gutter:5 },
 };
 const categories = {speaker:'音箱',mic:'话筒',amp:'功放',display:'显示屏',kit:'套装',other:'设备'};
 // Only repeat known device names actually present in this member's record.
@@ -116,7 +119,9 @@ export function prepareKit(ctx,target,safe,requested) {
       invalid('请核对套装素材、技术参数编号与对应的设备。');
     }
   }
-  const style = Object.hasOwn(styles,ctx.templateId) ? styles[ctx.templateId] : styles['ecom-flagship'];
+  const layout = ctx.layout || ctx.templateId?.replace(/^ecom-kit-/, 'kit-');
+  const style = Object.hasOwn(styles,layout) ? styles[layout] :
+    Object.hasOwn(styles,ctx.templateId) ? styles[ctx.templateId] : styles['ecom-flagship'];
   const suggestion = suggestKitLayout(ctx);
   const autoLayout = !requested || requested==='auto';
   const kitLayout = autoLayout ? suggestion.layout : requested;

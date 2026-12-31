@@ -33,6 +33,9 @@ description: 工作台「产品详情彩页生成 (pdp-generator)」项目级 Sk
 
 ## 单个产品、同系列产品与组合搭配
 
+- `workbench_list_templates` 可用 `workflowId:"ecommerce-detail"` 和 `productMode:"single"`、`"series"` 或 `"kit"` 查看相应模板。单品和同系列共用五套模板。多产品搭配可选曜石展台、云白陈列或深蓝特写。模板与京东、拼多多等平台预设独立。查询只读，注意核对 `selection` 与实际产品类型。用户已同步的模板、平台和 Logo 不得擅自修改。
+- 配套图片沿用原图，白底不叠加文字、场景、标志或阴影。查看出图回执的 `outputWarnings`，标明需复核的原图背景、尺寸或平台数量。工作台的本地质检不能保证通过类目审核。
+
 - 先核对 `workbench_status`、输出目录和当前电商选择。单品用 `workbench_inspect_ecommerce` 只读该型号。沿用已保存方案时可直接质检出图。
 - 用户要同系列可选型号共用主图和详情页时，确认公开系列名称和 2–8 个型号，不能根据相似命名自动补款。用 `workbench_catalog_ecommerce` 传 `productMode:"series"` 和授权的 `sources`，仅首次传模式。核对每款的原图和参数归属，缺图或品牌、品类、系列冲突时停止核对。仅获得本次看图授权后才可查看缩略图。
 - `workbench_compose_ecommerce` 传 `catalogId`、`outputId`、`seriesName`、按指定顺序的 `members:[{productId:"P1"},{productId:"P2"}]`。不传数量、搭配要求或品类覆盖。`workbench_design_ecommerce` 用返回的 `sourceId` 预检，按需传范围、主图张数、参数编号和空场景，省略 `kitLayout`、`main`、`detail`。主图满 5 张时第 5 张为首款白底图。各款参数不互借，不宣称成套交付。

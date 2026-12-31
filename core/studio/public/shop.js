@@ -3,6 +3,7 @@ import { measureKitPhoto } from './kit-silhouette.mjs';
 import { overviewPhoto } from './kit-display.mjs';
 import { kitNames } from './kit-labels.mjs';
 import { posterForProduct, sceneLimit, scenes } from './poster.mjs';
+import { assignViews, finished, singleViews } from './single-views.mjs';
 import { variantCss, variantMarkup, variantsFor } from './variants.mjs';
 
 const text = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -71,7 +72,11 @@ function open({ root, data, plan: saved, save, close, upload, template, singlePr
   const moduleAt = card => moduleList.find(s => (card.sectionId ? card.sectionId === s.id : s.index === card.index) &&
     (!card.sectionType || card.sectionType === s.type));
   const sectionName = s => s?.title || sections[s?.type] || '原模块不存在';
-  const firstImage = imageFor(mainHero?.image) || images[0];
+  const newSuite = !saved && (singleProduct || style==='stage-orange');
+  const views = newSuite ? singleViews({spec:base,model:base.meta?.model},
+    images.map(({name,relPath})=>({name,file:relPath}))) : null;
+  const firstImage = imageFor(mainHero?.image) ||
+    (newSuite ? imageFor(views?.selected[0].asset.file) || images.find(finished) : images[0]);
   const startDetails = moduleList.filter(s => s.type !== 'hero' || s.image || s.title || s.description)
     .slice(0, limits.detail).map(s => ({ type: 'section', index: s.index }));
   if (saved && (saved.version !== 1 || !Array.isArray(saved.main) || !Array.isArray(saved.detail))) {
@@ -89,8 +94,10 @@ function open({ root, data, plan: saved, save, close, upload, template, singlePr
   plan.tableError = data.shopTableError || '';
   // Editor-only data. Changing a gallery never writes back the variant table.
   plan.variants = variants;
-  if (!saved && (singleProduct || style==='stage-orange') && firstImage) {
-    Object.assign(plan, posterForProduct(base,firstImage.relPath));
+  if (newSuite && firstImage && !finished(firstImage)) {
+    const suite = posterForProduct(base,firstImage.relPath);
+    if (views && views.selected[0].asset.file===firstImage.relPath) assignViews(suite,views);
+    Object.assign(plan,suite);
   }
   const positions = { main: 0, detail: 0 };
   let view = plan.target === 'detail' ? 'detail' : 'main';
@@ -176,7 +183,8 @@ function open({ root, data, plan: saved, save, close, upload, template, singlePr
     note.classList.add('is-warning');
   }, {capture:true,signal});
   root.addEventListener('load', ({target:img})=>{
-    if (!img.matches?.('.sc-picture .kit-original,.sc-overview .kit-original,.sc-compare img')) return;
+    if (!img.matches?.('.sc-picture .kit-original,.sc-overview .kit-original,.sc-compare img') &&
+        !(imageFit==='auto' && img.matches?.(':is(.sc-picture,.sc-overview) .shop-card--poster:not(.poster-white) :is(.poster-product,.poster-extra)'))) return;
     const url=img.getAttribute('src');
     if (!url || photos.has(url)) return;
     const file=images.find(i=>i.url===url);
@@ -192,10 +200,10 @@ function open({ root, data, plan: saved, save, close, upload, template, singlePr
       painting = false;
       if (signal.aborted) return;
       if (view==='all') return overview();
-      if (!current()?.kitLayout) return;
+      if (!current()?.kitLayout && current()?.type!=='poster') return;
       const picture=$('.sc-picture');
       if (picture) picture.innerHTML=cardHTML(current(),main());
-      refreshComparison();
+      if (current().kitLayout) refreshComparison();
       updateThumbnail();
     });
   }, {capture:true,signal});

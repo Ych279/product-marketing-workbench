@@ -363,7 +363,8 @@ export function resolveRenderOptions(rootDir, workflow, spec, options = {}) {
     options.template || preset.template || spec.template || workflow.defaultTemplate);
   if (!template) throw new Error('工作流缺少可用模板');
   const defaults = template.defaults || {};
-  const theme = options.theme || preset.theme || (!options.template && spec.theme) || defaults.theme || 'dark-gold';
+  const overrideTheme = workflow.id==='ecommerce-detail' && options.template && options.template!==preset.template && defaults.theme;
+  const theme = options.theme || overrideTheme || preset.theme || (!options.template && spec.theme) || defaults.theme || 'dark-gold';
   if (!/^[\w-]+$/.test(theme)) throw new Error('主题名无效');
   const readNumber = (key, fallback, min, max) => {
     const value = Number(options[key] ?? preset[key] ?? defaults[key] ?? fallback);
@@ -511,6 +512,11 @@ async function loadOutputPage(page, htmlPath, html) {
       }
     }));
     document.querySelectorAll('.shop-card').forEach((el, n) => {
+      if (el.matches('.poster-white,.kit-white') && (el.innerText.trim() ||
+          el.querySelector('.pdp-logo-row,.shop-background,.poster-art,.vp-environment,.ks-floor') ||
+          getComputedStyle(el).backgroundColor!=='rgb(255, 255, 255)' || getComputedStyle(el).backgroundImage!=='none')) {
+        throw new Error('第 '+(n+1)+' 张白底图含有额外文字、标志或背景，请检查模板样式。');
+      }
       if (el.classList.contains('vp')) {
         const box=el.getBoundingClientRect();
         const rect=node=>node.getBoundingClientRect();
@@ -526,8 +532,6 @@ async function loadOutputPage(page, htmlPath, html) {
               r.bottom>box.bottom+1 || r.top<box.top-1 || images.some(b=>overlap(r,b)) ||
               blocks.slice(idx+1).some(b=>overlap(r,rect(b)))) fail('文字或图像重叠，请精简本屏标题、参数或更换版式。');
         }
-        if (el.classList.contains('kit-white') && (el.innerText.trim() || el.querySelector('.vp-environment,.shop-background,.pdp-logo-row') ||
-            getComputedStyle(el).backgroundColor!=='rgb(255, 255, 255)')) fail('白底图不能叠加背景或文字。');
       }
       const copy = el.querySelector('.shop-copy');
       const grid = el.querySelector('.shop-grid');
@@ -552,6 +556,52 @@ async function loadOutputPage(page, htmlPath, html) {
   });
 }
 
+function marketplaceName(preset) {
+  if (preset==='jd-mobile' || preset==='jd-pc-png') return '京东';
+  if (preset==='pdd-mobile') return '拼多多';
+  return '';
+}
+
+// A bare white canvas does not guarantee an original photograph has a white
+// background. Check only the outer pixels of the already-decoded local image.
+async function checkWhiteSource(page, state) {
+  if (!marketplaceName(state.presetName)) return;
+  const flagged = await page.locator('.pdp-canvas > .shop-card').evaluateAll(cards=>{
+    const surface=document.createElement('canvas');
+    surface.width=32;
+    surface.height=34;
+    const ctx=surface.getContext('2d',{willReadFrequently:true});
+    function uncertain(img) {
+      try {
+        ctx.fillStyle='#fff';
+        ctx.fillRect(0,0,32,34);
+        // Sample the actual edge strips. Rescaling the whole photograph
+        // would pull dark rack panels through a narrow transparent margin.
+        const w=img.naturalWidth,h=img.naturalHeight;
+        ctx.imageSmoothingEnabled=false;
+        ctx.drawImage(img,0,0,w,1,0,0,32,1);
+        ctx.drawImage(img,0,h-1,w,1,0,1,32,1);
+        ctx.drawImage(img,0,0,1,h,0,2,1,32);
+        ctx.drawImage(img,w-1,0,1,h,1,2,1,32);
+        const pixels=ctx.getImageData(0,0,32,34).data;
+        let tinted=0;
+        for (let y=0; y<34; y++) for (let x=0; x<(y<2 ? 32 : 2); x++) {
+          const i=(y*32+x)*4;
+          if (Math.min(pixels[i],pixels[i+1],pixels[i+2])<238) tinted++;
+        }
+        return tinted>64;
+      } catch { return true; }
+    }
+    return cards.flatMap((card,i)=>card.matches('.poster-white,.kit-white') &&
+      [...card.querySelectorAll('img')].some(uncertain) ? [i+1] : []);
+  });
+  if (flagged.length) {
+    const note='第 '+flagged.join('、')+' 张白底主图的原图边缘可能带有背景，请核对成图，必要时换用白底或透明底原图。';
+    state.outputWarnings.push(note);
+    state.qa.warnings.push(note);
+  }
+}
+
 async function exportMainImages(browser, state, html) {
   // A main image size is expressed in physical pixels. Detail-page width,
   // deviceScaleFactor and platform slice limits do not apply to this gallery.
@@ -559,6 +609,7 @@ async function exportMainImages(browser, state, html) {
   const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
   try {
     await loadOutputPage(page, state.mainHtmlPath, html);
+    await checkWhiteSource(page,state);
     // Capture in document coordinates without scrolling. Otherwise Chromium's
     // compositor may include a stale frame at the bottom of later images.
     const boxes = await page.locator('.pdp-canvas > .shop-card').evaluateAll(cards =>
@@ -632,6 +683,21 @@ export const STEP_HANDLERS = {
     const render = resolveRenderOptions(rootDir, workflow, spec, options);
     const { template, theme, width, presetName } = render;
     Object.assign(state, render, { spec, rules, outDir: null });
+    const platform = marketplaceName(presetName);
+    if (workflow.id==='ecommerce-detail' && spec.ecommerce?.enabled && platform) {
+      const {main, size} = spec.ecommerce;
+      const advise = message => {
+        state.qa.warnings.push(message);
+        state.outputWarnings.push(message);
+        if (!options.quiet) console.log('  ⚠️ '+message);
+      };
+      if (main.length && size<800) advise(platform+'主图边长仅 '+size+' px，建议使用至少 800 px 的清晰原图并调大主图尺寸。');
+      if (main.length>10 && platform==='拼多多') advise('拼多多轮播图超过 10 张，请在商家后台核对可上传数量并精选主图。');
+      if (main.length && !main.some(c=>c.scene==='white' || c.type==='raw')) {
+        advise(platform+'轮播未单列白底图，请核对类目要求，按需补充纯白底原图。');
+      }
+      if (spec.ecommerce.detail.length && width*render.scale<750) advise(platform+'详情图宽度小于 750 px，请检查手机端小字和参数表的清晰度。');
+    }
     if (state.outputRoot) {
       ctx.outputs = selectOutputs(ctx);
       const pattern = workflow.output?.subDirPattern || '详情彩页/{sku}/{date}_{template}';
@@ -851,7 +917,7 @@ export const STEP_HANDLERS = {
         }
       }
       if (flyer || custom) {
-        const missing = state.outputWarnings;
+        const missing = [];
         if (outputs.has('spec') && !exported.has('spec')) missing.push('没有可见的规格参数，未生成参数小图。');
         if (outputs.has('slices') && !exported.has('slices')) missing.push('没有可见的其他模块，未生成其他分段图。');
         if (!state.sliceReport.length && !outputs.has('md') && !outputs.has('html')) {
@@ -859,6 +925,7 @@ export const STEP_HANDLERS = {
           throw Object.assign(new Error(missing.join('') + '请补充内容或调整导出选择。'),
             { status: 400, code: 'INVALID_FLYER_OUTPUTS' });
         }
+        state.outputWarnings.push(...missing);
         state.qa.warnings.push(...missing);
         if (!options.quiet) missing.forEach(message => console.log('  ⚠️ ' + message));
       }

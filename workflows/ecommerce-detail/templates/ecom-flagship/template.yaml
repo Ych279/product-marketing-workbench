@@ -1,8 +1,8 @@
 id: ecom-flagship
 layout: ecom-flagship
 name: "天猫/京东旗舰黑金版"
-tagline: "高客单旗舰店视觉 · 强首屏压迫感与硬核参数背书"
-description: "适合客单价较高的合并功放、解码器旗舰店，暗调黑金层次感与清晰对比表助力高转化。"
+tagline: "黑金聚光 · 居中大图与分款选型"
+description: "适合音箱、功放等重视外观质感的商品。单品用居中标题和聚光展台突出主体，同系列以分款实图和参数表对比各款差异。"
 defaults:
   theme: dark-gold
   width: 750

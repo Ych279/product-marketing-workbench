@@ -12,7 +12,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("产品营销工作台")]
 [assembly: System.Reflection.AssemblyProduct("产品营销工作台")]
-[assembly: System.Reflection.AssemblyVersion("3.11.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.12.0.0")]
 
 internal static class Desktop {
     public static readonly string Install = AppDomain.CurrentDomain.BaseDirectory;

@@ -11,7 +11,7 @@ function kitInstruction(outputId, scenes) {
     '读取本次 brief.photoProcessing。未设置时沿用原流程，不自动看图。保存偏好不代表授权。选择 faithful（AI 保真处理）或 repair（AI 修复副本）时，先取得我对本次看图的授权，再用 workbench_view_ecommerce_assets 传 sourceId、assetIds、compare:true，每批最多 6 张，对比原图和保真候选缩略图。逐图检查白边、反光、多件和视角，再决定选图、处理和排版。未授权或看不了图时停下说明。',
     '这两种模式均在看图后用 workbench_design_ecommerce 的 photoReviews 数组逐图传 asset、photoMode（single 或 group）、photoTreatment（auto 或 original），选为该款首图可加 cover:true。repair 还须在看图后取得我对本次指定产品图的明确修复授权，调用 workbench_prepare_ecommerce_repairs 准备专用目录，用你的修图工具制作修复候选。等我在本机对比确认后再传 repairId 采用。禁止改写原件。',
     '用返回的 sourceId 和原 outputId 调用 workbench_design_ecommerce 预检，沿用出图范围与主图数量。按型号核对各自素材和参数，套装图文不写型号，图下不加文字、数量或清单。按设备名称列出参数，保留测试条件、功率类型和负载，不编造兼容性或随箱清单。',
-    '预检时结合用途、设备类型、主体宽高比 aspect 和各款数量自主选版并说明理由。参考 suggestedKitLayout，整套同框可传 kitLayout="scene"（A 场景组合），突出主要设备可传 kitLayout="focus"（B 主体特写）。省略 kitLayout 或传 "auto" 可由工作台自动选择。',
+    '沿用已同步的套装模板与平台。预检时结合用途、设备类型、主体宽高比 aspect 和各款数量自主选版并说明理由。参考 suggestedKitLayout，整套同框可传 kitLayout="scene"（A 场景组合），突出主要设备可传 kitLayout="focus"（B 主体特写）。省略 kitLayout 或传 "auto" 可由工作台自动选择。',
     '默认省略 main 和 detail，按所选版式自动排列产品原图，不重绘产品。自动编排至少 5 张主图时，第 5 张为纯白底。白底图不加背景、文字或 Logo。',
     '核对首选原图 photoInfo 的背景分离结果 isolated 与主体像素。仅套装自动排版可逐项选择 photoTreatment，"auto" 在本机智能处理，"original" 完整保留原图。未启用看图模式时可省略并跟随全局图片适配。不得上传产品原件、重绘产品或擅自交给远程工具处理。',
     '首屏每款优先用单件正面图，同型号正背面对照放在详情。标题不重复用途，长参数留在末尾技术表。自定义套装自动排版时，按资料填写各项 role，如主席单元、代表单元。已核对多件或多视角合图才传 photoMode="group"，确认单件单视角可传 "single"，不确定就省略。保留真实搭配数量 quantity。',

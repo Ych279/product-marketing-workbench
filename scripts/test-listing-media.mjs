@@ -105,6 +105,17 @@ try {
   assert.ok(desktop.includes('data-kit-layout="white" data-slice="shop-main-05"'));
   assert.ok(!desktop.includes('SP-18 ×'));
   assert.equal(fs.readFileSync(path.join(kitDir,'spec.yaml'),'utf8'),kit);
+  // A kit selection is not reused on the next JD single, and the single
+  // render does not overwrite the kit choice for subsequent requests.
+  saveWorkbenchConfig(rootDir,{mcpDesigns:{'ecommerce-detail':{template:'ecom-kit-focus'}}});
+  const asSingle={...jd,mode:'mcp'};
+  const switched=await renderListingMedia({...asSingle,outputId:args.outputId,
+    fingerprint:inspectListingSource(asSingle).fingerprint});
+  assert.equal(switched.template,'ecom-clean-light');
+  assert.ok(switched.warnings.some(text=>text.includes('套装模板')));
+  const picked=await renderListingMedia({...kitArgs,fingerprint:inspectListingSource(pdd).fingerprint});
+  assert.equal(picked.template,'ecom-kit-focus');
+  assert.match(fs.readFileSync(path.join(picked.outDir,'main-preview.html'),'utf8'),/data-shop-style="kit-focus"/);
   for (const result of [product,combo]) {
     assert.ok(result.main.every(f=>path.dirname(f)===path.join(result.outDir,'main')));
     assert.ok(result.detail.every(f=>path.dirname(f)===path.join(result.outDir,'slices')));

@@ -1,0 +1,14 @@
+id: ecom-kit-studio
+name: 曜石展台
+layout: kit-studio
+tagline: 深色展台 · 全套设备同台呈现
+description: 适合整套设备与机架系统。暖金轮廓光衬托原图，前后排分开陈列，详情分屏展示设备和参数。
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

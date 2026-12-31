@@ -43,7 +43,9 @@ try {
   assert.equal(teal.layout, 'stage-teal');
   assert.ok(teal.cssPath && fs.existsSync(teal.cssPath));
   const shopTemplates = listWorkflowTemplates(root, 'ecommerce-detail');
-  assert.equal(shopTemplates.length, 5);
+  assert.equal(shopTemplates.length, 8);
+  assert.deepEqual(shopTemplates.filter(t=>t.layout.startsWith('kit-') && fs.existsSync(t.cssPath)).map(t=>t.layout),
+    ['kit-studio','kit-light','kit-focus']);
   const orange = shopTemplates.find(t => t.id === 'ecom-stage-orange');
   assert.equal(orange.layout, 'stage-orange');
   assert.ok(fs.existsSync(orange.cssPath));
@@ -140,15 +142,21 @@ try {
   assert.equal(available[0].isDefault, true);
   assert.equal(fs.readFileSync(file(catalog), 'utf8'), JSON.stringify(v1));
   const shopIds = () => listWorkflowTemplates(prepare(legacy),'ecommerce-detail').map(t => t.id);
-  assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light','ecom-stage-orange']);
+  const kitIds = ['ecom-kit-studio','ecom-kit-light','ecom-kit-focus'];
+  assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light','ecom-stage-orange',...kitIds]);
   assert.equal(fs.readFileSync(file(shopCatalog),'utf8'),JSON.stringify(shopV1));
   for (const changed of [
     {...shopV1,templates:[...shopV1.templates,{id:'ecom-stage-orange',enabled:false}]},
     {...shopV1,version:2},
   ]) {
     fs.writeFileSync(file(shopCatalog),JSON.stringify(changed));
-    assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light']);
+    assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light',...kitIds]);
   }
+  fs.writeFileSync(file(shopCatalog),JSON.stringify({...shopV1,version:2,
+    templates:[{id:'ecom-kit-light',enabled:false},...shopV1.templates]}));
+  assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light','ecom-kit-studio','ecom-kit-focus']);
+  fs.writeFileSync(file(shopCatalog),JSON.stringify({...shopV1,version:3}));
+  assert.deepEqual(shopIds(), ['ecom-warm-story','ecom-clean-light']);
   for (const changed of [
     { ...v1, templates: [...v1.templates, { id: 'stage-teal', enabled: false }] },
     { ...v1, version: 2 },

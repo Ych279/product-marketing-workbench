@@ -1,8 +1,8 @@
 id: ecom-clean-light
 layout: ecom-clean-light
 name: "京东/严选极简浅色版"
-tagline: "清爽白灰工业风格 · 表格对比直观、售后背书清晰"
-description: "适合京东自营/数码严选风格店铺，干净浅色底衬托黑/银金属机身，参数表与对比表清晰一目了然。"
+tagline: "浅色图册 · 先看产品，再读规格"
+description: "适合黑色或金属机身。首图将重点信息置于商品下方，同系列分款展示原图，蓝白表格方便逐项核对参数。"
 defaults:
   theme: studio-silver
   width: 750

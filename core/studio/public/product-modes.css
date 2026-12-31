@@ -22,6 +22,12 @@
 #pmMessage { flex:1; text-align:right }
 #productModeDialog .link-btn { white-space:nowrap }
 .pm-body { padding:18px 22px; font-size:14px; overflow-y:auto; overflow-wrap:anywhere }
+#pmTemplates { grid-template-columns:repeat(3,minmax(0,1fr)); margin:8px 0 16px; padding:4px; gap:8px; max-height:242px; overflow:auto }
+#pmTemplates .tpl-thumb { height:76px }
+#pmTemplates .tpl-card { padding:6px }
+@media (max-width:460px) {
+  #pmTemplates { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
 #productModeDialog .input { font-size:14px; height:36px; min-width:0; }
 .pm-saved { border-radius:10px; padding:10px; background:#f1f5ff; margin-bottom:16px; }
 .pm-saved label,.pm-series-name,#pmScope label {display:flex; flex:1; gap:10px;align-items:center;white-space:nowrap; min-width:0; }

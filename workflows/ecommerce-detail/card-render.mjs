@@ -1,6 +1,6 @@
 // Shared by the editor and Chromium export. This file is also served as a
 // browser module, so image URLs and logo markup are supplied by the caller.
-import { posterCss, renderPoster } from './poster.mjs';
+import { posterCss, renderPoster, shopSkin } from './poster.mjs';
 import { kitCss, renderKit } from './kit-display.mjs';
 import { kitCopy, kitNames } from './kit-labels.mjs';
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -87,7 +87,7 @@ export const shopCss = `
     font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
   .series-panel--focus .series-head {order:1;background:#eff3f8;color:#112039}
   .series-panel--focus .series-head:has(.shop-background) {color:white}
-  .series-panel--compare {display:block;padding:6cqw;color:#142238;background:#f2f5f9}
+  .series-panel--compare {display:block;padding:5%;color:#142238;background:#f2f5f9}
   .series-panel--compare h2 {font-size:5.15cqw;line-height:1.25;font-weight:800;margin:0 0 3.5cqw;color:inherit}
   .series-panel--compare p {margin:2cqw 0 0;font-size:2.65cqw;color:#3d4c60}
   .series-panel--compare table {width:100%;border-collapse:collapse;table-layout:fixed;background:#fff;
@@ -96,6 +96,60 @@ export const shopCss = `
     font-size:inherit;vertical-align:middle;overflow-wrap:anywhere;border:0;border-bottom:1px solid #dfe6ee}
   .series-panel--compare thead {background:#14253a;color:#fff}
   .series-panel--compare tbody th {color:#16426f;font-weight:700}
+  /* Honor saved coordinates and colors. Only flowing grids may change alignment. */
+  .shop-card--grid[data-shop-style] .shop-grid {padding:4cqw 5cqw 6cqw;gap:2cqw}
+  .shop-card--grid[data-shop-style] .shop-subtitle {font-size:3.6cqw}
+  .shop-card--grid[data-shop-style="ecom-flagship"] .shop-copy {text-align:center}
+  .shop-card--grid[data-shop-style="ecom-flagship"] .shop-title:after {
+    content:"";display:block;width:12cqw;height:.33cqw;background:var(--beam);margin:2cqw auto}
+  .shop-card--grid[data-shop-style="ecom-clean-light"] .shop-title {
+    padding-left:1.8cqw;border-left:.65cqw solid var(--beam)}
+  .shop-card--grid[data-shop-style="stage-orange"] .shop-subtitle {
+    display:inline-block;background:#9a350c;color:white;padding:.6cqw 1.75cqw}
+  [data-shop-style="ecom-conversion"] .shop-title {font-weight:900;font-style:italic}
+  [data-shop-style="ecom-conversion"] .shop-subtitle {font-weight:650}
+
+  /* The shared series has one gallery, one panel per model and a final
+     comparison. Keep the same type treatment across all three. */
+  .series-panel[data-shop-style] {color:var(--stage)}
+  .series-panel[data-shop-style] .series-head {
+    background:linear-gradient(120deg,var(--stage),var(--floor));color:white}
+  .series-panel[data-shop-style] .series-head h2 {text-wrap:balance}
+  .series-panel[data-shop-style] .series-head p {font-size:3.5cqw;border-color:var(--glow)}
+  .series-panel[data-shop-style] .series-line:not(:has([style*="background-color:white"])) {
+    background:linear-gradient(165deg,white 38%,var(--paper))}
+  .series-panel--focus:has(.pdp-logo-row) .series-line {padding-top:12cqw}
+  .series-panel--focus:has(.pdp-logo-row) .series-head {padding-top:5.25cqw}
+  .series-panel[data-shop-style="ecom-flagship"] .series-head {
+    align-items:center;text-align:center;border-bottom:.42cqw solid var(--beam);background:var(--stage)}
+  .series-panel[data-shop-style="ecom-flagship"] .series-head p {color:var(--glow);padding:0;border:none}
+  .series-panel[data-shop-style="ecom-conversion"] .series-head {
+    background:linear-gradient(115deg,var(--spot),var(--beam))}
+  .series-panel[data-shop-style="ecom-conversion"] .series-head h2 {font-style:italic}
+  .series-panel[data-shop-style="ecom-conversion"] .series-head p {
+    padding:.4cqw 1.4cqw;background:white;color:var(--spot);border:none}
+  .series-panel[data-shop-style="ecom-conversion"] figcaption {color:var(--spot)}
+  .series-panel[data-shop-style="ecom-clean-light"] .series-head:not(:has(.shop-background)) {
+    background:var(--paper);color:var(--stage);border-top:.5cqw solid var(--spot);order:1}
+  .series-panel[data-shop-style="ecom-clean-light"] .series-head:not(:has(.shop-background)) p {
+    padding:0;border:none;color:var(--spot)}
+  .series-panel[data-shop-style="ecom-clean-light"]:has(.pdp-logo-row) .series-head:not(:has(.shop-background)) {
+    padding-top:5.25cqw}
+  .series-panel[data-shop-style="ecom-clean-light"]:has(.pdp-logo-row) .series-head:not(:has(.shop-background)) + .series-line {
+    padding-top:12cqw}
+  .series-panel[data-shop-style="ecom-warm-story"] .series-head:not(:has(.shop-background)) {
+    background:linear-gradient(111deg,#fffaf3,var(--paper) 68%,#edd4b7);color:var(--stage)}
+  .series-panel[data-shop-style="ecom-warm-story"] .series-head:not(:has(.shop-background)) p {
+    color:var(--spot);border-color:var(--beam)}
+  .series-panel[data-shop-style="stage-orange"] .series-head {
+    background:linear-gradient(115deg,var(--stage) 44%,var(--spot));border-bottom:.62cqw solid var(--beam)}
+  .series-panel--compare[data-shop-style] {background:var(--paper)}
+  .series-panel--compare[data-shop-style] table {font-size:3.3cqw}
+  .series-panel--compare[data-shop-style] thead {background:var(--stage)}
+  .series-panel--compare[data-shop-style] tbody th {color:var(--spot)}
+  .series-panel--compare[data-shop-style] tbody tr:nth-child(even) {background:#00000006}
+  .series-panel--compare:is([data-shop-style="ecom-clean-light"],[data-shop-style="ecom-conversion"]) thead {
+    background:var(--spot)}
   ${posterCss}
   ${kitCss}
 `;
@@ -124,27 +178,27 @@ function displayKit(card,names) {
 
 // A comparison is derived only after validating all series rows. It has a
 // separate export slice and never claims the models share a product photo.
-function renderComparison({columns,rows},slice) {
+function renderComparison({columns,rows},slice,skin) {
   const header=columns.map(label=>'<th scope="col">'+escape(label)+'</th>').join('');
   const body=rows.map(([model,...values])=>'<tr><th scope="row">'+escape(model)+'</th>'+
     values.map(value=>'<td>'+escape(value || '—')+'</td>').join('')+'</tr>').join('');
   const missing=rows.some(row=>row.includes(''))?'<p>— 表示该型号资料未提供。</p>':'';
-  return '<section class="shop-card series-panel series-panel--compare"'+slice+'><h2>系列选型对比</h2>'+
+  return '<section class="shop-card series-panel series-panel--compare"'+slice+skin+'><h2>系列选型对比</h2>'+
     '<table><thead><tr><th scope="col">型号</th>'+header+'</tr></thead><tbody>'+body+'</tbody></table>'+missing+'</section>';
 }
 
-function renderSeries(card,image,slice,logoHtml) {
+function renderSeries(card,image,slice,logoHtml,skin) {
   const units=s=>s.replace(/[^\x00-\x7f]/g,'xx').length;
   const n=card.items.length;
   const cols=card.seriesLayout==='wide' ? (n<=3?1:2) : n<=3?n:Math.ceil(n/2);
-  const size=Math.max(2.5,Math.min(6.9,159/units(card.title)));
+  const size=Math.max(3.7,Math.min(7.4,161/units(card.title)));
   const background=card.backgroundImage?image(card.backgroundImage,'shop-background',''):'';
   const photos=card.items.map(({image:file,caption})=>{
-    const font=caption?Math.max(1.7,Math.min(3.55,173/(cols*units(caption)))):0;
+    const font=caption?Math.max(2.35,Math.min(3.75,163/(cols*units(caption)))):0;
     return '<figure><div class="series-frame">'+image(file,'series-photo',caption || card.title,{fit:true})+'</div>'+
       (caption?'<figcaption style="font-size:'+font+'cqw">'+escape(caption)+'</figcaption>':'')+'</figure>';
   }).join('');
-  return '<section class="shop-card shop-card--square series-panel series-panel--'+escape(card.seriesLayout)+'"'+slice+'>'+
+  return '<section class="shop-card shop-card--square series-panel series-panel--'+escape(card.seriesLayout)+'"'+slice+skin+'>'+
     '<div class="series-head" style="--headline:'+size+'cqw">'+background+'<h2>'+escape(card.title)+'</h2>'+
     '<p>'+escape(card.subtitle)+'</p></div><div class="series-line" style="--slot:'+(100/cols-.01)+'%;--height:'+
     (100/Math.ceil(n/cols)-.01)+'%">'+photos+'</div>'+logoHtml+'</section>';
@@ -158,14 +212,23 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
   const layout = ['raw', 'grid', 'free'].includes(card.type) ? card.type : 'raw';
   const image = (file, cls, alt, { fit, crop } = {}) => {
     if (!file) return '';
-    const attrs = fit && productPhoto ? productPhoto(file) : `src="${escape(src(file))}"`;
+    const info = card.type==='poster' && card.scene!=='white' && fit ? kitPhotos?.get(file) : null;
+    const url = () => `src="${escape(src(file))}"`;
+    let attrs;
+    if (info?.enabled && info.isolated && info.mask && info.inset) {
+      // Use the full silhouette, never the kit shortcut for a front/rear pair.
+      attrs=url()+' data-shop-cutout style="--shop-view:inset('+escape(info.inset)+');--shop-mask:url('+escape(info.mask)+')"';
+    } else attrs = fit && productPhoto ? productPhoto(file) : url();
+    if (info?.aspect>=1.8) attrs+=' data-wide-product';
     return `<img class="${cls}" ${attrs}${cropStyle(crop)} alt="${escape(alt)}" draggable="false">`;
   };
   const slice = id ? ` data-slice="${escape(id)}"` : '';
-  if (card.type==='series-comparison') return renderComparison(card.comparison,slice);
-  if (card.seriesLayout) return renderSeries(card,image,slice,logoHtml);
+  const layoutStyle = shopSkin(style);
+  const skin = layoutStyle ? ' data-shop-style="'+layoutStyle+'"' : '';
+  if (card.type==='series-comparison') return renderComparison(card.comparison,slice,skin);
+  if (card.seriesLayout) return renderSeries(card,image,slice,logoHtml,skin);
   if (card.type==='poster') return renderPoster(card,{image,style,brand,variants,logoHtml,shape:'shop-card--square',slice});
-  if (card.kitLayout) return renderKit(card,{image,escape,logoHtml,kitPhotos,slice,color});
+  if (card.kitLayout) return renderKit(card,{image,escape,logoHtml,kitPhotos,slice,color,style,square});
   const items = card.items || [];
   const labelled = (it, markup, width) => {
     if (!it.caption) return markup;
@@ -206,5 +269,7 @@ export function renderShopCard(card, { src, square = false, id, logoHtml = '', p
     }
   }
   const shape = square || layout !== 'raw' ? ' shop-card--square' : '';
-  return `<section class="shop-card shop-card--${layout}${shape}"${slice} style="--shop-bg:${color};--shop-ink:${ink}">${body}${logoHtml}</section>`;
+  // Preserve full artwork, manual coordinates, chosen colors and bare white cards.
+  const theme = !names && layout!=='raw' && (card.title || card.subtitle) ? skin : '';
+  return `<section class="shop-card shop-card--${layout}${shape}"${slice}${theme} style="--shop-bg:${color};--shop-ink:${ink}">${body}${logoHtml}</section>`;
 }

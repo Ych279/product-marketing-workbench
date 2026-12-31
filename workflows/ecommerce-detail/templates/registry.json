@@ -1,12 +1,15 @@
 {
-  "version": 2,
+  "version": 3,
   "defaultTemplate": "ecom-flagship",
-  "description": "电商详情页可选模板库：专面向淘宝/天猫/京东/抖音等平台上架转化，可自由修改或新增",
+  "description": "单个产品、同系列和多产品搭配的主图与详情页模板，可结合京东、拼多多等平台预设使用",
   "templates": [
     { "id": "ecom-flagship", "dir": "ecom-flagship", "enabled": true },
     { "id": "ecom-conversion", "dir": "ecom-conversion", "enabled": true },
     { "id": "ecom-clean-light", "dir": "ecom-clean-light", "enabled": true },
     { "id": "ecom-warm-story", "dir": "ecom-warm-story", "enabled": true },
-    { "id": "ecom-stage-orange", "dir": "ecom-stage-orange", "enabled": true }
+    { "id": "ecom-stage-orange", "dir": "ecom-stage-orange", "enabled": true },
+    { "id": "ecom-kit-studio", "dir": "ecom-kit-studio", "enabled": true },
+    { "id": "ecom-kit-light", "dir": "ecom-kit-light", "enabled": true },
+    { "id": "ecom-kit-focus", "dir": "ecom-kit-focus", "enabled": true }
   ]
 }

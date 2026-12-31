@@ -30,13 +30,15 @@ try {
   const page=await browser.newPage({viewport:{width:1366,height:920}});
   page.setDefaultTimeout(12000);
   const errors=[];
+  let pendingDesign;
   page.on('pageerror',err=>errors.push(err.message));
-  await page.route('**/*',route=>{
+  await page.route('**/*',async route=>{
     const req=route.request(), {origin,pathname}=new URL(req.url());
     if (origin!==studio.url || req.method()==='POST' && pathname.startsWith('/api/pdp/') && pathname!=='/api/pdp/mcp-design') {
       errors.push(req.method()+' '+pathname);
       return route.abort();
     }
+    if (pendingDesign && pathname==='/api/pdp/mcp-design') await pendingDesign;
     return route.continue();
   });
   await page.addInitScript(()=>{
@@ -60,13 +62,34 @@ try {
   assert.ok(await el('#mcpShopSeries').isHidden());
   await click('#externalMode');
   assert.ok(await el('#mcpShopKit').isChecked());
-  await click('#templateGrid [data-template=ecom-clean-light]');
+  // A legacy brief without a synced design must not silently publish a new
+  // selection, or copy instructions that refer to a regular product template.
+  assert.match(await el('#mcpSyncState').innerText(),/套装版式待同步/);
+  await click('#copyAiDesign');
+  await el('#toast').filter({hasText:'请先完成版式同步'}).waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),undefined);
+  assert.ok(!(await config()).mcpDesigns['ecommerce-detail']);
+  await click('#mcpDesignAction');
+  await el('#mcpSyncState[data-state=ready]').waitFor();
+  assert.equal((await config()).mcpDesigns['ecommerce-detail'].template,'ecom-kit-studio');
+  await click('#templateGrid [data-template=ecom-kit-light]');
   await el('#mcpSyncState[data-state=ready]').waitFor();
   const before=await config();
   assert.deepEqual(before.ecommerceBrief,ecommerceBrief);
   await el('#kitRequirements').fill('虚构未保存');
+  // A slow selection write must not change a single-product copy request
+  // into a series request, even though both use the same template ID.
+  let resume;
+  pendingDesign=new Promise(resolve=>{resume=resolve;});
   await click('#mcpShopAuto');
   assert.match(await el('#mcpShopAuto').locator('..').innerText(),/单个产品/);
+  await click('#copyAiDesign');
+  await click('#mcpShopSeries');
+  resume();
+  pendingDesign=null;
+  await el('#toast').filter({hasText:'请重新复制指令'}).waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),undefined);
+  await click('#mcpShopAuto');
   const single=await copy();
   assert.match(single,/单个产品.*workbench_inspect_ecommerce.*只用这一款.*workbench_design_ecommerce/s);
   assert.doesNotMatch(single,/workbench_catalog_ecommerce|workbench_compose_ecommerce/);

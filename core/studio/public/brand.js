@@ -73,7 +73,7 @@ function shopDesignBrief({outputId, target, count, mode, keep, series}) {
 }
 
 export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConfigs, awaitDesigns, getTemplate,
-  getOutput, pickOutput, getMcpOutputId, kitBrief, isExporting, onChange, onStatusChange, getRequest }) {
+  getOutput, pickOutput, getMcpOutputId, kitBrief, isExporting, onChange, onStatusChange, onShopModeChange, getRequest }) {
   let logos = [], busy = false, loadError = '', requestId = 0;
   const card = $('logoCard');
   const list = $('logoList');
@@ -113,7 +113,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
     $('mcpShopDetails').hidden = !design || keep;
     $('mcpShopCountField').hidden = $('mcpShopTarget').value === 'detail';
     $('mcpShopHint').textContent = kit
-      ? '外部 AI 从授权资料中选品，按用途、外形和数量自主选择 A 场景组合或 B 主体特写。产品用原图，白底图不加背景。自动编排 5 张及以上主图时，第 5 张为纯白底。'
+      ? '下方选择整套风格。外部 AI 按用途、外形和数量自主选择场景组合或主体特写。产品用原图，白底图不加背景。自动编排 5 张及以上主图时，第 5 张为纯白底。'
       : series
       ? '在外部对话中指定系列名称和 2–8 个可选型号。按款展示原图和参数，方便对比选购。' +
         ($('mcpShopTarget').value !== 'detail' && Number($('mcpShopCount').value) >= 5 ? '第 5 张主图用首款白底图。' : '')
@@ -127,6 +127,7 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
   }
   brief.onchange = event => {
     if ($('kitBrief').contains(event.target)) return;
+    if (event.target.name === 'mcpShopMode') return onShopModeChange();
     updateBrief();
     onStatusChange();
   };
@@ -353,16 +354,26 @@ export function initBrand({ api, readFileAsBase64, showToast, getConfig, allConf
   }
 
   $('copyAiDesign').onclick = async () => {
-    const request = getRequest();
-    if (!request) return;
+    const current = getRequest();
+    if (!current) return;
+    const product = shopMode();
     const outputId = await getMcpOutputId();
     if (!outputId || $('externalActions').hidden) return;
+    // Picking the first directory may itself start the pending design write.
+    await awaitDesigns();
+    if ($('externalActions').hidden) return;
+    const request = getRequest();
+    if (!request || current.workflowId !== request.workflowId || current.template !== request.template ||
+        current.preset !== request.preset || product !== shopMode()) {
+      return showToast('版式或出图方式已变化，请重新复制指令。','err');
+    }
     const { workflowId, template, preset, theme, logo, logoPosition, logoSize, imageFit, width, format, maxSliceHeight } = request;
     const ecom = workflowId === 'ecommerce-detail';
-    const product = shopMode();
     if (ecom && product !== 'saved') {
       const state = $('mcpSyncState').dataset.state;
-      if (state === 'error' || state === 'pending') return showToast('请先完成版式同步，再复制设计指令。', 'err');
+      if (state === 'error' || state === 'pending' || (product === 'kit' && state !== 'ready')) {
+        return showToast('请先完成版式同步，再复制设计指令。', 'err');
+      }
       const mode = $('mcpSceneMode').value;
       if (product === 'kit') {
         const text = kitBrief.instruction(outputId, mode==='off'?[]:[

@@ -6,6 +6,12 @@
 
 ---
 
+## v3.12.0 · 电商模板分组与上架图片检查
+
+- 单品与系列共用五套模板，套装使用 `kit-studio`、`kit-light`、`kit-focus` 三种布局。复制模板保留 layout，旧工作空间仅在内存补充可用的模板。更换套版保留已选平台，自动布局仍按设备和原图判断。单品新建草稿用 `single-views.mjs` 选同款视角，不擅自覆盖用户的手排方案。
+- `workbench_list_templates` 可按 `productMode` 筛选。外部 AI 核对已同步选择后再设计。整套示例仅使用程序内置虚构设备。禁止把客户产品、模板预览截图或测试成品加入应用包。
+- 运行 `npm.cmd run test:shop-templates`、`npm.cmd run test:series`、`npm.cmd run test:kit` 及完整回归。用 `node scripts/test-shop-templates.mjs --out-root "<验收目录>"` 保留虚构样张，核对主图、详情、白底、技术参数和平台切片，禁止上传店铺。
+
 ## v3.11.0 · 成表预览与出图专用 MCP
 
 - `core/studio/public/table-row-height.js` 只管理预览行高。`table-editor.js` 以产品行和字段编号记录本次手改的文字。复制和导出只传成表选中的 `edits`。`workflows/product-table/hierarchy.mjs` 复核行列和权限，修改输出副本。保留空字符串、原图与原始分级，不向 AI、资料中心、用途预设和原表写回手改值。运行 `npm.cmd run test:table`。

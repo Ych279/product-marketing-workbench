@@ -45,6 +45,55 @@ assert.ok(buildDesignPlan({...source,assets:artwork,hasLogo:false}).main.every(c
 assert.equal(buildDesignPlan({...source,facts:[]},{target:'main',count:1}).main.length,1);
 assert.equal(buildDesignPlan(source,{target:'detail'}).main.length,0);
 
+// The five storefront suites should use actual alternate angles even when
+// the carousel ends before the sixth (detail tray) card.
+const photo=(name,index)=>({id:'P'+index,file:'images/'+name,name,width:1280,height:960});
+const single={category:'speaker',model:'LAB-A',title:'桌面音箱',facts:[{id:'F1',name:'输入通道',value:'两路'}],
+  assets:['LAB-B正面.png','白底配件.jpg','背景.jpg','LAB-A正面.jpg','侧面.jpg','背面.jpg','细节.png','接口.png',
+    'LAB-A白底.png','主图1.png','LAB-B细节.png','侧视海报.png','unknown.png'].map(photo)};
+single.assets.push({...photo('侧拍.jpg',13),model:'LAB-X'},{...photo('侧图.jpg',14),productId:'other'});
+single.assets.push(photo('LAB-A2正面.jpg',15),photo('LAB-A2侧面.png',16));
+const refs=cards=>cards.map(c=>c.items[0].image);
+const primary='images/LAB-A正面.jpg', white='images/LAB-A白底.png';
+const sequence=[primary,'images/细节.png','images/侧面.jpg','images/接口.png',white];
+const originalSingle=structuredClone(single);
+for (const layout of ['stage-orange','ecom-flagship','ecom-conversion','ecom-clean-light','ecom-warm-story']) {
+  const ctx={...single,layout};
+  const plan=buildDesignPlan(ctx,{count:5});
+  assert.deepEqual(refs(plan.main),sequence);
+  assert.deepEqual(refs(plan.detail.slice(0,4)),sequence.slice(0,4));
+  assert.ok(plan.detail.at(-1).items.some(it=>it.image==='images/背面.jpg'));
+  assert.equal(plan.main[4].scene,'white');
+  assert.equal(plan.main[4].title,'');
+  for(const count of [1,2,3,4,6,9]) {
+    const {main}=buildDesignPlan(ctx,{target:'main',count});
+    assert.deepEqual(refs(main.slice(0,5)),sequence.slice(0,count));
+    assert.equal(main.length,count);
+    for (const item of main.flatMap(c=>c.items)) assert.ok([...sequence,'images/背面.jpg'].includes(item.image));
+  }
+}
+assert.deepEqual(single,originalSingle);
+const plain={...single,templateId:'ecom-clean-light',assets:['front.jpg','side.jpg'].map(photo)};
+assert.deepEqual(refs(buildDesignPlan(plain,{count:2}).main),['images/front.jpg','images/side.jpg']);
+assert.deepEqual(refs(buildDesignPlan({...plain,model:'S'},{count:2}).main),['images/front.jpg','images/side.jpg']);
+for (const name of ['excel-0123456789abcdef0123.png','2026-12-31_会议产品.png','IMG_4578.jpg','My-Photo-a98f.png']) {
+  assert.equal(buildDesignPlan({...plain,assets:[name].map(photo)}).main[0].items[0].image,'images/'+name);
+}
+for (const name of ['PXL_001_正面.jpg','20261231_91e8da_hero.jpg','我的音箱背景.jpeg']) {
+  const data={...plain,spec:{sections:[{type:'hero',image:name}]},assets:[name,'front.png'].map(photo)};
+  assert.equal(buildDesignPlan(data).main[0].items[0].image,'images/'+name);
+}
+assert.equal(buildDesignPlan({...plain,assets:[{...plain.assets[0],digest:'a'},{...plain.assets[1],digest:'a'}]})
+  .main[1].items[0].image,'images/front.jpg');
+assert.equal(buildDesignPlan(plain).main[4].items[0].image,'images/front.jpg');
+const bound={...plain,spec:{sections:[{type:'hero',image:'side.jpg'}]}};
+assert.equal(buildDesignPlan(bound).main[0].items[0].image,'images/side.jpg');
+const pending=buildDesignPlan({...bound,sceneBackgrounds:'auto'});
+assert.ok([...pending.main,...pending.detail].every(c=>c.items.length===1 && c.items[0].image==='images/side.jpg'));
+const customSide={type:'raw',items:[{asset:'P1'}]};
+assert.deepEqual(refs(buildDesignPlan(plain,{main:[customSide]}).main),['images/side.jpg']);
+assert.throws(()=>buildDesignPlan({...plain,assets:['配件.jpg','背景.jpg','LAB-X正面.png'].map(photo)}),/主体原图/);
+
 const raw = {type:'raw',items:[{asset:'I1'}]};
 const free = {type:'free',copyLeft:8,copyTop:16,background:'#fdfdfd',backgroundAsset:'I3',
   title:'触手可及',subtitle:'细节展示',fact:'F2',

@@ -1,0 +1,16 @@
+/* Template: ecom-kit-studio */
+/* 曜石展台 · 套装原图与参数表共用的强调色 */
+.pdp-canvas {
+  --accent: #f4c68c;
+  --kit-accent: #f4c68c;
+}
+.pdp-canvas [data-slice="shop-specs"] .sec-header {
+  background: linear-gradient(112deg,#131316,#37302c);
+  color: #fff;
+}
+.pdp-canvas [data-slice="shop-specs"] .sec-eyebrow { color: var(--kit-accent); }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head {
+  background: #292627;
+  color: #fff;
+}
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head::before { background: var(--kit-accent); }

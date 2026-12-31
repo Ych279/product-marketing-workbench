@@ -19,6 +19,9 @@
   --floor: #b88768;
 }
 .pdp-section--hero { background: radial-gradient(ellipse at 85% 62%, #995534, #262226 64%); }
+.pdp-section--hero .hero-copy { text-align: left; }
+.pdp-section--hero .hero-desc { margin-left: 0; }
+.hero-stage img { object-fit: contain; }
 .pdp-section--hero .hero-title { font-weight: 900; }
 .pdp-section--hero .hero-badge { border-left: 4px solid var(--accent); }
 .pdp-canvas [data-slice="shop-specs"] .sec-header { background: linear-gradient(120deg, #161315, #49332e); }

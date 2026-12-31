@@ -722,10 +722,18 @@ export async function renderWorkflowPage(options) {
   const page = resolvePage(options);
   const { skuDir, sections, imageFit } = page;
   const { tables,files } = productPhotos(page);
+  // Only Studio's fictional, in-memory sample has no product files.
+  if (page.sampleImages) for (const file of page.sampleImages.keys()) files.delete(file);
   const kitPhotos = new Map();
   const toMeasure = new Set();
   const kitFiles = new Set();
   for (const sec of sections) {
+    if (sec.type==='shop_card' && sec.card.type==='poster' && sec.card.scene!=='white' && imageFit?.mode==='auto') {
+      for (const {image} of sec.card.items) if (image && !page.sampleImages?.has(image)) {
+        kitFiles.add(image);
+        toMeasure.add(image);
+      }
+    }
     if (sec.type !== 'shop_card' || !(sec.card.kitLayout || sec.card.visual)) continue;
     for (const {image,photoTreatment} of sec.card.items) {
       if (!image) continue;
@@ -734,6 +742,11 @@ export async function renderWorkflowPage(options) {
     }
   }
   for (const image of kitFiles) {
+    const sample = page.sampleImages?.get(image);
+    if (sample) {
+      kitPhotos.set(image,{...sample.info,enabled:imageFit?.mode==='auto'});
+      continue;
+    }
     const {fullPath,size} = portableImageFile(skuDir,image);
     const info=size<=10*1024*1024 ? await kitPhotoInfo(fs.readFileSync(fullPath),{measure:toMeasure.has(image)}) : {isolated:false};
     kitPhotos.set(image,{...info,enabled:imageFit?.mode==='auto'});
@@ -743,9 +756,9 @@ export async function renderWorkflowPage(options) {
   const flyerPhotos = processing ? await prepareFlyerPhotos(skuDir,files,page.flyerPhotoProcessing,page.flyerPhotoReview,imageFit) : new Map();
   const fits = processing ? new Map() : await fitProductImages(skuDir, files, imageFit);
   const html = renderDocument({ ...page, fits, tables, kitPhotos, flyerPhotos });
-  const isolated = [...kitPhotos.values()].filter(p=>p.isolated).length;
+  const isolated = [...kitPhotos].filter(([file,p])=>p.isolated && (!files.has(file) || (p.mask && !fits.has(file)))).length;
   const handled = [...flyerPhotos.values()];
-  return { html, adjusted: fits.size + isolated + handled.filter(p=>p.fit).length, total: files.size + kitPhotos.size,
+  return { html, adjusted: fits.size + isolated + handled.filter(p=>p.fit).length, total: new Set([...files,...kitPhotos.keys()]).size,
     repaired:handled.filter(p=>p.repaired).length };
 }
 
@@ -839,6 +852,7 @@ function renderDocument({
   flyerExtras,
   width,
   imgUrlTransform,
+  sampleImages,
   portable = false,
 }) {
   const themeName = themeOverride || spec.theme || template?.defaults?.theme || 'dark-gold';
@@ -872,7 +886,7 @@ function renderDocument({
     throw new Error('导出网页需要已核对的本机公司 Logo。');
   }
   const resolveUrl = portable ? portableImageResolver(skuDir) : imgUrlTransform || makeImgUrlResolver(skuDir, outDir);
-  const imageSources = portable ? 'data:' : "'self' file:" + (logo || kitPhotos?.size || flyerPhotos?.size ? ' data:' : '');
+  const imageSources = portable || sampleImages ? 'data:' : "'self' file:" + (logo || kitPhotos?.size || flyerPhotos?.size ? ' data:' : '');
   const imgUrl = (filename) => esc(resolveUrl(filename));
 
   const photoFor = sec => filename => {

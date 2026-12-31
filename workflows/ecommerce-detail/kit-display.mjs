@@ -1,5 +1,7 @@
 // Browser + export. All dimensions are percentages of a square. Artwork stays
 // in <img> elements. Only local, ephemeral crop/mask data may affect pixels.
+import { kitStyleCss, renderKitStyle } from './kit-styles.mjs';
+
 export const kitCss = `
   .kit-stage { background:linear-gradient(153deg,var(--shop-bg) 0%,#5a463b 54%,#c09872 87%,#796051); }
   .kit-focus { background:
@@ -34,6 +36,7 @@ export const kitCss = `
   .kit-pale ~ .kit-object { filter:none; }
   .kit-sub { display:block; max-width:100%; margin-top:1.7cqw; line-height:1.48; font-weight:550;
     border-left:.68cqw solid #ff802e; padding-left:1.8cqw; text-wrap:balance; }
+  ${kitStyleCss}
 `;
 
 const units = value => [...String(value)].reduce((n,c)=>n+(/[^\x00-\x7f]/.test(c)?1:.62),0);
@@ -295,6 +298,8 @@ export function renderKit(card,env) {
       stack(list,{x:3,y:3,w:94,h:94},env,{flat:true,center:true});
     return start+photos+'</section>';
   }
+  const styled=renderKitStyle(card,env,{list,tall,rack,small,fan,multipleViews},{object,stack,rackGroup,stations,units});
+  if (styled) return styled;
   const baseHeight=sum(rack,i=>91/i.r)+rack.length;
   const hasBase=tall.length && rest.length && !small.length && baseHeight<24;
   const technical=rest.length===list.length && (rack.length===list.length ||

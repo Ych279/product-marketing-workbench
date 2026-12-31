@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadWorkbenchConfig, outputId, requireOutputRoot, resolveProductsRoot } from './config.mjs';
-import { loadWorkflowDefinition } from './registry.mjs';
+import { loadWorkflowDefinition, listWorkflowTemplates } from './registry.mjs';
 import { compileVisual, visualInputs, measureVisuals } from './visual-plan.mjs';
 import { sensitiveListingText, validateVisualPlan } from './listing-fields.mjs';
 import { runWorkflow } from './runner.mjs';
@@ -84,10 +84,17 @@ function loadSource({rootDir,sku,mode,platform}) {
   if (context.isKit && !saved) fail('请在电商详情页保存套装及其设备选图，避免混用不同设备图片。');
   const choice=(mode==='mcp' && config.mcpDesigns?.[workflowId]) || config.renderDefaults?.[workflowId];
   const preset=platform+'-mobile';
+  const templates=listWorkflowTemplates(rootDir,workflowId);
+  const selected=templates.find(t=>t.id===choice?.template);
+  // A previously selected kit is not a single-product style. Resolve the
+  // platform's single template for this draft only, preserving Logo settings.
+  const kitMismatch=!context.isKit && selected?.layout.startsWith('kit-');
+  const kitDefault = context.isKit && !choice?.template && !choice?.preset && !source.spec.template &&
+    templates.find(t=>t.layout===(platform==='jd'?'kit-studio':'kit-light'));
   const options={
-    dir,quiet:true,preset,format:'jpg',outRoot,template:choice?.template,
+    dir,quiet:true,preset,format:'jpg',outRoot,template:kitMismatch ? undefined : choice?.template || kitDefault?.id,
     logo:choice?.logo,logoPosition:choice?.logoPosition,logoSize:choice?.logoSize,imageFit:choice?.imageFit,
-    theme:choice?.preset===preset ? choice.options?.theme : undefined,
+    theme:!kitMismatch && choice?.preset===preset ? choice.options?.theme : undefined,
   };
   const workflow=loadWorkflowDefinition(rootDir,workflowId);
   const steps=workflow.steps?.filter(s=>s.enabled!==false).map(s=>s.id) || [];
@@ -107,7 +114,7 @@ function loadSource({rootDir,sku,mode,platform}) {
     .filter(Boolean).map(file=>revision(fs.readFileSync(file)));
   // scanSource already fingerprints candidate products. Check references
   // not in its gallery separately, including approved background plates.
-  const base={source,context,saved,render,options,rules,config};
+  const base={source,context,saved,render,options,rules,config,kitMismatch};
   const original=compose(base,{});
   const extra=checkPlan(rootDir,base,original);
   const fingerprint=revision(JSON.stringify([mode,platform,sku,context,source.digest,extra,workflow,render,rules,style,outRoot]));
@@ -209,7 +216,7 @@ function compose({source,context,saved,render},plan) {
     }
   } else {
     if (!layout?.main.length || !layout?.detail.length) {
-      const auto=buildDesignPlan({...source,hasLogo:!!render.logo,layout:render.template.layout},{target:'both',count:5});
+      const auto=buildDesignPlan({...source,hasLogo:!!render.logo,templateId:render.template.id,layout:render.template.layout},{target:'both',count:5});
       // A clean paper field avoids a visible rectangle around white studio photos.
       if (['ecom-clean-light','ecom-conversion'].includes(render.template.id)) {
         for (const card of [...auto.main,...auto.detail]) {
@@ -281,5 +288,6 @@ export async function renderListingMedia(args) {
     }
     notes.push('请在手机预览核对比例、落桌位置、清晰度、类目规则和商品实物。');
   }
+  if (data.kitMismatch && !hints) notes.push('上次选择的是套装模板，本次单品草稿按平台使用「'+state.template.name+'」。');
   return {...files,warnings:[...notes,...state.qa.warnings],preset:state.presetName,template:state.template.id};
 }

@@ -1,0 +1,14 @@
+id: ecom-kit-focus
+name: 深蓝特写
+layout: kit-focus
+tagline: 深蓝聚光 · 突出主角与搭配
+description: 适合突出核心设备，配套设备在侧。原图按外形分配空间，横向设备放大展示正面与接口细节。
+defaults:
+  theme: dark-gold
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

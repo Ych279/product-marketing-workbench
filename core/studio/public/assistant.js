@@ -325,13 +325,16 @@ export function initAssistant({ api, context, run, apply, escapeText: h, showToa
     if (template) {
       const list = context().templates(scope);
       $('asTemplate').innerHTML = list.map(t=>`<option value="${h(t.id)}">${h(t.name)}</option>`).join('');
-      if (value && list.some(t=>t.id===value)) $('asTemplate').value = value;
+      if (value) {
+        if (!list.some(t=>t.id===value)) $('asTemplate').add(new Option('当前类型不可用 · ' + value, value));
+        $('asTemplate').value = value;
+      }
     }
     if (!$('asLabel').value.trim() || Object.values(kinds).some(k=>k[0]===$('asLabel').value)) $('asLabel').value = kinds[key][0];
     $('asFormHint').textContent = ({
       style:'应用后用于下一次文章试写，已有正文保持不变。', keywords:'与已有词合并，名称和别名合计最多出现两次。',
       direction:'应用时填入写作方向。', columns:'按列名匹配，多个字段用逗号分隔。敏感列和公开确认不能复用。',
-      search:'只保存检索词。应用时会重新检索当前知识库。', template:'应用模板会切换本次版式和导出参数，不更改本机默认值。',
+      search:'只保存检索词。应用时会重新检索当前知识库。', template:scope==='ecom'?'只列出适合当前产品类型的套版。应用时保留平台与导出参数。':'应用模板会切换本次版式和导出参数，不更改本机默认值。',
     })[key];
     $('asOnce').hidden = Boolean(edit?.id) || !canApply(scope);
   }

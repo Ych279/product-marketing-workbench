@@ -117,6 +117,16 @@ try {
       const templates = await call('list_templates');
       assert.equal(templates.workflowId, ids[0]);
       assert.equal(templates.runTool, status.runTools[ids[0]]);
+      if (ids.includes('ecommerce-detail')) {
+        for (const productMode of ['single','series','kit']) {
+          const selection=await call('list_templates',{productMode});
+          assert.equal(selection.workflowId,'ecommerce-detail');
+          const actual=selection.templates.map(t=>t.id);
+          assert.deepEqual(actual,productMode==='kit'?['ecom-kit-studio','ecom-kit-light','ecom-kit-focus']:
+            ['ecom-flagship','ecom-conversion','ecom-clean-light','ecom-warm-story','ecom-stage-orange']);
+          assert.ok(selection.templates.every(t=>t.productModes.includes(productMode)));
+        }
+      } else assert.equal(templateTool.inputSchema.properties.productMode,undefined);
       for (const workflowId of ['product-table', 'pdp-generator', 'ecommerce-detail', [ids[0]], null]) {
         if (!ids.includes(workflowId)) await call('list_templates', {workflowId}, denied);
         else assert.equal((await call('list_templates', {workflowId})).workflowId, workflowId);

@@ -271,6 +271,45 @@ function getWfTemplates(wfId) {
     : appState.serverState?.templates) || [];
 }
 
+// Clones keep their base layout, not necessarily the original template id.
+const isKitTemplate = t => ['kit-studio', 'kit-light', 'kit-focus'].includes(t?.layout);
+const shopChoices = { local: {}, external: {} };
+function shopMode() {
+  if (appState.externalMode) {
+    if ($('mcpShopKit').checked) return 'kit';
+    if ($('mcpShopSeries').checked) return 'series';
+    if ($('mcpShopAuto').checked) return 'single';
+    const current = appState.mcpState['ecommerce-detail']?.template;
+    return isKitTemplate(getWfTemplates('ecommerce-detail').find(t => t.id === current)) ? 'kit' : 'single';
+  }
+  if (shopSource === productQueryString() && shopCategory) return shopCategory;
+  const registered = !appState.externalSkuDir && appState.serverState?.products?.find(p => p.id === appState.selectedSku);
+  return registered?.productMode || 'single';
+}
+
+function templatesForMode(id, mode = shopMode()) {
+  const templates = getWfTemplates(id);
+  return id === 'ecommerce-detail' ? templates.filter(t => isKitTemplate(t) === (mode === 'kit')) : templates;
+}
+
+function shopTemplate(mode) {
+  const templates = templatesForMode('ecommerce-detail', mode);
+  const cfg = renderConfigs()['ecommerce-detail'];
+  const choices = appState.externalMode ? shopChoices.external : shopChoices.local;
+  const previous = choices[mode === 'kit' ? 'kit' : 'product'];
+  return templates.find(t => t.id === cfg.template) || templates.find(t => t.id === previous) ||
+    templates.find(t => t.isDefault) || templates[0];
+}
+
+function useShopTemplate(template) {
+  const cfg = renderConfigs()['ecommerce-detail'];
+  const choices = appState.externalMode ? shopChoices.external : shopChoices.local;
+  const current = getWfTemplates('ecommerce-detail').find(t => t.id === cfg.template);
+  if (current) choices[isKitTemplate(current) ? 'kit' : 'product'] = current.id;
+  cfg.template = template?.id || '';
+  cfg.theme = template?.defaults?.theme || '';
+}
+
 function renderDefaults(id, templateId, presetName = '') {
   const wf = getWfDef(id);
   const preset = wf.presets?.[presetName];
@@ -285,7 +324,8 @@ function renderDefaults(id, templateId, presetName = '') {
     flyerPhotoProcessing: id === 'pdp-generator' ? 'off' : undefined,
     flyerExtras: id === 'pdp-generator' ? 'none' : undefined,
     preset: preset ? presetName : '',
-    theme: preset?.theme || '',
+    theme: id==='ecommerce-detail' && templateId && templateId!==preset?.template ?
+      defaults.theme || '' : preset?.theme || '',
     width: String(preset?.width || defaults.width || 750),
     format: preset?.format || defaults.format || 'both',
     maxSliceHeight: String(preset?.maxSliceHeight || defaults.maxSliceHeight || 1500),
@@ -295,6 +335,21 @@ function renderDefaults(id, templateId, presetName = '') {
 
 function setRenderDefaults(id, templateId, presetName) {
   const cfg = renderConfigs()[id];
+  if (id === 'ecommerce-detail') {
+    const templates = templatesForMode(id);
+    if (templateId) {
+      useShopTemplate(templates.find(t => t.id === templateId));
+      cfg.templatePinned = true;
+    } else {
+      const preset = getWfDef(id).presets[presetName];
+      const recommended = !cfg.templatePinned && templates.find(t => t.id === preset.template);
+      if (recommended) useShopTemplate(recommended);
+      const { width, format, maxSliceHeight } = renderDefaults(id, cfg.template, presetName);
+      Object.assign(cfg, { preset: presetName, width, format, maxSliceHeight });
+    }
+    if (appState.externalMode) queueMcpDesign(id);
+    return;
+  }
   const design = { ...logoParams(cfg), imageFit: cfg.imageFit, flyerExtras: cfg.flyerExtras };
   design.flyerPhotoProcessing = cfg.flyerPhotoProcessing;
   if (cfg.flyerOutputs) Object.assign(design, { flyerOutputs: cfg.flyerOutputs, format: cfg.format });
@@ -309,7 +364,8 @@ function preferredRender(id, external = false) {
   const valid = saved && getWfTemplates(id).some(t => t.id === saved.template);
   const preset = valid ? saved.preset : wf.defaultPreset;
   const template = valid ? saved.template : wf.defaultTemplate;
-  const preferred = renderDefaults(id, template, wf.presets?.[preset]?.template === template ? preset : '');
+  const preferred = renderDefaults(id, template, id === 'ecommerce-detail' || wf.presets?.[preset]?.template === template ? preset : '');
+  if (id === 'ecommerce-detail') preferred.templatePinned = !!valid;
   if (saved?.logo) Object.assign(preferred, logoParams(saved));
   if (['auto', 'contain', 'template'].includes(saved?.imageFit)) preferred.imageFit = saved.imageFit;
   if (id === 'pdp-generator' && (external ? ['local','faithful','repair'] : ['local']).includes(saved?.flyerPhotoProcessing)) {
@@ -420,6 +476,19 @@ function renderMcpStatus() {
     '选择目录', () => pickDefaultOutput());
   if (savingDesigns.has(id)) return show('pending', '正在同步…', '请等同步完成后再让外部 AI 出图。');
   if (pending?.error) return show('error', '未同步', pending.error, '重试同步', () => flushMcpDesign(id));
+  if (id === 'ecommerce-detail' && !currentRenderCfg().template) {
+    return show('error', '没有可用套版', '请先在模板编辑中启用适用模板。');
+  }
+  if (id === 'ecommerce-detail' && !selection?.template && shopMode() === 'kit') {
+    // Restoring an old kit brief selects its gallery, not a saved design.
+    return show('idle', '套装版式待同步', '请确认当前套装模板与平台，再让外部 AI 设计。',
+      '使用当前套版', () => queueMcpDesign(id));
+  }
+  if (id === 'ecommerce-detail' && selection?.template && getWfTemplates(id).some(t =>
+      t.id === selection.template && isKitTemplate(t) !== (shopMode() === 'kit'))) {
+    return show('error', '待同步当前套版', '已保存的套版适用于其他产品类型。请确认使用当前套版，或选择其他套版。',
+      '使用当前套版', () => queueMcpDesign(id));
+  }
   if (brand.missing() || (selection?.template && selection.template !== currentRenderCfg().template) ||
       (selection?.preset && selection.preset !== currentRenderCfg().preset)) {
     return show('error', '请重新选择', '已保存的模板、平台预设或 Logo 不可用，请重新选择后再出图。',
@@ -848,9 +917,16 @@ function updateActiveSkuHint() {
 function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   const isEcom = appState.activeRenderWorkflow === 'ecommerce-detail';
   const cfg = currentRenderCfg();
+  if (isEcom) {
+    const template = shopTemplate(shopMode());
+    if (cfg.template !== template?.id) {
+      useShopTemplate(template);
+      reuseThumbnails = false;
+    }
+  }
 
-  $('tplCardHeading').textContent = isEcom ? '主图与详情页套版' : '彩页版式模板';
-  $('suiteSample').hidden = !isEcom || !appState.serverState.hasTemplateSample;
+  $('tplCardHeading').textContent = !isEcom ? '彩页版式模板' : shopMode() === 'kit' ? '套装主图与详情页' : '主图与详情页套版';
+  $('suiteSample').hidden = !isEcom || !appState.serverState.hasTemplateSample || !cfg.template;
   $('flyerExtras').hidden = isEcom;
   $('showFlyerOutputs').hidden = $('flyerOutputs').hidden = isEcom;
   $('showEcommerceOutputs').hidden = $('ecommerceOutputs').hidden = !isEcom;
@@ -892,8 +968,10 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
   const saved = appState.serverState.config.renderDefaults?.[appState.activeRenderWorkflow];
   const wf = getWfDef(appState.activeRenderWorkflow);
   const preferred = saved?.template || wf.defaultTemplate;
-  const name = getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === preferred)?.name;
-  $('savedRenderHint').textContent = name ? '默认模板 · ' + name : '已保存的模板不可用，请重新选择';
+  const name = templatesForMode(appState.activeRenderWorkflow).find(t => t.id === preferred)?.name;
+  $('savedRenderHint').textContent = name ? '默认模板 · ' + name :
+    isEcom && getWfTemplates('ecommerce-detail').some(t => t.id === preferred)
+      ? '已按产品类型切换套版，默认设置保留' : '已保存的模板不可用，请重新选择';
 
   if (!reuseThumbnails) renderTemplates();
   else for (const button of $('templateGrid').children) {
@@ -909,14 +987,19 @@ function syncControlsFromActiveRenderState({ reuseThumbnails = false } = {}) {
 
 function fitThumbnail(thumb) {
   const frame = thumb.querySelector('iframe');
-  if (!frame || !thumb.clientWidth) return;
+  if (!frame || !thumb.clientWidth || !thumb.clientHeight) return;
   const doc = frame.contentDocument;
-  const photo = doc?.querySelector('.pdp-section:first-child .hero-stage');
-  const bottom = photo?.getBoundingClientRect().bottom;
-  const ratio = Math.min(thumb.clientWidth / Number(frame.width), bottom ? thumb.clientHeight / (bottom + 22) : Infinity);
-  frame.style.left = Math.max(0, (thumb.clientWidth - Number(frame.width) * ratio) / 2) + 'px';
+  // A square main image has its own pixel size, independent of the platform's detail width.
+  const card = doc?.querySelector('.shop-card:first-child')?.getBoundingClientRect();
+  const width = card?.right || Number(frame.width);
+  const hero = doc?.querySelector('.pdp-section:first-child .hero-stage')?.getBoundingClientRect();
+  const height = card?.bottom || (hero && hero.bottom + 22);
+  const ratio = Math.min(thumb.clientWidth / width, height ? thumb.clientHeight / height : Infinity);
+  frame.width = String(Math.ceil(width));
+  frame.style.left = Math.max(0, (thumb.clientWidth - width * ratio) / 2) + 'px';
+  frame.style.top = card ? Math.max(0, (thumb.clientHeight - height * ratio) / 2) + 'px' : '0';
   frame.style.transform = 'scale(' + ratio + ')';
-  frame.height = String(Math.ceil(thumb.clientHeight / ratio));
+  frame.height = String(Math.ceil(card ? height : thumb.clientHeight / ratio));
   if (doc?.body) thumb.style.backgroundColor = getComputedStyle(doc.body).backgroundColor;
 }
 const thumbObserver = new ResizeObserver(entries => entries.forEach(entry => fitThumbnail(entry.target)));
@@ -925,24 +1008,35 @@ function hasPreviewSource() {
   return appState.serverState.hasTemplateSample || (!appState.externalMode && getProductSource());
 }
 
-function previewParams(templateId) {
+function previewParams(templateId, { sampleMode } = {}) {
   const params = new URLSearchParams({ workflow: appState.activeRenderWorkflow, template: templateId });
+  if (appState.activeRenderWorkflow === 'ecommerce-detail') {
+    const mode = sampleMode || shopMode();
+    params.set('productMode', mode);
+    if (appState.externalMode && mode !== 'single') params.set('suite', '1');
+    if (currentRenderCfg().preset) params.set('preset', currentRenderCfg().preset);
+    if (sampleMode) {
+      params.set('suite', '1');
+      params.set('compositionPreview', 'main');
+      const theme = getWfTemplates('ecommerce-detail').find(t => t.id === templateId)?.defaults?.theme;
+      if (theme) params.set('theme', theme);
+    }
+  }
   params.set('imageFit', currentRenderCfg().imageFit);
   if (currentRenderCfg().flyerPhotoProcessing === 'local') params.set('flyerPhotoProcessing', 'local');
   if (currentRenderCfg().flyerExtras) params.set('flyerExtras', currentRenderCfg().flyerExtras);
   if (!brand.missing()) {
     for (const [key, value] of Object.entries(logoParams(currentRenderCfg()))) params.set(key, value);
   }
-  if (appState.externalMode) params.set('sample', '1');
+  if (sampleMode || appState.externalMode) params.set('sample', '1');
   else if (appState.externalSkuDir) params.set('dir', appState.externalSkuDir);
   else if (appState.selectedSku) params.set('sku', appState.selectedSku);
   else if (appState.serverState.hasTemplateSample) params.set('sample', '1');
   return params;
 }
 
-function showSuite() {
-  const cfg=currentRenderCfg();
-  const template=getWfTemplates('ecommerce-detail').find(t=>t.id===cfg.template);
+function showSuite(mode=shopMode(), templateId=currentRenderCfg().template) {
+  const template=templatesForMode('ecommerce-detail',mode).find(t=>t.id===templateId);
   if (!template || appState.activeRenderWorkflow!=='ecommerce-detail') return;
   const dialog=$('suiteDialog');
   $('suiteTitle').textContent=template.name+' · 整套示例';
@@ -954,9 +1048,8 @@ function showSuite() {
     }
   });
   for(const frame of dialog.querySelectorAll('iframe')) {
-    const params=new URLSearchParams({workflow:'ecommerce-detail',template:template.id,
-      sample:'1',suite:'1',compositionPreview:frame.dataset.suite,imageFit:cfg.imageFit});
-    if (!brand.missing()) for(const [k,v] of Object.entries(logoParams(cfg))) params.set(k,v);
+    const params=previewParams(template.id,{sampleMode:mode});
+    params.set('compositionPreview',frame.dataset.suite);
     frame.onload=()=>{
       const doc=frame.contentDocument, canvas=doc?.querySelector('.pdp-canvas');
       if(!canvas || !dialog.open) return;
@@ -974,30 +1067,27 @@ function showSuite() {
   };
 }
 
-function renderTemplates() {
-  const wfId = appState.activeRenderWorkflow;
-  const templates = getWfTemplates(wfId);
-  const cfg = currentRenderCfg();
-  const grid = $('templateGrid');
-  thumbObserver.disconnect();
+function clearTemplateCards(grid) {
+  for (const thumb of grid.querySelectorAll('.tpl-thumb')) thumbObserver.unobserve(thumb);
   grid.replaceChildren();
+}
 
-  if (!templates.some((t) => t.id === cfg.template)) {
-    cfg.template = (templates.find((t) => t.isDefault) || templates[0])?.id || '';
-  }
-
+function templateCards(grid, templates, selected, mode, onSelect) {
+  clearTemplateCards(grid);
+  if (!templates.length) grid.textContent = '该类型暂无可用模板，请先在模板编辑中启用。';
   for (const t of templates) {
     const card = document.createElement('button');
     card.type = 'button';
     card.dataset.template = t.id;
-    card.className = `tpl-card${t.id === cfg.template ? ' is-selected' : ''}`;
+    card.className = `tpl-card${t.id === selected ? ' is-selected' : ''}`;
     card.title = t.tagline || t.description || t.id;
-    card.setAttribute('aria-pressed', String(t.id === cfg.template));
+    card.setAttribute('aria-pressed', String(t.id === selected));
     card.innerHTML = `<div class="tpl-thumb" inert></div>
       <span class="tpl-card__name">${escapeText(t.name)}</span>`;
     if (hasPreviewSource()) {
       const frame = document.createElement('iframe');
-      const preview = previewParams(t.id);
+      const preview = previewParams(t.id, { sampleMode: appState.serverState.hasTemplateSample && mode });
+      if (mode) preview.set('thumbnail', '1');
       frame.width = String(t.defaults?.width || 750);
       frame.tabIndex = -1;
       frame.setAttribute('sandbox', 'allow-same-origin');
@@ -1008,13 +1098,25 @@ function renderTemplates() {
       thumb.appendChild(frame);
       thumbObserver.observe(thumb);
     }
-    card.addEventListener('click', () => {
-      setRenderDefaults(wfId, t.id);
-      syncControlsFromActiveRenderState({ reuseThumbnails: true });
-      refreshPreview();
-    });
+    card.addEventListener('click', () => onSelect(t));
     grid.appendChild(card);
   }
+}
+
+function renderTemplates() {
+  const wfId = appState.activeRenderWorkflow;
+  const templates = templatesForMode(wfId);
+  const cfg = currentRenderCfg();
+  const mode = wfId === 'ecommerce-detail' ? shopMode() : undefined;
+  if (!templates.some(t => t.id === cfg.template)) {
+    if (mode) useShopTemplate(shopTemplate(mode));
+    else cfg.template = (templates.find(t => t.isDefault) || templates[0])?.id || '';
+  }
+  templateCards($('templateGrid'), templates, cfg.template, mode, t => {
+    setRenderDefaults(wfId, t.id);
+    syncControlsFromActiveRenderState({ reuseThumbnails: true });
+    refreshPreview();
+  });
 
   // New SKU modal always lists pdp-generator templates
   const newSkuSel = $('newSkuTemplate');
@@ -1045,15 +1147,19 @@ function renderPresets() {
   wrap.hidden = false;
   const cfg = currentRenderCfg();
 
-  for (const [key, val] of Object.entries(presets)) {
+  const priority = { 'jd-mobile': 1, 'pdd-mobile': 2 };
+  for (const key of keys.sort((a,b) => (priority[a] || 3) - (priority[b] || 3))) {
+    const val = presets[key];
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.dataset.preset = key;
+    btn.setAttribute('aria-pressed', String(cfg.preset === key));
     btn.className = `chip${cfg.preset === key ? ' is-active' : ''}`;
     btn.textContent = val.label ? val.label.split('(')[0].trim() : key;
     btn.title = val.label || key;
     btn.addEventListener('click', () => {
       setRenderDefaults(wfId, null, key);
-      syncControlsFromActiveRenderState({ reuseThumbnails: true });
+      syncControlsFromActiveRenderState();
       refreshPreview();
     });
     wrap.appendChild(btn);
@@ -1081,7 +1187,7 @@ function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
   const variantLabel = $('openVariants').querySelector('span');
   variantLabel.textContent = '共用一张图，分行对比规格';
   $('fitSummary').textContent = '';
-  if (!hasPreviewSource()) {
+  if (!hasPreviewSource() || !cfg.template) {
     frame.removeAttribute('src');
     return;
   }
@@ -1097,9 +1203,15 @@ function refreshPreview({ switchToPreview = true, showEnd = false } = {}) {
     if (variants && !appState.externalMode) variantLabel.textContent = '已启用 · ' + variants + ' 种规格可选';
     if (localShop) {
       const meta = frame.contentDocument?.querySelector('meta[name="shop-target"]');
+      const modeBefore = shopMode();
       shopTarget = meta?.content || '';
       shopCategory = meta ? (['series','kit'].includes(meta.dataset.category)?meta.dataset.category:'single') : '';
       shopSize = Number(meta?.dataset.mainSize) || 0;
+      if (meta && modeBefore !== shopMode()) {
+        syncControlsFromActiveRenderState();
+        refreshPreview({ switchToPreview, showEnd });
+        return;
+      }
       updateRunButton();
     }
     applyPreviewZoom();
@@ -1728,8 +1840,7 @@ async function openShop(singleProduct=false) {
         close();
         invalidateQuality();
         await loadProductEditorData({saved:true});
-        updateRunButton();
-        renderTemplates();
+        syncControlsFromActiveRenderState();
         refreshPreview();
         showToast(plan.enabled ? '方案已保存，当前型号的本机和 MCP 出图会沿用。' : '方案已停用，已恢复普通详情页。', 'ok');
       },
@@ -2490,7 +2601,7 @@ function bindEvents() {
   });
   $('openShop').onclick = () => openShop().catch(error => showToast(error.message,'err'));
   $('openVariants').onclick = () => openVariantEditor().catch(error => showToast(error.message,'err'));
-  $('suiteSample').onclick=showSuite;
+  $('suiteSample').onclick=()=>showSuite();
   $('closeSuite').onclick=()=>$('suiteDialog').close();
   $('shopDialog').addEventListener('cancel', event => {
     event.preventDefault();
@@ -2805,15 +2916,27 @@ function bindEvents() {
 
   // Jump to parent Workflow Center with matching workflow preselected
   $('btnJumpTemplates').addEventListener('click', () => {
+    const id = currentRenderCfg().template;
     if (appState.editorWorkflowId !== appState.activeRenderWorkflow) {
       if (!confirmReload('工作流步骤')) return;
       draftSettings.delete('工作流步骤');
     }
     appState.editorWorkflowId = appState.activeRenderWorkflow;
-    appState.cloneWorkflowId = appState.activeRenderWorkflow;
-    $('cloneWfSelect').value = appState.cloneWorkflowId;
     renderStepEditorPanel();
-    renderCloneBaseTemplates();
+    if (!hasTemplateDraft()) {
+      appState.cloneWorkflowId = appState.activeRenderWorkflow;
+      $('cloneWfSelect').value = appState.cloneWorkflowId;
+      renderCloneBaseTemplates();
+      if (id) $('cloneBaseSelect').value = id;
+    }
+    if (id && !draftSettings.has('工作流或模板文件')) {
+      const file = appState.serverState.editableFiles.find(f =>
+        f.path.startsWith('workflows/' + appState.activeRenderWorkflow + '/') && f.path.endsWith('/' + id + '/template.yaml'));
+      if (file && $('fileEditorSelect').value !== file.path) {
+        $('fileEditorSelect').value = file.path;
+        loadSelectedConfigFile();
+      }
+    }
     switchMainView('workflows');
   });
 
@@ -2870,7 +2993,16 @@ function bindEvents() {
       $('cloneNewId').value = '';
       $('cloneNewName').value = '';
       $('cloneNewTagline').value = '';
-      appState.renderState[wfId] = { ...appState.renderState[wfId], template: res.id, theme: '', preset: '' };
+      if (wfId === 'ecommerce-detail') {
+        const base = getWfTemplates(wfId).find(t => t.id === $('cloneBaseSelect').value);
+        if (base && !appState.externalMode && appState.activeRenderWorkflow === wfId &&
+            isKitTemplate(base) === (shopMode() === 'kit')) {
+          useShopTemplate({ ...base, id: res.id });
+          currentRenderCfg().templatePinned = true;
+        }
+      } else {
+        appState.renderState[wfId] = { ...appState.renderState[wfId], template: res.id, theme: '', preset: '' };
+      }
       await loadState(false);
       showToast(`已在 [${wfId}] 中创建并注册新模板 "${res.name}" (${res.id})`, 'ok');
     } catch (err) {
@@ -3007,22 +3139,26 @@ const kitBrief = initKitBrief({
 initKitRepair({api,getMcpOutputId,showToast});
 const productModes=initProductModes({
   api,escapeText,notify:showToast,output:getEffectiveOutRoot,pickOutput:pickTempOutput,
-  state() {
+  templateCards,clearTemplateCards,showSuite,
+  state(mode) {
     if (appState.externalMode || appState.activeRenderWorkflow!=='ecommerce-detail' || appState.exporting || productSaving) return;
     if (editedFields.size) return showToast('请先保存素材与文案，再选择产品类型。','err');
     if (brand.busy()) return showToast('请等待版式加载完成。');
     const external=appState.externalSkuDir;
     return {products:appState.serverState.products,external:external && !['kit','series'].includes(shopCategory) ? external : '',
-      current:external?'':appState.selectedSku,template:currentRenderCfg().template};
+      current:external?'':appState.selectedSku,template:shopTemplate(mode)?.id,
+      templates:templatesForMode('ecommerce-detail',mode),sample:appState.serverState.hasTemplateSample};
   },
   select(id,edit) {
     if (id && !switchProduct(id)) return;
     if (edit) openShop(true).catch(e=>showToast(e.message,'err'));
   },
-  async created(sku) {
+  async created(sku,templateId) {
     resetProductDraft();
     appState.selectedSku=sku;
     appState.externalSkuDir='';
+    useShopTemplate(getWfTemplates('ecommerce-detail').find(t=>t.id===templateId));
+    currentRenderCfg().templatePinned = true;
     await loadState(true);
     refreshPreview();
     showToast('已新建「'+sku+'」。核对预览后即可生成成品。','ok');
@@ -3038,6 +3174,17 @@ const brand = initBrand({
   getTemplate: () => getWfTemplates(appState.activeRenderWorkflow).find(t => t.id === currentRenderCfg().template),
   getOutput: getEffectiveOutRoot, pickOutput: title => appState.externalMode ? pickDefaultOutput() : pickTempOutput(title),
   getMcpOutputId, kitBrief, isExporting: () => appState.exporting, onStatusChange: renderMcpStatus,
+  onShopModeChange() {
+    if (!appState.externalMode || appState.activeRenderWorkflow !== 'ecommerce-detail') return;
+    const before = currentRenderCfg().template;
+    syncControlsFromActiveRenderState();
+    // A user switching families also replaces any pending selection. The
+    // queue waits for an explicit output directory before it can write.
+    if (currentRenderCfg().template && currentRenderCfg().template !== before) {
+      queueMcpDesign('ecommerce-detail');
+    }
+    refreshPreview();
+  },
   getRequest: renderRequest,
   onChange(cfg = currentRenderCfg()) {
     invalidateQuality();
@@ -3209,7 +3356,7 @@ function assistantContext() {
   if (view === 'mcp') details = { title: '外部 AI（MCP）', summary: '外部客户端调用工作台工具。本助手问答使用内置文字模型。' };
   if (view === 'settings') details = { title: '内置 AI（API Key）', summary: '助手问答使用已保存的文字模型。密钥不进入助手对话。' };
   return { view, scope: view, suggestions: [], ...details, library: state.config.paths?.kbDir || '',
-    templates: id => getWfTemplates(id === 'pdp' ? 'pdp-generator' : 'ecommerce-detail') };
+    templates: id => templatesForMode(id === 'pdp' ? 'pdp-generator' : 'ecommerce-detail') };
 }
 
 async function runAssistantAction(id, arg = '') {
@@ -3253,11 +3400,12 @@ function applyAssistantPreference(item) {
   if (current.view === 'daily') return daily.applyAssistantPreference(item);
   if (item.kind === 'template' && ['pdp','ecom'].includes(current.view)) {
     const id = appState.activeRenderWorkflow;
-    const template = getWfTemplates(id).find(t => t.id === item.value);
-    if (!template) throw new Error('找不到对应模板，请重新选择并更新记忆。');
+    const template = templatesForMode(id).find(t => t.id === item.value);
+    if (!template) throw new Error('当前类型没有可用的对应模板，请重新选择并更新记忆。');
     if (currentRenderCfg().template === template.id) return '已经在使用这个模板。';
     if (appState.exporting || productSaving) throw new Error('请等待当前任务结束。');
-    if (!window.confirm('本次预览切换到「' + template.name + '」并使用该模板的导出参数？原有默认设置会保留。')) return '已保留原模板。';
+    const detail = id === 'ecommerce-detail' ? '保留当前平台与导出参数。' : '使用该模板的导出参数。';
+    if (!window.confirm('本次预览切换到「' + template.name + '」？' + detail + '原有默认设置会保留。')) return '已保留原模板。';
     setRenderDefaults(id, template.id);
     syncControlsFromActiveRenderState({ reuseThumbnails: true });
     refreshPreview();

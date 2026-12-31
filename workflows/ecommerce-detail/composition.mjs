@@ -225,7 +225,7 @@ export function prepareComposition(spec, skuDir, inputs, stagedImages) {
     if (!card.items.length || card.items.some(it=>!it.image)) invalid(label+' 尚未选齐素材。');
     if (card.type === 'raw') card.backgroundImage = '';
     for (const file of [card.backgroundImage,...card.items.map(it=>it.image)].filter(Boolean)) {
-      // During an MCP dry run only, the selected Excel images are still in memory.
+      // MCP dry runs and the Studio template showcase can use in-memory images.
       if (stagedImages?.has(file)) continue;
       const ref = resolveAssetFile(skuDir, file);
       if (!ref.exists || !fs.statSync(ref.fullPath).isFile()) invalid(label+' 缺少产品图 '+file);

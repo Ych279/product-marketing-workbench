@@ -5,6 +5,7 @@ import { getSpecGroups } from './specifications.mjs';
 import { prepareKit, autoKitCards, customKitCards } from './kit-cards.mjs';
 import { seriesFromSource, seriesContent } from './series-cards.mjs';
 import { posterSet } from './poster.mjs';
+import { assignViews, finished, singleViews } from './single-views.mjs';
 import { variantsFor } from './variants.mjs';
 
 const range = (minimum, maximum) => ({ type:'number', minimum, maximum });
@@ -173,7 +174,6 @@ const categories = {
   speaker:'音箱',mic:'话筒',amp:'功放',display:'显示屏',kit:'组合套装',other:'产品展示',
 };
 const colors = ['#f4f1ec','#e8eff6','#f6f6f6','#e8f2ef','#ffffff','#f8eee4'];
-const finished = asset => /(?:主图|成图|轮播|海报|详情图|banner)[ _-]*\d*/i.test(asset.name || '');
 const rank = asset => /白底|正面|主商品|整机|front|hero/i.test(asset.name) ? 0 :
   /接口|配件|细节|特写|背面|detail|back/i.test(asset.name)?2:1;
 const photo = a => ({image:a.file,role:'画面展示'});
@@ -213,11 +213,18 @@ function featureCopy(f) {
   const label = heading && heading!==f.label && units(heading)<=24 ? heading : '产品规格';
   return fullCaption ? {title:label,description:f.caption} : {title:f.label,description:f.value};
 }
+
 function autoCards(ctx,count,detail) {
   const {assets,category,model,facts,hasLogo} = ctx;
   if (!assets.length) fail('请先提供当前产品的图片。');
   const complete = assets.every(finished);
-  const images = complete ? assets : [...assets].sort((a,b)=>rank(a)-rank(b));
+  const suite = ['stage-orange','ecom-stage-orange','ecom-flagship','ecom-clean-light','ecom-conversion','ecom-warm-story']
+    .includes(ctx.layout || ctx.templateId);
+  const sorted = complete ? assets : [...assets].sort((a,b)=>rank(a)-rank(b));
+  const selectViews=suite && !ctx.sceneBackgrounds && !complete && category!=='kit';
+  const views=selectViews ? singleViews(ctx,sorted) : null;
+  if (selectViews && !views) fail('没有可确认的单品主体原图，请核对型号和图片后再排版。');
+  const images = views ? views.selected.map(v=>v.asset) : sorted;
   const hero = ctx.sceneBackgrounds && ctx.spec?.sections?.find(s=>s?.type==='hero')?.image;
   const first = (hero && images.find(a=>!finished(a) && (a.file===hero || a.file==='images/'+hero))) ||
     (ctx.sceneBackgrounds && images.find(a=>!finished(a))) || images[0];
@@ -228,11 +235,12 @@ function autoCards(ctx,count,detail) {
   const cards = [feature(first,name,badge,colors[0],true,hasLogo)];
   const features = facts.filter(f=>!labels.includes(f) && !/^(?:产品|设备)?(?:型号|品牌)$/.test(f.label) &&
     units(f.caption)<=64 && !/[\r\n]/.test(f.caption));
-  if ((ctx.layout==='stage-orange' || ctx.sceneBackgrounds) && !complete && !finished(first) && category!=='kit') {
+  if ((suite || ctx.sceneBackgrounds) && !complete && !finished(first) && category!=='kit') {
     const points = features.filter(f=>!f.spec.model || f.spec.model===model);
     const set = posterSet({image:first.file,title:name,model:badge,
       features:points.map(featureCopy),
       tags:points.map(f=>f.caption).filter(t=>units(t)<=22).slice(0,4)});
+    if (views) assignViews(set,views);
     if (detail) return set.detail;
     return count<=6 ? set.main.slice(0,count) : set.main.concat(
       Array.from({length:count-6},(_,i)=>original(images[(i+1)%images.length])));

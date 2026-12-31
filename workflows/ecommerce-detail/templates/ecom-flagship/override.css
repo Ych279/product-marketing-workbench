@@ -1,5 +1,10 @@
 /* Template: ecom-flagship — 天猫/京东旗舰黑金详情页版式 */
 .pdp-section--hero {
+  background: radial-gradient(ellipse at 50% 78%, #635139, #17181b 65%);
+  --text-strong: white;
+  --text-secondary: #eee5d6;
+  --accent: #f4d49c;
+  --accent-contrast: #17181b;
   border-bottom: 2px solid var(--border-accent);
 }
 
@@ -12,6 +17,12 @@
 .hero-stage {
   box-shadow: 0 26px 56px rgba(0, 0, 0, 0.62);
 }
+
+.hero-stage img { object-fit: contain; }
+.pdp-canvas [data-slice="shop-specs"] .sec-header { background: #17181b; text-align: center; }
+.pdp-canvas [data-slice="shop-specs"] .sec-eyebrow { color: #f4d49c; }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head { background: #f7f4ee; color: #32271b; }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head::before { background: #a77b3a; }
 
 .hero-badge {
   background: linear-gradient(180deg, rgba(223, 183, 108, 0.14) 0%, rgba(255, 255, 255, 0.02) 100%);

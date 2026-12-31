@@ -52,6 +52,7 @@ export async function makeProductGroup(rootDir,body) {
       (outRoot!==undefined && typeof outRoot!=='string')) bad('请核对电商模板、出图范围及主图数量。');
   const output=requireOutputRoot({rootDir,outRootOverride:outRoot});
   const style=loadWorkflowTemplate(rootDir,'ecommerce-detail',template);
+  if (series && style.layout.startsWith('kit-')) bad('请为同系列产品选择单品与同系列模板。');
   const sources=registered(rootDir,members,series);
   const catalog=scanKitCatalog(rootDir,sources);
   const picks=members.map(({quantity},i)=>{

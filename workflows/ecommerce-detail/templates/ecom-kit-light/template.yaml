@@ -1,0 +1,14 @@
+id: ecom-kit-light
+name: 云白陈列
+layout: kit-light
+tagline: 明亮展厅 · 层次分明的组合陈列
+description: 适合对比外形、面板与细节。浅灰展台分层摆放整套原图，冷蓝色点缀标题与参数表。
+defaults:
+  theme: studio-silver
+  width: 750
+  scale: 2
+  format: both
+  quality: 92
+  maxSliceHeight: 1500
+sectionOrder: []
+hiddenSections: []

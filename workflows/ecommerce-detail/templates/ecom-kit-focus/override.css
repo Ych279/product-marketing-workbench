@@ -1,0 +1,16 @@
+/* Template: ecom-kit-focus */
+/* 深蓝特写 · 套装原图与参数表共用的强调色 */
+.pdp-canvas {
+  --accent: #78d7ff;
+  --kit-accent: #78d7ff;
+}
+.pdp-canvas [data-slice="shop-specs"] .sec-header {
+  background: linear-gradient(115deg,#07182c,#11376a);
+  color: #fff;
+}
+.pdp-canvas [data-slice="shop-specs"] .sec-eyebrow { color: var(--kit-accent); }
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head {
+  background: #10294c;
+  color: #fff;
+}
+.pdp-canvas [data-slice="shop-specs"] .spec-group__head::before { background: var(--kit-accent); }

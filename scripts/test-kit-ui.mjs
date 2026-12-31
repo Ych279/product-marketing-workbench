@@ -88,6 +88,9 @@ try {
   assert.ok(await el('#mcpShopBrief').isHidden());
   await click('#externalMode');
   assert.ok(await el('[name=mcpShopMode][value=saved]').isChecked());
+  // This ordinary selection must not be sent after switching to a kit
+  // before the first output directory has been confirmed.
+  await click('#templateGrid [data-template=ecom-clean-light]');
   await click('#mcpShopKit');
   assert.match(await el('#mcpShopHint').innerText(), /用途.*外形.*数量.*场景组合.*主体特写.*白底图不加背景/);
   assert.equal(await el('#kitPhotoProcessing').inputValue(), '');
@@ -100,18 +103,21 @@ try {
   await click('#fpClose');
   await status('draft');
   assert.equal(writes().length, 0);
+  assert.equal(requests.length, 0);
   assert.equal((await config()).ecommerceBrief, null);
   // Changing the default output refreshes /api/state and must leave the local draft alone.
   await click('#mcpDesignAction');
   await el('#fpQuickList button').first().waitFor();
   await el('#fpPathInput').fill(outputRoot);
   await click('#fpConfirmBtn');
-  await el('#mcpSyncState[data-state=idle]').waitFor();
+  await el('#mcpSyncState[data-state=ready]').waitFor();
+  assert.deepEqual(requests.map(r=>r.body.template), ['ecom-kit-studio']);
+  assert.equal((await config()).mcpDesigns['ecommerce-detail'].template,'ecom-kit-studio');
   assert.equal(await el('#kitRequirements').inputValue(), requirements);
-  await click('#templateGrid [data-template=ecom-clean-light]');
+  await click('#templateGrid [data-template=ecom-kit-light]');
   await el('#mcpSyncState[data-state=ready]').waitFor();
   const selections = (await config()).mcpDesigns;
-  assert.equal(selections['ecommerce-detail'].template, 'ecom-clean-light');
+  assert.equal(selections['ecommerce-detail'].template, 'ecom-kit-light');
   assert.equal(writes().length, 0);
   assert.ok(requests.every(r => !JSON.stringify(r.body).includes(requirements)));
   await click('#copyAiDesign');
@@ -136,8 +142,12 @@ try {
   await choose('#kitTarget', 'main');
   await choose('#kitCount', '20');
   await click('#mcpShopAuto');
+  await el('#mcpSyncState[data-state=ready]').waitFor();
+  assert.equal((await config()).mcpDesigns['ecommerce-detail'].template,'ecom-clean-light');
   assert.equal(await el('#mcpShopCount').inputValue(), '6');
   await click('#mcpShopKit');
+  await el('#mcpSyncState[data-state=ready]').waitFor();
+  assert.equal((await config()).mcpDesigns['ecommerce-detail'].template,'ecom-kit-light');
   await click('[data-view=pdp]');
   assert.ok(await el('#kitBrief').isHidden());
   await click('[data-view=ecom]');

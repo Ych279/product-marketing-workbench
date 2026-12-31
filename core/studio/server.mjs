@@ -50,7 +50,7 @@ import {
 import { renderWorkflowPage } from '../../workflows/pdp-generator/renderer.mjs';
 import { normalizeComposition, anchorSections, prepareComposition, readShopTable } from '../../workflows/ecommerce-detail/composition.mjs';
 import { normalizeVariants, variantsFor } from '../../workflows/ecommerce-detail/variants.mjs';
-import { posterForProduct } from '../../workflows/ecommerce-detail/poster.mjs';
+import { ecommerceSample } from './ecommerce-samples.mjs';
 import { sceneFilePattern } from '../../workflows/ecommerce-detail/scene-plan.mjs';
 import { imageFitSettings } from '../../workflows/pdp-generator/image-fit.mjs';
 import { normalizeFlyerExtras } from '../../workflows/pdp-generator/flyer-extras.mjs';
@@ -774,7 +774,8 @@ export function createStudioServer({
       // These browser-safe modules come from the running program, never the personal workspace.
       const sharedModules = { '/shop-card.js':'card-render.mjs', '/shop-specifications.mjs':'specifications.mjs',
         '/specifications.mjs':'specifications.mjs', '/variants.mjs':'variants.mjs', '/poster.mjs':'poster.mjs',
-        '/kit-display.mjs':'kit-display.mjs', '/kit-silhouette.mjs':'kit-silhouette.mjs',
+        '/single-views.mjs':'single-views.mjs',
+        '/kit-display.mjs':'kit-display.mjs', '/kit-styles.mjs':'kit-styles.mjs', '/kit-silhouette.mjs':'kit-silhouette.mjs',
         '/kit-labels.mjs':'kit-labels.mjs' };
       if (req.method === 'GET' && Object.hasOwn(sharedModules,pathname)) {
         const name = sharedModules[pathname];
@@ -1065,7 +1066,7 @@ export function createStudioServer({
         const definition = loadWorkflowDefinition(rootDir, workflowId);
         if (!listWorkflowTemplates(rootDir, workflowId).some(t => t.id === template) ||
             typeof preset !== 'string' || (preset && (!Object.hasOwn(definition.presets || {}, preset) ||
-              (forMcp && definition.presets[preset].template !== template)))) {
+              (forMcp && workflowId!=='ecommerce-detail' && definition.presets[preset].template !== template)))) {
           return sendJson(res, 400, { error: '模板或预设不可用，请刷新页面。' });
         }
         const settings = { template, preset, options: null };
@@ -1206,20 +1207,9 @@ export function createStudioServer({
           return sendText(res, 404, '未找到 spec.yaml，请先选择有效产品目录');
         }
 
-        const spec = yaml.load(fs.readFileSync(specPath, 'utf8'));
-        if (sample && workflowId==='ecommerce-detail' && url.searchParams.get('suite')==='1') {
-          const hero = spec.sections.find(s=>s.type==='hero');
-          const cards = posterForProduct(spec,hero?.image);
-          // Use only the public sample's own two illustrated colourways.
-          const demoRoot = path.join(skuDir,'images');
-          for (const list of [cards.main,cards.detail]) {
-            const tray = list.find(c=>c.scene==='extras');
-            for (const image of ['amber.svg','slate.svg']) {
-              if (fs.existsSync(path.join(demoRoot,image))) tray.items.push({image,role:'场景道具'});
-            }
-          }
-          spec.ecommerce = {version:1,enabled:true,category:'speaker',target:'both',size:800,...cards};
-        }
+        const showcase = sample && workflowId==='ecommerce-detail' &&
+          (url.searchParams.get('suite')==='1' || url.searchParams.has('productMode'));
+        let spec = showcase ? {} : yaml.load(fs.readFileSync(specPath, 'utf8'));
         const { config } = loadWorkbenchConfig(rootDir);
         const workflow = loadWorkflowDefinition(rootDir, workflowId);
         const render = resolveRenderOptions(rootDir, workflow, spec, {
@@ -1233,8 +1223,17 @@ export function createStudioServer({
         });
         const rules = loadRulesPack(rootDir, workflow.steps?.find(s => s.id === 'load-spec')?.rulesFile);
         const assets = new Set();
-
+        let sampleImages;
+        if (showcase) {
+          const demo = await ecommerceSample(render.template, url.searchParams.get('productMode'));
+          sampleImages = demo.images;
+          spec = prepareComposition(demo.spec,skuDir,undefined,sampleImages);
+          if (url.searchParams.get('thumbnail')==='1' && url.searchParams.get('compositionPreview')==='main') {
+            spec.ecommerce.main = spec.ecommerce.main.slice(0,1);
+          }
+        }
         const { html } = await renderWorkflowPage({
+          sampleImages,
           spec,
           compositionPreview: url.searchParams.get('compositionPreview') === 'main' ? 'main' : undefined,
           skuDir,
@@ -1251,6 +1250,7 @@ export function createStudioServer({
           width: render.width,
           imgUrlTransform: (filename) => {
             if (!filename) return '';
+            if (sampleImages) return sampleImages.get(filename).url;
             resolveAssetFile(skuDir, filename);
             assets.add(String(filename));
             return `/api/pdp/asset?skuDir=${encodeURIComponent(skuDir)}&file=${encodeURIComponent(filename)}`;

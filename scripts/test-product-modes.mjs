@@ -167,6 +167,41 @@ try {
   assert.equal(single.ecommerce.main[4].scene,'white');
   assert.equal(single.ecommerce.detail.length,5);
   assert.ok([...single.ecommerce.main,...single.ecommerce.detail].every(c=>c.items[0].image==='images/front.png'));
+  // A new local suite uses the same automatic angle assignment as MCP.
+  // The bound hero takes precedence over an earlier alphabetic front photo.
+  const photos=['01正面','CX-8侧面','细节','背面','接口','白底','CX-10特写','道具特写','配件侧面','场景图','海报'];
+  for (const [i,label] of photos.entries()) {
+    const canvas=createCanvas(422,645);
+    const art=speakerArt().replaceAll('#eb7132','#cd81'+(50+i));
+    canvas.getContext('2d').drawImage(await loadImage(Buffer.from(art)),0,0,422,645);
+    fs.writeFileSync(file('speaker-1','images/'+label+'.png'),canvas.toBuffer('image/png'));
+  }
+  const openSingle=async()=>{
+    await click('[data-product-mode=single]');
+    const choice=el('[name=pmPick][value=speaker-1]');
+    if (!await choice.isChecked()) await choice.click();
+    await click('#pmNext');
+    await el('#shopDialog[open]').waitFor();
+  };
+  const saveSingle=async()=>{
+    await click('[data-shop-action=save]');
+    await el('#shopDialog').waitFor({state:'hidden'});
+    return yaml(fs.readFileSync(file('speaker-1'),'utf8')).ecommerce;
+  };
+  await openSingle();
+  const angles=await saveSingle();
+  const expected=['front','细节','CX-8侧面','接口','白底'].map(n=>'images/'+n+'.png');
+  assert.deepEqual(angles.main.slice(0,5).map(c=>c.items[0].image),expected);
+  assert.deepEqual(angles.detail.slice(0,4).map(c=>c.items[0].image),expected.slice(0,4));
+  assert.doesNotMatch(JSON.stringify(angles),/CX-10|道具|配件|场景图|海报/);
+  await openSingle();
+  await click('[data-shop-item="1"]');
+  await click('[data-shop-image="images/背面.png"]');
+  const edited=await saveSingle();
+  assert.equal(edited.main[1].items[0].image,'images/背面.png');
+  await openSingle();
+  assert.deepEqual(await saveSingle(),edited);
+  assert.deepEqual(fs.readFileSync(file('speaker-1','images/front.png')),original.get(file('speaker-1','images/front.png')));
   assert.deepEqual(yaml(fs.readFileSync(file(saved.sku),'utf8')),spec);
   assert.deepEqual(errors,[]);
   console.log('✓ 单品套版、同系列原图和参数核对、切换与重开、资料版本保护、搭配数量与隔离通过。');

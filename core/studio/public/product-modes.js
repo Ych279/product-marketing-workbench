@@ -1,4 +1,4 @@
-export function initProductModes({api,escapeText:h,state,notify,select,output,pickOutput,created}) {
+export function initProductModes({api,escapeText:h,state,notify,select,output,pickOutput,created,templateCards,clearTemplateCards,showSuite}) {
   const root=document.getElementById('productModeDialog');
   const panel=document.getElementById('productModes');
   const $=id=>root.querySelector('#'+id);
@@ -12,7 +12,7 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
   let busy=false;
   root.oncancel=event=>{if(busy)event.preventDefault();};
   function show(mode) {
-    const ctx=state();
+    const ctx=state(mode);
     if (!ctx || busy || root.open) return;
     const single=mode==='single', series=mode==='series';
     const list=ctx.products.filter(p=>p.productMode==='single' && (single || p.id!=='studio-demo'));
@@ -27,6 +27,9 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
       ${previous.length?`<div class="pm-saved"><label>已有${series?'系列':'组合'}<select class="input" id="pmSaved">
       ${previous.map(p=>`<option value="${h(p.id)}" ${p.id===ctx.current?'selected':''}>${h(p.title)} · ${h(p.id)}</option>`).join('')}
       </select></label><button type="button" id="pmReopen" class="link-btn">打开方案</button></div>`:''}
+      ${single?'':`<div class="pm-head"><strong>新建${series?'系列':'套装'} · 选择套版</strong>
+        <button type="button" class="link-btn" id="pmSuite" aria-haspopup="dialog" aria-controls="suiteDialog" ${ctx.sample && ctx.template?'':'hidden'}>整套示例</button></div>
+        <div class="template-grid" id="pmTemplates" role="group" aria-label="新建方案套版"></div>`}
       ${series?`<label class="pm-series-name">系列名称<input id="pmName" class="input" maxlength="32" placeholder="例如  星河系列吸顶音箱"></label>`:''}
       <div class="pm-search"><strong>${single?'选择型号':'选择单品档案'}</strong><input id="pmFilter" type="search" class="input" aria-label="筛选产品" placeholder="搜索型号或名称"></div>
       <div id="pmList" role="group" aria-label="已建档产品"></div>
@@ -45,6 +48,19 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
       <footer><button type="button" class="link-btn" id="pmReturn" hidden>返回修改</button><span id="pmMessage" role="status"></span>
       <button type="button" class="btn btn--primary" id="pmNext"></button></footer>`;
     let pending;
+    if (!single) {
+      const grid=$('pmTemplates');
+      templateCards(grid,ctx.templates,ctx.template,mode,template=>{
+        ctx.template=template.id;
+        for (const card of grid.children) {
+          const active=card.dataset.template===ctx.template;
+          card.classList.toggle('is-selected',active);
+          card.setAttribute('aria-pressed',String(active));
+        }
+      });
+      $('pmSuite').onclick=()=>showSuite(mode,ctx.template);
+      root.onclose=()=>{ if (!busy) clearTemplateCards(grid); };
+    }
     const byId=new Map(list.map(p=>[p.id,p]));
     function updateFirst() {
       if (!series) return;
@@ -61,7 +77,7 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
         series?'同系列共用一套主图和详情页，首款排在最前。'+
           ($('pmTarget').value!=='detail' && Number($('pmMainCount').value)>=5 ? '第 5 张主图使用首款原图，纯白底，无文字和 Logo。' : ''):
           '每款数量按实际交付填写。只创建新的套装档案，不改原始产品。';
-      $('pmNext').disabled=busy || selected.size<(single?1:2) || series && !$('pmName').value.trim();
+      $('pmNext').disabled=busy || !ctx.template || selected.size<(single?1:2) || series && !$('pmName').value.trim();
       $('pmNext').textContent=busy?'处理中…':pending?'确认创建并预览':single?'编辑单品主图与详情页':'核对图片与参数';
       $('pmReturn').hidden=!pending;
       $('pmClose').disabled=$('pmReturn').disabled=busy;
@@ -126,7 +142,8 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
         if (pending) {
           const result=await send(pending);
           root.close();
-          await created(result.sku);
+          clearTemplateCards($('pmTemplates'));
+          await created(result.sku,pending.template);
           return;
         }
         if (!output()) {
@@ -147,7 +164,7 @@ export function initProductModes({api,escapeText:h,state,notify,select,output,pi
           <strong>${h(p.model)}${series?'':' × '+p.quantity}</strong> ${h(p.title===p.model?'':p.title)}
           <details${p.facts.length<=3?' open':''}><summary>${p.facts.length} 项资料</summary>${p.facts.map(f=>`<div>${h(f)}</div>`).join('')}</details></div></div>`).join('')}
           ${data.issues.map(i=>`<p>${h(i)}</p>`).join('')}`;
-        $('pmMessage').textContent=[data.mainCount && '主图 '+data.mainCount+' 张',data.detailCount && '详情 '+data.detailCount+' 屏'].filter(Boolean).join(' · ');
+        $('pmMessage').textContent=[ctx.templates.find(t=>t.id===body.template)?.name,data.mainCount && '主图 '+data.mainCount+' 张',data.detailCount && '详情 '+data.detailCount+' 屏'].filter(Boolean).join(' · ');
         $('pmForm').hidden=true;
         $('pmReview').hidden=false;
         $('pmReview').scrollTop=0;
